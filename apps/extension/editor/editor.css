@@ -319,6 +319,57 @@ dialog::backdrop { background:#172d3666 }
 .editor-unavailable p { color:var(--muted);line-height:1.85 }
 
 /* Read the actual composed images, with editable controls outside the page. */
+/* Wording review uses the existing local draft. Keep the current step on screen. */
+.step-heading #editWording { width:auto;margin-left:auto;padding:6px 10px;white-space:nowrap;gap:6px;font-size:14px;color:var(--teal);background:var(--soft) }
+.step-heading #editWording:hover:enabled { background:#d7f1e3 }
+#editWording:not([hidden]) + .step-menu { margin-left:0 }
+#editWording .short-label { display:none }
+#writingFromOutput { justify-content:flex-start;padding-inline:10px;gap:8px;background:var(--soft);color:var(--teal-dark);font-size:14px;flex:none }
+#writingDialog { border:none;background:white;color:var(--ink);border-radius:18px;padding:0;box-shadow:var(--shadow);width:min(620px,94vw);max-width:none;max-height:calc(100dvh - 36px) }
+#writingDialog[open] { display:flex;flex-direction:column;animation:sheet-in .16s ease-out }
+#writingDialog header { padding:22px 24px 14px;border-bottom:1px solid var(--border) }
+#writingTitle { font-size:20px }
+#writingHint { color:var(--muted);margin-top:4px;font-size:13px }
+#writingList { padding:12px 24px 16px;overflow:auto;overscroll-behavior:contain;scroll-padding:12px;min-height:0;scrollbar-width:thin }
+#writingList ol { padding:0;list-style:none }
+#writingList .writing-choice { background:var(--soft);border-radius:9px;display:flex;gap:10px;align-items:center;font-weight:650;font-size:14px;padding:10px 12px;min-height:44px;cursor:pointer }
+#writingPolite { appearance:auto;width:19px;height:19px;min-height:0;margin:0;accent-color:var(--teal);flex:none }
+#writingList li { display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px 8px;padding:10px 0 16px }
+#writingList li + li { border-top:1px solid var(--border) }
+#writingList li label { grid-column:1;font-size:15px;line-height:1.7;font-weight:700 }
+.writing-step { display:inline-block;font-size:12px;line-height:1.45;vertical-align:1px;color:var(--teal-dark);background:var(--soft);border-radius:5px;margin-right:9px;padding:3px 7px }
+#writingList li button { grid-column:2;white-space:nowrap }
+#writingList li :is(input,p,small) { grid-column:1/-1;white-space:pre-wrap;overflow-wrap:anywhere;min-width:0 }
+#writingList li input { width:100%;font-size:16px;padding:9px 12px;line-height:1.6 }
+#writingList li small { font-size:13px;color:var(--muted) }
+.writing-preview { color:#364e52;line-height:1.7;background:var(--paper);border-radius:7px;padding:10px 12px;font-size:14px }
+.writing-preview[data-changed=true] { background:var(--blue);color:var(--teal-dark) }
+#writingOther summary { width:100%;display:flex;justify-content:space-between;padding-inline:4px }
+#writingOther summary::after { content:"＋" }
+#writingOther[open] summary::after { content:"−" }
+#writingList [role=alert] { font-size:14px;color:#98291c;padding:8px }
+#writingDialog footer { padding:12px 24px;display:flex;align-items:center;gap:10px;border-top:1px solid var(--border);background:white }
+#writingCount { font-size:14px;line-height:1.5;color:var(--teal);font-weight:650;margin-right:auto }
+#writingDialog footer button { flex:none }
+@media (max-width:460px), (min-width:769px) and (max-width:840px) {
+  #editWording .long-label,#editWording .ui-icon { display:none }
+  #editWording .short-label { display:inline }
+  .step-heading #editWording { padding:4px 8px;font-size:13px }
+}
+@media (max-width:500px), (max-height:520px) {
+  #writingDialog { width:min(600px,100vw);max-height:100dvh;border-radius:12px }
+  #writingDialog header,#writingDialog footer { padding:10px 12px;gap:7px }
+  #writingList { padding:10px 12px }
+  #writingDialog footer button { font-size:14px;padding:7px 10px }
+  #writingCount { font-size:13px }
+  #writingTitle { font-size:17px }
+  #writingList li label { font-size:14px }
+}
+@media (max-height:360px) {
+  #writingDialog header,#writingDialog footer { padding-block:5px }
+  #writingHint { margin-top:0;line-height:1.45 }
+}
+
 #manualPreview { width:100%;height:100dvh;max-height:none;max-width:none;margin:0;padding:0;border:0;background:var(--paper);color:var(--ink) }
 #manualPreview[open] { display:flex;flex-direction:column;animation:reveal .15s ease-out }
 .reader-bar,.reader-footer { flex:none;display:flex;align-items:center;gap:18px;background:white;padding:12px 22px }

@@ -129,6 +129,26 @@
       <button type="button" id="zoomFit" class="secondary">全体表示</button>
     </footer>
   </dialog>
+  <dialog id="writingDialog" aria-labelledby="writingTitle" aria-describedby="writingHint">
+    <header>
+      <h2 id="writingTitle">操作文を整える</h2>
+      <p id="writingHint"></p>
+    </header>
+    <div id="writingList">
+      <label class="writing-choice"><input id="writingPolite" type="checkbox"><span id="writingStyle">定型文を「です・ます」調にする</span></label>
+      <ol id="writingFields"></ol>
+      <details id="writingOther">
+        <summary></summary>
+        <ol id="writingChanges"></ol>
+      </details>
+      <p id="writingError" role="alert" hidden></p>
+    </div>
+    <footer>
+      <span id="writingCount" role="status"></span>
+      <button type="button" id="writingCancel" class="secondary">キャンセル</button>
+      <button type="button" id="writingApply">反映する</button>
+    </footer>
+  </dialog>
   <dialog id="cleanupDialog" aria-labelledby="cleanupTitle" aria-describedby="cleanupHint">
     <form method="dialog">
       <h2 id="cleanupTitle">この手順書を整理</h2>
@@ -229,7 +249,7 @@
       <button id="readerNext" type="button" data-icon="next" aria-label="次の手順">次へ</button>
     </footer>
   </dialog>
-  <dialog id="outputGate" class="output-gate" aria-labelledby="outputGateTitle"><form method="dialog"><header><img class="gate-mark" src="../assets/meccha-manual-mascot-me-clear-eyes.png" width="46" height="46" alt=""><h2 id="outputGateTitle">クラウドに保存する内容を確認</h2><button id="cancelOutput" value="cancel" type="submit" class="secondary" aria-label="編集に戻る">閉じる</button></header><h3 id="outputSummaryTitle"></h3><p id="outputSummary" class="save-state"></p><div id="outputIssues"></div><dl><dt>端末の下書き</dt><dd>この端末に保存され、ログインを閉じても残ります</dd><dt>クラウドの保存先</dt><dd>ログイン後、ワークスペースを確認します</dd></dl><p class="privacy-note">撮影時は画像を加工せず端末に保持し、操作文へ入力値を保存しません。画像と操作文を確認し、必要な置換・黒塗りを明示的に適用してください。</p><p class="local-note">ワークスペースに保存しても、共有リンクは作成されません。共有する版・閲覧範囲・期限・パスコードは次の画面で確認します。</p><div class="gate-actions"><button id="startRegistration" type="button">ログインしてクラウドに保存</button><button id="startShare" type="button">保存して共有の設定へ</button><button id="activateHandoff" type="button" class="secondary" hidden>準備画面を表示</button></div><div id="handoffProgress" class="handoff-progress" hidden><p id="handoffProgressText">保存先を準備しています。</p></div><p id="gateStatus" role="status" aria-live="polite"></p></form></dialog>
+  <dialog id="outputGate" class="output-gate" aria-labelledby="outputGateTitle"><form method="dialog"><header><img class="gate-mark" src="../assets/meccha-manual-mascot-me-clear-eyes.png" width="46" height="46" alt=""><h2 id="outputGateTitle">クラウドに保存する内容を確認</h2><button id="cancelOutput" value="cancel" type="submit" class="secondary" aria-label="編集に戻る">閉じる</button></header><h3 id="outputSummaryTitle"></h3><p id="outputSummary" class="save-state"></p><div id="outputIssues"></div><button id="writingFromOutput" type="button" class="text-button" aria-haspopup="dialog" hidden></button><dl><dt>端末の下書き</dt><dd>この端末に保存され、ログインを閉じても残ります</dd><dt>クラウドの保存先</dt><dd>ログイン後、ワークスペースを確認します</dd></dl><p class="privacy-note">撮影時は画像を加工せず端末に保持し、操作文へ入力値を保存しません。画像と操作文を確認し、必要な置換・黒塗りを明示的に適用してください。</p><p class="local-note">ワークスペースに保存しても、共有リンクは作成されません。共有する版・閲覧範囲・期限・パスコードは次の画面で確認します。</p><div class="gate-actions"><button id="startRegistration" type="button">ログインしてクラウドに保存</button><button id="startShare" type="button">保存して共有の設定へ</button><button id="activateHandoff" type="button" class="secondary" hidden>準備画面を表示</button></div><div id="handoffProgress" class="handoff-progress" hidden><p id="handoffProgressText">保存先を準備しています。</p></div><p id="gateStatus" role="status" aria-live="polite"></p></form></dialog>
 </main>
 <script type="module" src="editor.js"></script>
 </body>

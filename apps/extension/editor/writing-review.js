@@ -1,0 +1,237 @@
+import { proposeInstruction, proposedSteps, selectionField } from "./step-cleanup.js";
+import { paintReaderImage } from "./reader-zoom.js";
+
+// Limit edits to exact recorder phrases. A field value is always written by
+// the author. Never infer names or success from pixels, URLs or DOM text.
+const targets = new Map([
+  ["対象のリンクを開きます。", ["リンク", "を開きます。", "を開く"]],
+  ["対象のボタンを押します。", ["ボタン", "を押します。", "を押す"]],
+  ["対象のメニューを開きます。", ["メニュー", "を開きます。", "を開く"]],
+  ["対象の箇所をクリックします。", ["操作箇所", "をクリックします。", "をクリック"]]
+]);
+const note = /^見つからない場合は[上下左右]にスクロール(?:してください。|する)$/u;
+
+function suggestion(step, index, steps) {
+  const before = step.instruction;
+  if (typeof before !== "string" || !Number.isSafeInteger(step.at)) return;
+  const previous = steps[index - 1];
+  const polite = proposeInstruction(step, { previous }) || before;
+  const field = selectionField(step);
+  const base = (checked) => checked ? polite : before;
+  const change = { id: step.id, step, before, polite };
+  if (field) return {
+    ...change, kind: "option", label: field + "で選ぶ項目名", placeholder: "選択肢の名前",
+    text: (value, checked) => value ? proposeInstruction(step, { optionName: value, polite: checked || before.includes("選びます。") }) : base(checked)
+  };
+  const parts = polite.split("\n");
+  const target = targets.get(parts[0]);
+  if (step.kind === "click" && target && (parts.length === 1 || (parts.length === 2 && note.test(parts[1])))) {
+    const [name, politeSuffix, simpleSuffix] = target;
+    return { ...change, kind: "target", label: name + "の名前", placeholder: "画面に表示される名前",
+      text: (value, checked) => value
+        ? "「" + value + "」" + (checked || before === polite ? politeSuffix : simpleSuffix) + (parts[1] ? "\n" + parts[1] : "")
+        : base(checked) };
+  }
+  if (index === steps.length - 1 && step.kind === "navigation" &&
+      /^(?:切り替わった|「[^「」\r\n]{1,64}」をクリックした後の)画面を確認します。$/u.test(polite)) {
+    return { ...change, kind: "result", label: "最後に確認すること", placeholder: "完了時の表示や、変わった箇所",
+      text: (value, checked) => base(checked) + (value ? "\n" + value : "") };
+  }
+  if (before !== polite) return { ...change, text: (_, checked) => base(checked) };
+}
+
+function suggestions(steps) {
+  return steps.map(suggestion).filter(Boolean);
+}
+
+export function createWritingReview({ draft, screenshotFor, imageStatus, openZoom, apply, blocked, onClose }) {
+  const get = (id) => document.getElementById(id);
+  const dialog = get("writingDialog"), list = get("writingList");
+  const fields = get("writingFields"), changes = get("writingChanges");
+  const polish = get("writingPolite"), applyButton = get("writingApply");
+  const cancel = get("writingCancel"), error = get("writingError");
+  const optionButton = get("writingFromOutput");
+  let rows = [], trigger, cancelImage;
+  const composing = new Set();
+  const edits = new Map();
+
+  function refresh() {
+    const items = suggestions(draft.steps);
+    const control = get("editWording");
+    if (control) {
+      control.hidden = !items.length;
+      control.disabled = blocked();
+      control.title = "操作文を整える（" + items.length + "手順）";
+    }
+    const options = items.filter((item) => item.kind === "option").length;
+    optionButton.hidden = !options;
+    if (options) optionButton.textContent = "選ぶ項目名を補う（" + options + "件・任意）";
+  }
+
+  function update() {
+    edits.clear();
+    for (const row of rows) {
+      const value = row.value || "";
+      const text = row.item.text(value, polish.checked);
+      if (text !== row.item.before) edits.set(row.item.id, text);
+      if (row.preview.textContent !== text) row.preview.textContent = text;
+      row.preview.dataset.changed = String(text !== row.item.before);
+    }
+    get("writingCount").textContent = edits.size ? edits.size + "手順を変更" : "変更なし";
+    applyButton.disabled = !edits.size || composing.size > 0 || blocked();
+  }
+
+  async function inspectImage(item, button) {
+    const screen = screenshotFor(item.step);
+    cancelImage?.();
+    const active = () => cancelImage === stop && dialog.open && button.isConnected;
+    const timer = setTimeout(() => {
+      if (!active()) return;
+      button.setAttribute("aria-busy", "true");
+      button.textContent = "読込中…";
+    }, 300);
+    function stop() {
+      if (cancelImage !== stop) return;
+      cancelImage = undefined;
+      clearTimeout(timer);
+      button.removeEventListener("blur", stop);
+      button.removeAttribute("aria-busy");
+      button.textContent = "画像を見る";
+    }
+    cancelImage = stop;
+    button.addEventListener("blur", stop);
+    const canvas = document.createElement("canvas");
+    button.parentElement.querySelector('[role="alert"]')?.remove();
+    try {
+      if (!screen || !["protected", "ready"].includes(imageStatus(item.step))) throw new Error();
+      await paintReaderImage(canvas, screen, active);
+      if (!active()) return;
+      if (canvas.width < 2 || canvas.height < 2) throw new Error();
+      openZoom(canvas, { order: item.step.order, instruction: item.label }, screen, button);
+    } catch {
+      if (active()) {
+        const alert = document.createElement("p");
+        alert.setAttribute("role", "alert");
+        alert.textContent = "画像を開けません。手順" + item.step.order + "の画像を編集画面で確認してください。";
+        button.after(alert);
+        alert.scrollIntoView({ block: "nearest" });
+      }
+    } finally {
+      stop();
+      canvas.width = canvas.height = 1;
+    }
+  }
+
+  function rowFor(item) {
+    const node = document.createElement("li");
+    const number = document.createElement("span");
+    number.className = "writing-step";
+    number.textContent = "手順 " + item.step.order;
+    const label = document.createElement("label");
+    label.append(number, item.label || "定型文");
+    node.append(label);
+    const preview = document.createElement("p");
+    const row = { item, preview };
+    if (item.kind) {
+      const input = document.createElement("input");
+      input.type = "text";
+      input.id = "wording-" + item.step.order;
+      input.dataset.kind = item.kind;
+      input.maxLength = item.kind === "result" ? 160 : 64;
+      input.autocomplete = "off";
+      input.placeholder = item.placeholder;
+      label.htmlFor = input.id;
+      input.setAttribute("aria-describedby", "writingHint");
+      input.addEventListener("compositionstart", () => { composing.add(input); update(); });
+      function read(event) {
+        if (event.isComposing) return;
+        composing.delete(input);
+        row.value = input.value.trim();
+        update();
+      }
+      input.addEventListener("input", read);
+      input.addEventListener("compositionend", read);
+      if (screenshotFor(item.step) && ["ready", "protected"].includes(imageStatus(item.step))) {
+        const view = document.createElement("button");
+        view.type = "button";
+        view.className = "text-button";
+        view.textContent = "画像を見る";
+        view.setAttribute("aria-label", "手順" + item.step.order + "の画像を見る");
+        view.addEventListener("click", () => inspectImage(item, view));
+        node.append(view);
+      }
+      node.append(input);
+    } else {
+      const before = document.createElement("small");
+      before.textContent = item.before;
+      node.append(before);
+    }
+    preview.className = "writing-preview";
+    node.append(preview);
+    (item.kind ? fields : changes).append(node);
+    return row;
+  }
+
+  function reset() {
+    cancelImage?.();
+    composing.clear();
+    edits.clear();
+    rows = [];
+    fields.replaceChildren();
+    changes.replaceChildren();
+    get("writingOther").open = false;
+    error.hidden = true;
+  }
+  function open(source, fromOutput = false) {
+    if (dialog.open || blocked()) return;
+    const items = suggestions(draft.steps);
+    if (!items.length) return;
+    reset();
+    trigger = source;
+    rows = items.map(rowFor);
+    const changed = items.filter((entry) => entry.polite !== entry.before).length;
+    const omitted = proposedSteps(draft.steps, screenshotFor, imageStatus).size;
+    fields.hidden = !fields.childElementCount;
+    polish.parentElement.hidden = !changed;
+    get("writingStyle").textContent = "定型文を「です・ます」調にする（" + changed + "件）";
+    // Filling one blank must not silently rewrite the rest of the recording
+    // and turn untouched intermediate screens into authored instructions.
+    polish.checked = changed > 0 && fields.hidden && !omitted && !fromOutput;
+    const other = get("writingOther");
+    other.hidden = !changes.childElementCount;
+    other.open = fields.hidden;
+    other.querySelector("summary").textContent = (fields.hidden ? "定型文 " : "ほかの定型文 ") + changes.childElementCount + "件";
+    const hint = omitted
+      ? "手順を減らす場合は、先に「" + (draft.steps.length - omitted) + "手順にまとめる」を選んでください。"
+      : "自分で書いた説明や画像の確認状態は変わりません。";
+    get("writingHint").textContent = hint + (fields.hidden ? "" : "個人情報は入力しないでください。");
+    update();
+    dialog.showModal();
+    list.scrollTop = 0;
+    const option = fields.querySelector('[data-kind="option"]');
+    (fromOutput && option ? option : fields.querySelector("input") || polish).focus();
+  }
+  polish.addEventListener("change", update);
+  cancel.addEventListener("click", () => dialog.close("cancel"));
+  dialog.addEventListener("close", () => {
+    if (dialog.open) return;
+    const prior = trigger;
+    trigger = null;
+    reset();
+    onClose(prior);
+  });
+  applyButton.addEventListener("click", () => {
+    if (!dialog.open || composing.size || !edits.size || blocked()) return;
+    if (rows.some(({ item }) => !draft.steps.some((step) => step.id === item.id && step.instruction === item.before)) ||
+        [...edits.values()].some((text) => !text || Array.from(text).length > 500)) {
+      error.textContent = "操作文を反映できませんでした。元の手順を確認して、もう一度お試しください。";
+      error.hidden = false;
+      error.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    const values = new Map(edits);
+    dialog.close("apply");
+    apply(values);
+  });
+  return { refresh, open, hasUnsavedText: () => dialog.open && (composing.size > 0 || rows.some((row) => row.value)) };
+}

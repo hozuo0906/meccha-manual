@@ -1,13 +1,11 @@
-import { drawScreenshot } from "./image-renderer.js";
-import { assertImageDimensions } from "./image-import.js";
 import { icon } from "./editor-icons.js";
-import { createReaderZoom } from "./reader-zoom.js";
+import { createReaderZoom, paintReaderImage } from "./reader-zoom.js";
 
 // Render only canvases near the reader. Never fall back to a raw image if
 // annotations or masks cannot be applied. Nothing leaves the extension.
-export function createManualPreview({ draft, screenshotFor, imageStatus, imageLabel, onEdit }) {
+export function createManualPreview({ draft, screenshotFor, imageStatus, imageLabel, onEdit, openZoom = createReaderZoom() }) {
   const dialog = document.querySelector("#manualPreview");
-  const openZoom = createReaderZoom();
+
   const get = (id) => dialog.querySelector("#" + id);
   const scroll = get("readerScroll");
   const contents = get("readerToc");
@@ -82,14 +80,9 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     const currentRender = () => handles.get(canvas) === sequence && dialog.open && canvas.isConnected;
     const step = draft.steps[Number(canvas.dataset.index)];
     const screenshot = screenshotFor(step);
-    let timer;
     try {
-      const image = new Image();
-      image.src = screenshot.dataUrl;
-      await Promise.race([image.decode(), new Promise((_, reject) => { timer = setTimeout(reject, 10000); })]);
+      await paintReaderImage(canvas, screenshot, currentRender);
       if (!currentRender()) return;
-      assertImageDimensions(image.width, image.height);
-      drawScreenshot(canvas.getContext("2d"), image, screenshot);
       canvas.parentElement.style.aspectRatio = canvas.width + " / " + canvas.height;
       canvas.style.visibility = "visible";
       canvas.parentElement.dataset.painted = "true";
@@ -104,8 +97,6 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
       warning.textContent = "画像を表示できません。この手順を編集して画像を確認してください。";
       canvas.parentElement.nextElementSibling.remove();
       canvas.parentElement.replaceWith(warning);
-    } finally {
-      clearTimeout(timer);
     }
   }
   const observer = new IntersectionObserver((entries) => {

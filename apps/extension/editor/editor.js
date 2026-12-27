@@ -1,5 +1,7 @@
 import { createManualPreview } from "./manual-preview.js";
 import { createStepCleanup, createDraftCopy } from "./step-cleanup.js";
+import { createWritingReview } from "./writing-review.js";
+import { createReaderZoom } from "./reader-zoom.js";
 import { icon } from "./editor-icons.js";
 import { addStep, deleteStep, moveStep, updateStepInstruction } from "./draft-model.js";
 import { createImageEditor } from "./image-editor.js";
@@ -181,8 +183,34 @@ const draftCopy = createDraftCopy({
     }
   }
 });
+const openZoom = createReaderZoom();
+const writing = createWritingReview({
+  draft, screenshotFor, imageStatus, openZoom,
+  blocked: () => Boolean(imageDialog.open || pendingImages.size || officeExportInFlight || outputInFlight || draftConflict),
+  apply(edits) {
+    remember();
+    for (const [stepId, instruction] of edits) updateStepInstruction(draft, stepId, instruction);
+    render();
+    void persist(edits.size + "手順の操作文を更新しました。まとめて取り消せます。");
+  },
+  onClose(source) {
+    if (document.querySelector("dialog[open]")) return;
+    const trigger = document.querySelector("#editWording");
+    const target = source?.isConnected && !source.hidden ? source
+      : trigger && !trigger.hidden ? trigger : detail.querySelector("textarea");
+    target?.focus({ preventScroll: true });
+    // The work surface scrolls on desktop and its parent scrolls on mobile.
+    // Keep the active control above the bottom toolbar at either width.
+    target?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+});
+const improveOutput = document.getElementById("writingFromOutput");
+improveOutput.addEventListener("click", () => {
+  if (outputInFlight || outputPreflight || previousResultId || activeHandoffAttempt) return;
+  outputGate.close("writing");
+});
 const preview = createManualPreview({
-  draft, screenshotFor, imageStatus, imageLabel,
+  draft, screenshotFor, imageStatus, imageLabel, openZoom,
   onEdit(stepId) {
     selectStep(stepId);
     detail.querySelector("textarea")?.focus({ preventScroll: true });
@@ -303,6 +331,7 @@ function updateImageSummary() {
   document.querySelector("#stepCount").textContent = draft.steps.length;
   cleanup.refresh();
   draftCopy.refresh();
+  writing.refresh();
   updateHistoryButtons();
   if (outputGate.open) renderOutputSummary();
 }
@@ -1099,6 +1128,15 @@ function render() {
   tools.setAttribute("aria-controls", "contextTools");
   tools.setAttribute("aria-expanded", "false");
   menu.append(summary, controls); headingRow.append(previous, heading, next, menu, tools); article.append(headingRow, renderScreenshot(step));
+  const improve = button("", () => writing.open(improve), "text-button");
+  improve.id = "editWording";
+  improve.setAttribute("aria-label", "操作文を整える");
+  improve.setAttribute("aria-haspopup", "dialog");
+  const long = document.createElement("span"), short = document.createElement("span");
+  long.className = "long-label"; long.textContent = "操作文を整える";
+  short.className = "short-label"; short.textContent = "文案";
+  improve.append(icon("edit"), long, short);
+  headingRow.insertBefore(improve, menu);
   const label = document.createElement("label"); label.className = "instruction-label"; label.textContent = "操作の説明";
   const instruction = document.createElement("textarea");
   instruction.placeholder = "例）カレンダーで予約を選びます。";
@@ -1108,6 +1146,7 @@ function render() {
   instruction.addEventListener("input", updateInstruction); instruction.addEventListener("compositionend", updateInstruction);
   instruction.addEventListener("blur", () => { historyGroup = null; });
   label.append(instruction); article.append(label); const uploadDetails=article.querySelector(".image-file-actions");if(uploadDetails)article.append(uploadDetails); detail.append(article); updateContextTools(step); applyBranding();
+  writing.refresh();
 }
 function notifyEditorReady() { if (typeof chrome !== "undefined") chrome.runtime?.sendMessage?.({ type: "editor:ready", draftId: id, ready: true }, () => void globalThis.chrome?.runtime?.lastError); }
 addStepButton.addEventListener("click", async () => {
@@ -1175,7 +1214,7 @@ document.querySelector("#retrySave").addEventListener("click", () => {
   }
   void persist();
 });
-window.addEventListener("beforeunload", (event) => { if (localWriteFailed || pendingImages.size || queuedWrites > 0) { event.preventDefault(); event.returnValue = ""; } });
+window.addEventListener("beforeunload", (event) => { if (writing.hasUnsavedText() || localWriteFailed || pendingImages.size || queuedWrites > 0) { event.preventDefault(); event.returnValue = ""; } });
 
 function renderOutputSummary() {
   document.querySelector("#outputSummaryTitle").textContent = title.value || "無題の手順書";
@@ -1183,6 +1222,9 @@ function renderOutputSummary() {
   document.querySelector("#outputSummary").textContent = `${draft.steps.length}手順・画像${images}枚${unresolved.length ? `・要確認${unresolved.length}件` : "・画像準備完了"}`;
   const issues = document.querySelector("#outputIssues"); issues.replaceChildren();
   for (const step of unresolved) issues.append(button(`手順${step.order}を確認する：${imageLabel(step)}`, () => { outputGate.close(); selectStep(step.id); }, "secondary"));
+  writing.refresh();
+  if (previousResultId || activeHandoffAttempt) improveOutput.hidden = true;
+  improveOutput.disabled = outputInFlight || outputPreflight || draftConflict;
   updateRegistrationAvailability();
 }
 function textFieldsValid() {
@@ -1347,7 +1389,7 @@ async function openOutput(action, officeFormat = undefined) {
   else if (action === "export_pdf") startRegistration.textContent = "ログインしてPDFの準備へ";
   else startRegistration.textContent = "ログインしてクラウドに保存";
   outputPreflight = true; gateStatus.textContent = unresolvedSteps().length ? "上の「手順を確認する」から編集に戻れます。ほかの画像と端末の保存状態は引き続き確認しています。" : "画像と端末の保存状態を確認しています…"; renderOutputSummary();
-  if (!outputGate.open) outputGate.showModal();
+  if (!outputGate.open) { outputGate.returnValue = ""; outputGate.showModal(); }
   if (pendingImages.size) { gateStatus.textContent = "追加した画像を端末に保存しています。完了後、内容を確認できます。"; await Promise.all([...pendingImages.values()].map((entry) => entry.promise)); }
   if (generation !== outputGateGeneration || !outputGate.open) return;
   await verifyOutputImages(generation);
@@ -1608,6 +1650,7 @@ async function startOutput(outputAction, officeFormat = undefined) {
   const origin = updateRegistrationAvailability();
   if (!origin || outputPreflight || !textFieldsValid() || outputInFlight || pendingImages.size || unresolvedSteps().length || localWriteFailed || activeHandoffAttempt?.tabState === "activating") return;
   outputInFlight = true;
+  improveOutput.hidden = true;
   const previousAttempt = activeHandoffAttempt;
   cancelHandoffRun(previousAttempt);
   const run = { runId: ++handoffRunGeneration, outputAction, officeFormat, resultOnly: Boolean(previousResultId), cancelled: false, handoffId: null, launchId: null, tabId: null, tabState: "none", tabCleanupStarted: false };
@@ -1687,6 +1730,8 @@ async function startOutput(outputAction, officeFormat = undefined) {
       if (startShare) startShare.disabled = false;
     }
     outputInFlight = false;
+    writing.refresh();
+    if (outputGate.open && !activeHandoffAttempt) renderOutputSummary();
   }
 }
 activateHandoff?.addEventListener("click", async () => {
@@ -1730,7 +1775,12 @@ outputGate.addEventListener("cancel", (event) => {
   cancelHandoffRun(attempt);
 });
 outputGate.addEventListener("close", () => {
+  if (outputGate.open) return;
   outputGateGeneration += 1; outputPreflight = false;
+  if (outputGate.returnValue === "writing") {
+    writing.open(document.querySelector("#editWording"), true);
+    return;
+  }
   status.textContent = "ログイン・保存の準備を閉じました。下書きはこの端末に残っています。";
   document.querySelector(outputIntent === "share" ? "#share" : outputIntent === "export_pdf" ? "#exportPdf" : outputIntent === "office" ? (outputOfficeFormat === "docx" ? "#exportWord" : "#exportPowerPoint") : "#save")?.focus({ preventScroll: true });
   const attempt = activeHandoffAttempt;

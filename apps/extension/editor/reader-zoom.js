@@ -1,5 +1,25 @@
-// Enlarge the already-painted preview, including its blackouts. Never
-// fetch an original, even if the preview is recycled during a resize.
+import { drawScreenshot } from "./image-renderer.js";
+import { assertImageDimensions } from "./image-import.js";
+
+// The reader and wording dialog must both apply masks and replacements
+// before enlarging an image. Never fall back to displaying the raw asset.
+const painted = new WeakSet();
+export async function paintReaderImage(canvas, screenshot, current) {
+  painted.delete(canvas);
+  const image = new Image();
+  let timer;
+  try {
+    image.src = screenshot.dataUrl;
+    await Promise.race([image.decode(), new Promise((_, reject) => { timer = setTimeout(reject, 10000); })]);
+    if (!current()) return;
+    assertImageDimensions(image.width, image.height);
+    drawScreenshot(canvas.getContext("2d"), image, screenshot);
+    painted.add(canvas);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function createReaderZoom() {
   const dialog = document.querySelector("#readerZoom");
   const get = (id) => dialog.querySelector("#" + id);
@@ -59,7 +79,7 @@ export function createReaderZoom() {
     get("zoomHeading").textContent = "";
     const trigger = prior;
     prior = null;
-    const scroll = trigger?.closest("#readerScroll");
+    const scroll = trigger?.closest("#readerScroll, #writingList");
     if (!scroll?.isConnected) return;
     if (trigger.disabled) {
       scroll.focus({ preventScroll: true });
@@ -75,7 +95,7 @@ export function createReaderZoom() {
     else if (button.top < viewport.top + clearance) scroll.scrollTop += button.top - viewport.top - clearance;
   });
   return (source, step, screenshot, trigger, pointer) => {
-    if (dialog.open || source.width < 2 || source.height < 2 || !source.parentElement?.dataset.painted) return;
+    if (dialog.open || source.width < 2 || source.height < 2 || !painted.has(source)) return;
     prior = trigger;
     canvas.width = source.width;
     canvas.height = source.height;

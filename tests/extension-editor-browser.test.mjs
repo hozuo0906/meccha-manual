@@ -654,6 +654,184 @@ function assertOpaqueMask(pixel) {
     "the visible crop must show the solid mask instead of the light source image");
 }
 
+test("review the wording of an already checked manual before sharing without changing its pictures", { timeout: 35_000 }, async () => {
+  await withLocalReader(7, async (page, id) => {
+    const read = () => page.evaluate(async (key) => (await import("/storage/draft-store.js")).draftStore.get(key), id);
+    await page.evaluate(async (key) => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      const item = await draftStore.get(key);
+      const templates = [
+        ["click", "【予約】をクリック"],
+        ["input", "「状態」で項目を選びます。\n見つからない場合は下にスクロールしてください。"],
+        ["input", "「状態」で項目を選びます。\n担当者が追記した説明"],
+        ["input", "保護された入力欄に入力する"],
+        ["click", "対象のリンクを開きます。\n見つからない場合は左にスクロールしてください。"],
+        ["click", "【更新】をクリック"],
+        ["navigation", "次のページへ移動する"]
+      ];
+      item.steps.forEach((step, i) => {
+        const [kind, instruction] = templates[i];
+        Object.assign(step, { kind, instruction, at: i * 1000, imageState: { status: "ready", version: 2 } });
+        item.screenshots[i].privacyReview = { reviewRequired: false };
+      });
+      await draftStore.put(item);
+    }, id);
+    await page.reload();
+    const before = await read();
+    const option = page.locator("#writingFields [data-kind=option]");
+    const openReview = page.locator("#editWording");
+    const confirm = page.locator("#writingApply");
+    const previous = page.locator("#writingPolite");
+    await page.locator("#share").click();
+    const prompt = page.locator("#writingFromOutput");
+    await prompt.waitFor();
+    assert.match(await prompt.innerText(), /項目名.*1件/);
+    await prompt.click();
+    await option.waitFor();
+    assert.equal(await page.locator("#outputGate").isVisible(), false);
+    assert.equal(await option.evaluate((node) => document.activeElement === node), true);
+    assert.equal(await previous.isChecked(), false);
+    assert.equal(await confirm.isDisabled(), true);
+    assert.equal(await page.locator("#writingFields input").count(), 3);
+    assert.equal(await option.inputValue(), "");
+    await option.fill("消えるはず");
+    await page.locator("#writingCancel").click();
+    await page.locator("#writingDialog").waitFor({ state: "hidden" });
+    assert.deepEqual((await read()).steps, before.steps);
+    await openReview.click();
+    assert.equal(await option.inputValue(), "");
+    assert.equal(await previous.isChecked(), false);
+    await previous.check();
+    const view = page.locator("#writingFields button").first();
+    await page.evaluate(() => {
+      const original = Image.prototype.decode;
+      Image.prototype.decode = () => new Promise((_, reject) => {
+        window.rejectWordingImage = () => { Image.prototype.decode = original; reject(new Error()); };
+      });
+    });
+    await view.click();
+    await page.locator('#writingFields button[aria-busy="true"]').waitFor({ timeout: 3000 });
+    await option.focus();
+    assert.equal(await view.innerText(), "画像を見る");
+    await page.evaluate(() => window.rejectWordingImage());
+    assert.equal(await page.locator("#writingFields [role=alert]").count(), 0);
+    assert.equal(await page.locator("#readerZoom").isVisible(), false);
+    await page.evaluate(() => {
+      const original = Image.prototype.decode;
+      Image.prototype.decode = () => { Image.prototype.decode = original; return Promise.reject(new Error()); };
+    });
+    await view.click();
+    await page.locator("#writingFields [role=alert]").waitFor({ timeout: 3000 });
+    assert.equal(await page.locator("#readerZoom").isVisible(), false);
+    await view.click();
+    await page.locator("#readerZoom[open]").waitFor();
+    assert.match(await page.locator("#zoomHeading").textContent(), /手順 2.*で選ぶ項目名/);
+    assert.equal(await page.locator("#writingFields [role=alert]").count(), 0);
+    const pixel = await page.locator("#zoomCanvas").evaluate((c) =>
+      [...c.getContext("2d").getImageData(Math.floor(c.width * .77), Math.floor(c.height * .16), 1, 1).data]);
+    assertOpaqueMask(pixel);
+    await page.keyboard.press("Escape");
+    await page.locator("#readerZoom").waitFor({ state: "hidden" });
+    await page.waitForFunction(() => document.activeElement?.matches("#writingFields button"));
+    const session = await page.context().newCDPSession(page);
+    try {
+      await option.focus();
+      await session.send("Input.imeSetComposition", { text: "かりよやく", selectionStart: 5, selectionEnd: 5 });
+      assert.doesNotMatch(await page.locator("#writingFields .writing-preview").first().innerText(), /かりよやく/);
+      assert.equal(await confirm.isDisabled(), true);
+      await session.send("Input.insertText", { text: "仮予約" });
+    } finally { await session.detach(); }
+    await page.locator("#writingFields [data-kind=target]").fill("予約<詳細>");
+    await page.locator("#writingFields [data-kind=result]").fill("一覧に「確定」と表示されます。");
+    assert.equal(await page.locator("#writingCount").innerText(), "5手順を変更");
+    await confirm.click();
+    await page.waitForFunction(() => document.getElementById("status").textContent.includes("5手順の操作文を更新"));
+    const edited = await read();
+    assert.deepEqual(edited.steps.map((step) => step.instruction), [
+      "「予約」をクリックします。",
+      "「状態」で「仮予約」を選びます。\n見つからない場合は下にスクロールしてください。",
+      before.steps[2].instruction, before.steps[3].instruction,
+      "「予約<詳細>」を開きます。\n見つからない場合は左にスクロールしてください。",
+      "「更新」をクリックします。",
+      "「更新」をクリックした後の画面を確認します。\n一覧に「確定」と表示されます。"
+    ]);
+    assert.deepEqual(edited.screenshots, before.screenshots);
+    assert.deepEqual(edited.steps.map((s) => s.imageState), before.steps.map((s) => s.imageState));
+    assert.doesNotMatch(JSON.stringify(edited), /消えるはず|かりよやく/);
+    await page.locator("#undo").click();
+    await openReview.waitFor();
+    await page.waitForFunction(() => document.getElementById("status").textContent.includes("取り消して"));
+    assert.deepEqual((await read()).steps, before.steps);
+    await page.locator("#redo").click();
+    await page.waitForFunction(() => document.getElementById("status").textContent.includes("やり直して"));
+    assert.deepEqual((await read()).steps, edited.steps);
+    await page.reload();
+    await page.locator("#share").click();
+    await page.locator("#outputGate[open]").waitFor();
+    assert.equal(await prompt.isVisible(), false);
+    assert.equal(await page.locator("#reviewProgress").evaluate((element) => element.value), 7);
+  });
+});
+
+test("writing review preserves shortening when filling one label and restores visible keyboard focus", { timeout: 35_000 }, async () => {
+  await withLocalReader(5, async (page, id) => {
+    await page.evaluate(async (key) => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      const item = await draftStore.get(key);
+      const templates = [
+        ["click", "【明日】をクリック"],
+        ["navigation", "次のページへ移動する"],
+        ["input", "「状態」で項目を選びます。"],
+        ["click", "ボタンを操作する"],
+        ["navigation", "次のページへ移動する"]
+      ];
+      item.steps.forEach((step, i) => {
+        const [kind, instruction] = templates[i];
+        Object.assign(step, { kind, instruction, at: i * 1000, imageState: { status: "protected", version: 1 } });
+        item.screenshots[i].privacyReview = { reviewRequired: true };
+        item.screenshots[i].masks = [];
+        item.screenshots[i].annotations = i ? [] : [
+          { id: "t1", type: "rectangle", x: .1, y: .1, width: .25, height: .15, color: "#E20000", strokeWidth: 3 }
+        ];
+      });
+      await draftStore.put(item);
+    }, id);
+    await page.reload();
+    const open = page.locator("#editWording");
+    await page.locator("#quickCopy").waitFor();
+    await open.click();
+    assert.match(await page.locator("#writingHint").innerText(), /先に「4手順にまとめる」/);
+    assert.equal(await page.locator("#writingPolite").isChecked(), false);
+    assert.equal(await page.locator("#writingApply").isDisabled(), true);
+    await page.locator("#writingFields [data-kind=option]").fill("仮予約");
+    assert.equal(await page.locator("#writingCount").innerText(), "1手順を変更");
+    await page.locator("#writingApply").click();
+    await page.waitForFunction(() => document.querySelector("#status").textContent.includes("1手順の操作文を更新"));
+    assert.equal(await page.locator("#organizeSteps").isVisible(), true);
+    assert.match(await page.locator("#quickCopy").innerText(), /4手順にまとめる/);
+    for (const [width, height] of [[320, 480], [683, 384]]) {
+      await page.setViewportSize({ width, height });
+      await open.click();
+      await page.locator("#writingPolite").check();
+      await page.locator("#writingFields [data-kind=target]").fill("予約を更新");
+      await page.locator("#writingFields [data-kind=result]").fill("確定と表示されます。");
+      assert.equal(await page.locator("#writingDialog").evaluate((d) => d.scrollWidth <= d.clientWidth && d.scrollHeight <= d.clientHeight + 1), true);
+      await page.locator("#writingApply").click();
+      await page.waitForFunction(() => document.activeElement?.matches("#detail textarea"));
+      assert.equal(await open.isVisible(), false);
+      await page.waitForFunction(() => {
+        const el = document.activeElement;
+        const box = el.getBoundingClientRect();
+        return document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) === el;
+      }, null, { timeout: 3000 });
+      await page.keyboard.press("Tab");
+      await page.evaluate(() => document.querySelector("#undo").click());
+      await open.waitFor();
+      await page.locator("#quickCopyCompact").waitFor();
+    }
+  });
+});
+
 test("phone single-step view crops the protected canvas and drops the close-up when navigating", { timeout: 25_000 }, async () => {
   await withLocalReader(2, async (page, draftId) => {
     await page.evaluate(async (id) => {
