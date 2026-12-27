@@ -17,6 +17,24 @@ const MIN_DRAG_SIZE = 0.01;
 const HANDLE_SIZE = 0.045;
 const clamp = (value, min = 0, max = 1) => Math.max(min, Math.min(max, value));
 
+// Preserve a plain, fully contained highlight so the reader can zoom in
+// on it. Blackouts, replacements, partial marks and mixed layers always
+// follow the flattened crop path. No out-of-crop data survives in the bitmap.
+export function cropHighlights(annotations, masks, source, crop) {
+  if (masks.length || !annotations.length || annotations.some((item) => item.type !== "rectangle")) return null;
+  const result = [];
+  for (const item of annotations) {
+    const x = item.x * source.width - crop.left;
+    const y = item.y * source.height - crop.top;
+    const width = item.width * source.width;
+    const height = item.height * source.height;
+    const inset = item.strokeWidth / 2;
+    if (x < inset || y < inset || x + width + inset > crop.width || y + height + inset > crop.height) return null;
+    result.push({ ...item, x: x / crop.width, y: y / crop.height, width: width / crop.width, height: height / crop.height });
+  }
+  return cloneAnnotations(result);
+}
+
 function pointerPoint(event, canvas) {
   const rect = canvas.getBoundingClientRect();
   return { x: clamp((event.clientX - rect.left) / Math.max(1, rect.width)), y: clamp((event.clientY - rect.top) / Math.max(1, rect.height)) };
@@ -364,14 +382,16 @@ export function createImageEditor({ dialog, canvas, screenshot, onSave, onCancel
       const masks = copyMasks(working.masks);
       let output = { annotations, masks };
       if (crop) {
-        const full = document.createElement("canvas"); drawScreenshot(full.getContext("2d"), image, output);
         const clipped = document.createElement("canvas");
         const left = Math.floor(crop.x * image.width), top = Math.floor(crop.y * image.height);
         clipped.width = Math.max(1, Math.floor(crop.width * image.width)); clipped.height = Math.max(1, Math.floor(crop.height * image.height));
+        const highlights = cropHighlights(annotations, masks, image, { left, top, width: clipped.width, height: clipped.height });
+        const full = document.createElement("canvas");
+        drawScreenshot(full.getContext("2d"), image, highlights ? { annotations: [], masks: [] } : output);
         clipped.getContext("2d").drawImage(full, left, top, clipped.width, clipped.height, 0, 0, clipped.width, clipped.height);
         const dataUrl = clipped.toDataURL("image/png");
         if (Math.floor(dataUrl.slice(dataUrl.indexOf(",") + 1).length * 3 / 4) > 10 * 1024 * 1024) throw new RangeError("IMAGE_OUTPUT_TOO_LARGE");
-        output = { annotations: [], masks: [], dataUrl, ...(screenshot.privacyReview ? { privacyReview: cropReviewRegions(screenshot.privacyReview, crop) } : {}) };
+        output = { annotations: highlights || [], masks: [], dataUrl, ...(screenshot.privacyReview ? { privacyReview: cropReviewRegions(screenshot.privacyReview, crop) } : {}) };
       }
       const focusTarget = await onSave(output); if (focusTarget === false) throw new Error("save failed");
       state = "closed"; onStateChange?.("closed"); closeEditor("save"); (focusTarget || restoreFocus)?.focus?.();

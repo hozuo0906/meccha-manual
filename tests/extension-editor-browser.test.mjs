@@ -145,6 +145,159 @@ async function readScreenshot(page, draftId, screenshotId = "image-1") {
   }, { draftId, screenshotId });
 }
 
+async function withLocalReader(count, run) {
+  const server = serveExtension();
+  await new Promise((listen) => server.listen(0, "127.0.0.1", listen));
+  const base = "http://127.0.0.1:" + server.address().port;
+  let context;
+  try {
+    const channel = process.platform === "win32" ? "chrome" : "chromium";
+    context = await chromium.launchPersistentContext("", {
+      channel, headless: true, viewport: { width: 1366, height: 850 }, reducedMotion: "reduce"
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(7000);
+    const failures = [];
+    page.on("pageerror", (error) => failures.push(error.name));
+    await context.route(/^https?:/, (route) => {
+      if (new URL(route.request().url()).origin === base) return route.continue();
+      failures.push("unexpected network request");
+      return route.abort();
+    });
+    const id = "reader-synthetic";
+    await seedImageEditorDraft(page, base, id, count);
+    await run(page, id);
+    assert.deepEqual(failures, []);
+  } finally {
+    await context?.close();
+    server.close();
+  }
+}
+
+test("the local reader displays only painted pixels, preserves the selected step and works at phone width", { timeout: 35_000 }, async () => {
+  await withLocalReader(11, async (page) => {
+    const click = (selector) => page.locator(selector).click();
+    const waitForPaint = () => page.locator("#readerSteps section:visible [data-painted=true]").first().waitFor();
+    const blackout = (selector) => page.locator(selector).evaluate((canvas) =>
+      [...canvas.getContext("2d").getImageData(720, 80, 1, 1).data]);
+    await selectStep(page, "step-3");
+    await page.locator("#detail textarea").fill("設定画面を開きます。\n入力内容を確認します。");
+    await click("#previewManual");
+    await page.locator("#readerSteps section[data-index='2'] [data-painted=true]").waitFor();
+    assert.equal(await page.locator("#readerToc [aria-current]").textContent(), "3. 設定画面を開きます。");
+    assert.equal(await page.locator("#readerSteps .reader-context").textContent(), "入力内容を確認します。");
+    assert.equal(await page.locator("#readerSteps img").count(), 0, "no original bitmap is embedded");
+    assert.deepEqual(await blackout("#readerSteps section[data-index='2'] canvas"), [17, 24, 39, 255]);
+    await click("#readerMode");
+    assert.equal(await page.locator("#readerSteps section:visible").count(), 1);
+    await page.keyboard.press("ArrowRight");
+    await waitForPaint();
+    assert.equal(await page.locator("#readerPosition").textContent(), "手順 4 / 11");
+    for (const width of [1024, 390, 320]) {
+      await page.setViewportSize({ width, height: width === 320 ? 680 : 840 });
+      await waitForPaint();
+      const visual = page.locator("#readerSteps section:visible .reader-visual");
+      if (width <= 390) {
+        const { width: w, height } = await visual.boundingBox();
+        assert.ok(Math.abs(w / height - 16 / 9) < .05, "a landscape screenshot must not sit in a tall empty frame");
+      }
+      await click("#readerSteps section:visible .reader-enlarge");
+      assert.deepEqual(await blackout("#zoomCanvas"), [17, 24, 39, 255], "zoom never reveals covered pixels");
+      await click("#zoomBigger");
+      await page.keyboard.press("ArrowRight");
+      assert.equal(await page.locator("#readerPosition").textContent(), "手順 4 / 11", "pan must not advance a step");
+      await click("#zoomNatural");
+      assert.equal(await page.locator("#actualZoom").textContent(), "100%");
+      await click("#zoomFit");
+      assert.ok(await page.locator("#readerZoom footer").evaluate((e) => e.scrollWidth <= e.clientWidth + 1));
+      await page.keyboard.press("Escape");
+      await page.waitForFunction(() => document.querySelector("#zoomCanvas").width === 1);
+      assert.equal(await page.locator("#manualPreview").isVisible(), true);
+      assert.equal(await page.locator(".reader-enlarge:focus").count(), 1);
+    }
+    await click("#editFromPreview");
+    await page.waitForFunction(() => !document.querySelector("#readerSteps canvas"));
+    assert.equal(await page.locator("#step-step-4 textarea").inputValue(), "手順 4");
+    assert.equal(await page.locator("#detail textarea:focus").count(), 1);
+  });
+});
+
+test("step cleanup is opt-in, excludes edited or final screens and is reversible as one change", { timeout: 35_000 }, async () => {
+  await withLocalReader(12, async (page, id) => {
+    await page.evaluate(async (id) => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      const draft = await draftStore.get(id);
+      for (const [index, step] of draft.steps.entries()) {
+        const image = draft.screenshots[index];
+        image.masks = [];
+        step.at = 1000 + index * 400;
+        step.kind = index % 2 === 0 ? "click" : "navigation";
+        step.imageState = { status: "protected", version: 1, attempts: 1, reason: null };
+        step.privacyReview = { reviewRequired: true, reasonCodes: ["manual_image_review"] };
+        image.privacyReview = { ...step.privacyReview };
+        if (step.kind === "navigation") step.instruction = "次のページへ移動する";
+        else image.annotations = [{ id: "box", type: "rectangle", x: .1, y: .2, width: .2, height: .3, color: "#dc2626", strokeWidth: 3 }];
+      }
+      draft.steps[5].instruction = "この画面は確認に必要です";
+      draft.screenshots[7].masks = [{ id: "kept", x: .1, y: .1, width: .1, height: .1 }];
+      draft.steps[9].imageState.version = 2;
+      await draftStore.put(draft);
+    }, id);
+    await page.reload();
+    const click = (selector) => page.locator(selector).click();
+    const ids = () => page.locator("#steps button").evaluateAll((buttons) => buttons.map((el) => el.dataset.stepId));
+    await page.locator("#organizeSteps").waitFor();
+    const original = await ids();
+    await click("#organizeSteps");
+    assert.deepEqual(await page.locator("#cleanupChoices input").evaluateAll((boxes) => boxes.map((b) => b.value)), ["step-2", "step-4"]);
+    await page.keyboard.press("Escape");
+    assert.deepEqual(await ids(), original);
+    await click("#organizeSteps");
+    await page.locator("#cleanupChoices input").last().uncheck();
+    assert.equal(await page.locator("#cleanupResult").textContent(), "12手順 → 11手順");
+    await click("#applyCleanup");
+    await page.locator("#saveState[data-state=saved]").waitFor();
+    assert.deepEqual(await ids(), original.filter((item) => item !== "step-2"));
+    assert.equal(await page.locator("#reviewCount").textContent(), "画像確認 0 / 11");
+    await click("#undo");
+    assert.deepEqual(await ids(), original);
+    await click("#organizeSteps");
+    assert.equal(await page.locator("#cleanupChoices input").count(), 2);
+    await page.keyboard.press("Control+z");
+    assert.equal(await page.locator("#cleanupDialog").isVisible(), true);
+    await page.keyboard.press("Escape");
+    await click("#redo");
+    await page.locator("#saveState[data-state=saved]").waitFor();
+    await page.reload();
+    await page.locator("#steps button").first().waitFor();
+    assert.deepEqual(await ids(), original.filter((item) => item !== "step-2"));
+    assert.deepEqual((await readScreenshot(page, id, "image-8")).masks.map((mask) => mask.id), ["kept"]);
+    assert.equal(await readScreenshot(page, id, "image-2"), undefined);
+    await click("#jumpReview");
+    assert.equal(await page.locator("#step-step-3").isVisible(), true);
+  });
+});
+
+test("a broken screenshot in the local reader has an actionable warning and no raw fallback", { timeout: 20_000 }, async () => {
+  await withLocalReader(3, async (page, id) => {
+    await page.evaluate(async (id) => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      const draft = await draftStore.get(id);
+      draft.screenshots[1].dataUrl = "data:image/png;base64,Qg==";
+      await draftStore.put(draft);
+    }, id);
+    await page.reload();
+    await page.locator("#previewManual").click();
+    await page.locator("#readerMode").click();
+    await page.locator("#readerNext").click();
+    const section = page.locator("#readerSteps section:visible");
+    await section.getByText(/画像を表示できません/).waitFor();
+    assert.equal(await section.locator("img, canvas, .reader-enlarge").count(), 0);
+    await page.locator("#editFromPreview").click();
+    assert.equal(await page.locator("#step-step-2").isVisible(), true);
+  });
+});
+
 test("selected-only preview contains portrait images and releases the previous pixel buffer", { timeout: 35_000 }, async () => {
   const server = serveExtension();
   await new Promise((resolveServer) => server.listen(0, "127.0.0.1", resolveServer));
@@ -215,7 +368,7 @@ test("editor navigation and image edits persist exact annotation and mask coordi
     assert.equal(await page.locator("h1#editor-heading").textContent(), "手順書を編集");
     assert.equal(await page.evaluate(() => document.activeElement?.id), "editor-heading", "編集画面の初期フォーカスはページ見出しから開始する");
 
-    await page.locator('#steps button[aria-controls="step-step-17"]').click();
+    await page.locator('#steps button[data-step-id="step-17"][aria-controls="workSurface"]').click();
     await page.waitForFunction(() => {
       const article = document.querySelector("#step-step-17");
       return article && article.getBoundingClientRect().top >= 0 && article.getBoundingClientRect().top < innerHeight;
@@ -225,7 +378,7 @@ test("editor navigation and image edits persist exact annotation and mask coordi
     assert.equal(await page.locator("#step-step-18").count(), 0, "長い本文へ全手順を並べない");
     await page.locator("#step-step-17 textarea").fill("手順17の説明を保持");
     assert.equal(await page.locator("#step-step-17 textarea").inputValue(), "手順17の説明を保持");
-    await page.locator('#steps button[aria-controls="step-step-1"]').click();
+    await page.locator('#steps button[data-step-id="step-1"][aria-controls="workSurface"]').click();
     await page.locator("#step-step-1").scrollIntoViewIfNeeded();
     assert.equal(await page.locator(".step-article").count(), 1);
 
@@ -1356,7 +1509,9 @@ test("ready config opens the registration tab once and keeps local edits", { tim
   }
 });
 
-test("handoff timeout keeps the editor visible and activation is explicit and idempotent", { timeout: 25_000 }, async () => {
+// Two independent 8s application deadlines plus browser startup, 20 decoded
+// images and teardown. The two per-attempt 12s assertions below still apply.
+test("handoff timeout keeps the editor visible and activation is explicit and idempotent", { timeout: 45_000 }, async () => {
   const server = serveExtension();
   await new Promise((resolveServer) => server.listen(0, "127.0.0.1", resolveServer));
   const port = server.address().port;

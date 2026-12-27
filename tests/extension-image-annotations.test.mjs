@@ -108,6 +108,17 @@ test("manual instruction limits count Unicode code points without splitting surr
   assert.equal(step.instruction.endsWith("😀"), true);
 });
 
+test("cropping keeps only fully enclosed plain rectangles editable and bakes any mixed or private layer", async () => {
+  const { cropHighlights } = await import("../apps/extension/editor/image-editor.js");
+  const source = { width: 1000, height: 500 };
+  const crop = { left: 50, top: 50, width: 500, height: 250 };
+  assert.deepEqual(cropHighlights([rectangle()], [], source, crop), [rectangle({ x: .1, y: .2, width: .6, height: .4 })]);
+  assert.equal(cropHighlights([rectangle()], [{ x: .1, y: .2, width: .3, height: .2 }], source, crop), null);
+  assert.equal(cropHighlights([rectangle(), { type: "replacement" }], [], source, crop), null);
+  assert.equal(cropHighlights([rectangle({ x: .05 })], [], source, crop), null, "partially clipped stroke must be flattened");
+  assert.equal(cropHighlights([rectangle({ y: .8 })], [], source, crop), null);
+});
+
 test("crop rebases only generated-value review outlines into the new output bitmap", async () => {
   const { cropReviewRegions } = await import("../apps/extension/editor/image-editor.js");
   const review = { replacementCount: 2, protectedRegionCount: 1, reviewRequired: true, reasonCodes: ["synthetic_review"], replacements: [

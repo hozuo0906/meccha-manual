@@ -1,0 +1,231 @@
+import { drawScreenshot } from "./image-renderer.js";
+import { assertImageDimensions } from "./image-import.js";
+import { icon } from "./editor-icons.js";
+import { createReaderZoom } from "./reader-zoom.js";
+
+// Render only canvases near the reader. Never fall back to a raw image if
+// annotations or masks cannot be applied. Nothing leaves the extension.
+export function createManualPreview({ draft, screenshotFor, imageStatus, imageLabel, onEdit }) {
+  const dialog = document.querySelector("#manualPreview");
+  const openZoom = createReaderZoom();
+  const get = (id) => dialog.querySelector("#" + id);
+  const scroll = get("readerScroll");
+  const contents = get("readerToc");
+  const picker = get("readerPicker");
+  const body = get("readerSteps");
+  const prev = get("readerPrev");
+  const next = get("readerNext");
+  const mode = get("readerMode");
+  const handles = new WeakMap();
+  let current = 0;
+  let frame = 0;
+  let single = false;
+  let generation = 0;
+  const position = get("readerPosition");
+
+  function release(canvas) {
+    handles.delete(canvas);
+    canvas.width = canvas.height = 1;
+    canvas.style.visibility = "hidden";
+    const box = canvas.parentElement;
+    if (box) {
+      delete box.dataset.painted;
+      if (box.nextElementSibling) box.nextElementSibling.disabled = true;
+    }
+  }
+
+  async function paint(canvas) {
+    const sequence = ++generation;
+    handles.set(canvas, sequence);
+    const currentRender = () => handles.get(canvas) === sequence && dialog.open && canvas.isConnected;
+    const step = draft.steps[Number(canvas.dataset.index)];
+    const screenshot = screenshotFor(step);
+    let timer;
+    try {
+      const image = new Image();
+      image.src = screenshot.dataUrl;
+      await Promise.race([image.decode(), new Promise((_, reject) => { timer = setTimeout(reject, 10000); })]);
+      if (!currentRender()) return;
+      assertImageDimensions(image.width, image.height);
+      drawScreenshot(canvas.getContext("2d"), image, screenshot);
+      canvas.parentElement.style.aspectRatio = canvas.width + " / " + canvas.height;
+      canvas.style.visibility = "visible";
+      canvas.parentElement.dataset.painted = "true";
+      canvas.parentElement.nextElementSibling.disabled = false;
+    } catch {
+      if (!currentRender()) return;
+      observer.unobserve(canvas);
+      release(canvas);
+      const warning = document.createElement("p");
+      warning.className = "reader-warning";
+      warning.textContent = "画像を表示できません。この手順を編集して画像を確認してください。";
+      canvas.parentElement.nextElementSibling.remove();
+      canvas.parentElement.replaceWith(warning);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  const observer = new IntersectionObserver((entries) => {
+    for (const { target, isIntersecting } of entries) {
+      if (!target.isConnected || !dialog.open) continue;
+      if (isIntersecting) void paint(target);
+      else release(target);
+    }
+  }, { root: scroll, rootMargin: "300px 0px" });
+
+  function mark(index) {
+    current = index;
+    position.textContent = "手順 " + (index + 1) + " / " + draft.steps.length;
+    picker.selectedIndex = index;
+    prev.disabled = index === 0;
+    next.disabled = index === draft.steps.length - 1;
+    const link = contents.children[index]?.querySelector("button");
+    contents.querySelector("[aria-current]")?.removeAttribute("aria-current");
+    if (!link) return;
+    link.setAttribute("aria-current", "step");
+    const item = link.getBoundingClientRect();
+    const list = contents.getBoundingClientRect();
+    if (item.top < list.top || item.bottom > list.bottom) contents.scrollTop += item.top - list.top - 10;
+  }
+  function go(index) {
+    if (index < 0 || index >= draft.steps.length) return;
+    mark(index);
+    if (single) {
+      for (const section of body.children) section.hidden = Number(section.dataset.index) !== index;
+    }
+    const offset = body.children[index].getBoundingClientRect().top - scroll.getBoundingClientRect().top + scroll.scrollTop;
+    scroll.scrollTop = single || index === 0 ? 0 : Math.max(0, offset - 16);
+  }
+  function trackScroll() {
+    frame = 0;
+    if (!dialog.open || single || !body.childElementCount) return;
+    const rect = scroll.getBoundingClientRect();
+    let index = 0;
+    if (scroll.scrollTop > 0 && scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 2) {
+      index = body.childElementCount - 1;
+    } else {
+      for (const section of body.children) {
+        if (section.getBoundingClientRect().top > rect.top + Math.min(130, rect.height * .28)) break;
+        index = Number(section.dataset.index);
+      }
+    }
+    if (current !== index) mark(index);
+  }
+  function showStep(step, index) {
+    const [heading, ...more] = (step.instruction?.trim() || "（説明なし）").split(/\r?\n/);
+    const link = document.createElement("button");
+    link.type = "button";
+    const name = document.createElement("span");
+    name.textContent = (index + 1) + ". " + heading;
+    picker.add(new Option(name.textContent, String(index)));
+    link.title = heading;
+    link.append(name);
+    link.addEventListener("click", () => go(index));
+    const item = document.createElement("li");
+    item.append(link);
+    contents.append(item);
+
+    const section = document.createElement("section");
+    section.dataset.index = index;
+    const label = document.createElement("h3");
+    const number = document.createElement("span");
+    number.textContent = index + 1;
+    label.append(number, heading);
+    section.append(label);
+    if (more.join("").trim()) {
+      const context = document.createElement("p");
+      context.className = "reader-context";
+      context.textContent = more.join("\n").trim();
+      section.append(context);
+    }
+    const status = imageStatus(step);
+    const screenshot = screenshotFor(step);
+    if (status !== "none" && (status !== "ready" || !screenshot)) {
+      const note = document.createElement("p");
+      note.className = "reader-warning";
+      note.textContent = imageLabel(step);
+      section.append(note);
+    }
+    if (screenshot && (status === "ready" || status === "protected")) {
+      const box = document.createElement("div");
+      box.className = "reader-visual";
+      const canvas = document.createElement("canvas");
+      canvas.dataset.index = index;
+      canvas.setAttribute("role", "img");
+      canvas.setAttribute("aria-label", "手順" + (index + 1) + "の画像");
+      canvas.style.visibility = "hidden";
+      box.append(canvas);
+      const enlarge = document.createElement("button");
+      enlarge.type = "button";
+      enlarge.disabled = true;
+      enlarge.className = "text-button reader-enlarge";
+      enlarge.setAttribute("aria-label", "手順" + step.order + "の画像を拡大");
+      enlarge.append(icon("magnify"), "画像を拡大");
+      enlarge.addEventListener("click", () => openZoom(canvas, step, screenshot, enlarge));
+      box.addEventListener("click", (event) => {
+        const rect = box.getBoundingClientRect();
+        const scale = Math.min(rect.width / canvas.width, rect.height / canvas.height);
+        const x = .5 + (event.clientX - rect.left - rect.width / 2) / (canvas.width * scale);
+        const y = .5 + (event.clientY - rect.top - rect.height / 2) / (canvas.height * scale);
+        if (x >= 0 && x <= 1 && y >= 0 && y <= 1) openZoom(canvas, step, screenshot, enlarge, { x, y });
+      });
+      section.append(box, enlarge);
+      observer.observe(canvas);
+    }
+    body.append(section);
+  }
+  function setMode(value) {
+    single = value;
+    mode.lastChild.textContent = single ? "全文を表示" : "1手順ずつ";
+    mode.setAttribute("aria-pressed", String(single));
+    dialog.dataset.single = String(single);
+    if (!single) for (const section of body.children) section.hidden = false;
+  }
+  scroll.addEventListener("scroll", () => {
+    if (!frame && !single) frame = requestAnimationFrame(trackScroll);
+  }, { passive: true });
+  mode.addEventListener("click", () => { setMode(!single); go(current); });
+  picker.addEventListener("change", () => go(picker.selectedIndex));
+  prev.addEventListener("click", () => go(current - 1));
+  next.addEventListener("click", () => go(current + 1));
+  get("backToEdit").addEventListener("click", () => dialog.close());
+  get("editFromPreview").addEventListener("click", () => {
+    const id = draft.steps[current]?.id;
+    dialog.close();
+    if (id) onEdit(id);
+  });
+  dialog.addEventListener("keydown", (event) => {
+    if (event.altKey || event.metaKey || event.ctrlKey || event.isComposing) return;
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    go(current + (event.key === "ArrowLeft" ? -1 : 1));
+  });
+  function clear() {
+    observer.disconnect();
+    cancelAnimationFrame(frame);
+    frame = 0;
+    body.querySelectorAll("canvas").forEach(release);
+    body.replaceChildren();
+    contents.replaceChildren();
+    picker.replaceChildren();
+    get("previewLogo").removeAttribute("src");
+  }
+  dialog.addEventListener("close", () => { if (!dialog.open) clear(); });
+
+  return function openPreview({ title, description, selectedStepId }) {
+    if (!draft.steps.length || dialog.open) return;
+    clear();
+    get("previewTitle").textContent = title.trim() || "無題の手順書";
+    get("previewDescription").textContent = description.trim();
+    get("previewMeta").textContent = draft.steps.length + " 手順";
+    const logo = get("previewLogo");
+    logo.hidden = !draft.branding?.logoDataUrl;
+    if (!logo.hidden) logo.src = draft.branding.logoDataUrl;
+    const color = draft.branding?.themeColor;
+    dialog.style.setProperty("--reader-accent", /^#[a-f\d]{6}$/i.test(color) ? color : "#087f7a");
+    setMode(false);
+    dialog.showModal();
+    draft.steps.forEach(showStep);
+    go(Math.max(0, draft.steps.findIndex((step) => step.id === selectedStepId)));
+  };
+}
