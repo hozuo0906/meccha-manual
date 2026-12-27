@@ -422,7 +422,7 @@ async function verifyDraft(t, { images, steps, events, segments, origin, documen
       assert.equal(group[0].kind, "click");
       const image = imageFor(group[0]);
       if (segment.optional && !image) {
-        assert.equal(group[0].imageState.status, "unavailable");
+        assert.equal(group[0].imageState.status, "unavailable", "No safe source: " + group[0].imageState.reason);
         return; // Rejecting an unverifiable frame is safer than guessing.
       }
       checkColor(image, segment.source);
@@ -649,8 +649,16 @@ test("native side panel records phone and tablet orientations and restores the o
     ]) {
       await until(() => evaluate('Boolean(document.querySelector("#mode:enabled")?.getClientRects().length && innerWidth)'), Boolean, "Mode unavailable");
       await evaluate(`document.getElementById("mode").value = "${mode}"`);
+      await target.evaluate(() => {
+        window.recordingSizes = [[innerWidth, innerHeight]];
+        window.onresize = () => window.recordingSizes.push([innerWidth, innerHeight]);
+      });
       await press("start");
-      const session = await until(active, (state) => state?.phase === "recording", "Could not start " + mode);
+      const session = await until(active, (state) => state?.phase === "recording", "Could not start " + mode).catch(async (error) => {
+        const sizes = await target.evaluate(() => window.recordingSizes.slice(-6));
+        const panel = await evaluate('[innerWidth,innerHeight,document.getElementById("status").textContent]');
+        throw new Error(error.message + " " + JSON.stringify({ sizes, panel, bounds: await bounds() }));
+      });
       const size = await target.evaluate(() => ({ width: innerWidth, height: innerHeight }));
       assert.equal(session.mode, mode);
       assert.deepEqual(session.startViewport, size);

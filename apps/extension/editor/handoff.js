@@ -7,7 +7,7 @@ const HANDOFF_KEY_PREFIX = "meccha-manual:handoff:";
 const HANDOFF_READY_KEY_PREFIX = "meccha-manual:handoff-ready:";
 const EXTENSION_ID_PATTERN = /^[a-p]{32}$/;
 const CLAIM_INTENT_ID_PATTERN = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
-const OUTPUT_ACTIONS = new Set(["save", "share", "office"]);
+const OUTPUT_ACTIONS = new Set(["save", "share", "export_pdf", "office"]);
 const OFFICE_FORMATS = new Set(["docx", "pptx"]);
 
 export function validOutputAction(value) {
@@ -148,12 +148,11 @@ export async function findRecoverableHandoff(draftId, draftFingerprint, storage 
   );
   if (pending.length > 0) {
     const matchingIntent = pending.find((value) => value.draftFingerprint === draftFingerprint && value.outputAction === outputAction && (outputAction !== "office" ? value.officeFormat === undefined : value.officeFormat === officeFormat));
-    // An Office request must never adopt a pending save/share claim. That
-    // would return metadata with the wrong intent and could resume the wrong
-    // output after authentication. Existing save/share recovery keeps its
-    // historical fallback behavior.
-    if (matchingIntent || outputAction === "office") return matchingIntent || null;
-    return pending.find((value) => value.draftFingerprint === draftFingerprint) || pending[0];
+    // File exports must resume only the exact version and output the user
+    // selected. Save/share may still reconcile each other's pending writes.
+    if (matchingIntent || outputAction === "office" || outputAction === "export_pdf") return matchingIntent || null;
+    const writes = pending.filter((value) => value.outputAction === "save" || value.outputAction === "share");
+    return writes.find((value) => value.draftFingerprint === draftFingerprint) || writes[0] || null;
   }
   return handoffs.find((value) =>
     value.outputAction === outputAction &&
@@ -204,7 +203,12 @@ export function buildContinueUrl(origin, handoffId, extensionId = globalThis.chr
   const claimOfficeFormat = claimAction === "office" ? (validOfficeFormat(recovery?.officeFormat) ? recovery.officeFormat : officeFormat) : undefined;
   try { validateActionFormat(claimAction, claimOfficeFormat); } catch { throw new Error("INVALID_OFFICE_FORMAT"); }
   if (outputAction === "office" && (claimAction !== "office" || claimOfficeFormat !== officeFormat)) throw new Error("INVALID_OFFICE_FORMAT");
-  const actionParam = claimAction === "share" ? "&action=share" : claimAction === "office" ? `&action=office&officeFormat=${encodeURIComponent(claimOfficeFormat)}` : "";
+  if (claimAction === "export_pdf" || outputAction === "export_pdf") {
+    if (claimAction !== outputAction || !launchId || recovery?.officeFormat !== undefined ||
+        (recovery && recovery.outputAction !== "export_pdf")) throw new Error("INVALID_PDF_INTENT");
+  }
+  const actionParam = claimAction === "export_pdf" ? "&action=export_pdf"
+    : claimAction === "share" ? "&action=share" : claimAction === "office" ? `&action=office&officeFormat=${encodeURIComponent(claimOfficeFormat)}` : "";
   const requestedActionParam = outputAction !== claimAction ? `&requestedAction=${outputAction}` : "";
   const requestedOfficeFormatParam = outputAction === "office" && claimAction === "office" && officeFormat !== claimOfficeFormat ? `&requestedOfficeFormat=${encodeURIComponent(officeFormat)}` : "";
   const launchParam = launchId ? `&launchId=${encodeURIComponent(launchId)}` : "";

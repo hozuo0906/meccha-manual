@@ -179,7 +179,25 @@ async function setSession(session) {
 }
 
 async function measureViewport(tabId) {
-  const [{ result }] = await chrome.scripting.executeScript({ target: { tabId }, func: () => ({ innerWidth, innerHeight }) });
+  // windows.update may resolve before the docked side panel and the page
+  // receive the new bounds. Wait for a short quiet interval in the page so
+  // that the next correction uses the same layout as windows.get.
+  const [{ result }] = await chrome.scripting.executeScript({
+    target: { tabId },
+    func: () => new Promise((resolve) => {
+      let quiet;
+      const finish = () => {
+        clearTimeout(quiet);
+        clearTimeout(deadline);
+        removeEventListener("resize", resized);
+        resolve({ innerWidth, innerHeight });
+      };
+      const resized = () => { clearTimeout(quiet); quiet = setTimeout(finish, 100); };
+      const deadline = setTimeout(finish, 600);
+      addEventListener("resize", resized);
+      resized();
+    })
+  });
   return result;
 }
 
@@ -419,8 +437,18 @@ async function takeScreenshot(session, assertCurrent = () => undefined, event) {
         catch { finish("SCREENSHOT_PAINT_UNAVAILABLE"); }
       })
     });
-  } catch { throw new Error("SCREENSHOT_PAINT_UNAVAILABLE"); }
+  } catch {
+    // A committed navigation can remove the old frame while waiting for
+    // paint. Distinguish that case from a real failure in the same page.
+    assertCaptureCurrent();
+    await assertCaptureTarget(session, initialIdentity);
+    assertCaptureCurrent();
+    throw new Error("SCREENSHOT_PAINT_UNAVAILABLE");
+  }
   if (paintResult?.result?.ready !== true) {
+    assertCaptureCurrent();
+    await assertCaptureTarget(session, initialIdentity);
+    assertCaptureCurrent();
     const reason = paintResult?.result?.reason;
     throw new Error(["TARGET_TAB_NOT_VISIBLE", "SCREENSHOT_PAINT_TIMEOUT", "SCREENSHOT_PAINT_UNAVAILABLE"].includes(reason) ? reason : "SCREENSHOT_PAINT_UNAVAILABLE");
   }
@@ -966,8 +994,13 @@ async function recordStepImage(session, eventId, eventGeneration = captureEventG
     state = { status: "protected", reason: null };
     image = { id: crypto.randomUUID(), dataUrl, ...(result.annotations ? { annotations: result.annotations } : {}), privacyReview: manualImageReview() };
   } catch (error) {
-    // A later screen is never used to silently retry an earlier operation.
+    // Some Chromium builds reject an in-flight script as the old frame
+    // unloads, before the script can return its own reason. Prefer a known
+    // screen change to an unclassified transport error. Never retry it.
     state = captureFailureState(error);
+    if (state.reason === "capture_failed") {
+      try { assertCurrent(); } catch (changed) { state = captureFailureState(changed); }
+    }
   }
   return persistStepImageState(pendingSession, eventId, { ...state, attempts, version }, image);
 }
@@ -1076,7 +1109,6 @@ if (chrome.action?.onClicked?.addListener && chrome.sidePanel?.open) {
 serializeSessionOperation(recoverInterruptedStartingSession).catch(() => undefined);
 
 const HANDOFF_PAGE_READY_SCHEMA = "meccha-manual/cloud-claim-v1";
-const HANDOFF_PAGE_READY_TYPES = new Set(["save", "share", "office"]);
 const HANDOFF_PAGE_READY_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const HANDOFF_PAGE_READY_FINGERPRINT = /^[a-f0-9]{64}$/;
 const HANDOFF_EXTENSION_ID_PATTERN = /^[a-p]{32}$/;
@@ -1084,6 +1116,12 @@ const HANDOFF_OPERATION_ID_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const HANDOFF_READY_KEY_PREFIX = "meccha-manual:handoff-ready:";
 const OFFICE_RETURN_RECEIPT_TTL_MS = 30_000;
 const handoffExternalOperations = new Map();
+
+function samePdfIntent(metadata, ready) {
+  if (metadata?.outputAction !== "export_pdf" && ready?.requestedAction !== "export_pdf") return true;
+  return metadata?.outputAction === "export_pdf" && ready?.requestedAction === "export_pdf" &&
+    metadata.officeFormat === undefined && ready.requestedOfficeFormat === undefined;
+}
 
 function validHandoffIntent(action, officeFormat) {
   return validOutputAction(action) && (action === "office" ? validOfficeFormat(officeFormat) : officeFormat === undefined);
@@ -1200,7 +1238,7 @@ async function handleInitialHandoffAccessReturn(sender, locked = false) {
     Number.isFinite(readyExpiresAt) && Number.isFinite(metadataExpiresAt) && ready.expiresAt === metadata.expiresAt &&
     validIdentity && metadata.status !== "completed" &&
     (pendingRecovery ? recoveryMetadataForHandoff(metadata) !== null : metadataExpiresAt > Date.now());
-  if (!validMetadata) return { ok: false, error: "HANDOFF_ACCESS_RETURN_REJECTED" };
+  if (!validMetadata || !samePdfIntent(metadata, ready)) return { ok: false, error: "HANDOFF_ACCESS_RETURN_REJECTED" };
   if ((ready.requestedAction ?? metadata.outputAction) === "office" && (ready.requestedOfficeFormat ?? metadata.officeFormat) !== metadata.officeFormat) return { ok: false, error: "HANDOFF_ACCESS_RETURN_REJECTED" };
   let pendingUrl;
   try {
@@ -1242,7 +1280,7 @@ async function handleHandoffAccessReturn(message, sender) {
     const validExpiry = Number.isFinite(readyExpiresAt) && Number.isFinite(metadataExpiresAt) && ready.expiresAt === metadata.expiresAt && metadata.expiresAt === message.expiresAt;
     const validIdentity = !metadata?.operationId || metadata.operationId === message.operationId;
     if (!ready || ready.tabId !== sender.tab.id || ready.handoffId !== handoffId || ready.launchId !== message.launchId || ready.activationPolicy === "cancelled" || Number(ready.restoreAttempts || 0) >= 3 ||
-      !metadata || metadata.handoffId !== handoffId || metadata.extensionId !== message.extensionId || !sameHandoffIntent(metadata, message) || metadata.draftFingerprint !== message.draftFingerprint || !validExpiry || !validIdentity || metadata.status === "completed" ||
+      !metadata || metadata.handoffId !== handoffId || metadata.extensionId !== message.extensionId || !sameHandoffIntent(metadata, message) || metadata.draftFingerprint !== message.draftFingerprint || !validExpiry || !validIdentity || !samePdfIntent(metadata, ready) || metadata.status === "completed" ||
       (!pendingRecovery && metadataExpiresAt <= Date.now())) return { ok: false, error: "HANDOFF_ACCESS_RETURN_REJECTED" };
     if ((ready.requestedAction ?? metadata.outputAction) === "office" && (ready.requestedOfficeFormat ?? metadata.officeFormat) !== metadata.officeFormat) return { ok: false, error: "HANDOFF_ACCESS_RETURN_REJECTED" };
     let pendingUrl;
@@ -1298,7 +1336,7 @@ async function handleHandoffPageReady(message, sender) {
     const ready = (await chrome.storage.local.get(readyKey))?.[readyKey];
     const expiresAt = Date.parse(stored?.expiresAt || "");
     if (!stored || stored.handoffId !== message.handoffId || !sameHandoffIntent(stored, message) || !HANDOFF_PAGE_READY_FINGERPRINT.test(stored.draftFingerprint || "") || !Number.isFinite(expiresAt) || expiresAt < Date.now()) return { ok: false, error: "HANDOFF_PAGE_READY_REJECTED" };
-    if (!ready || ready.handoffId !== message.handoffId || ready.launchId !== message.launchId || ready.tabId !== sender.tab.id) return { ok: false, error: "HANDOFF_PAGE_READY_REJECTED" };
+    if (!ready || !samePdfIntent(stored, ready) || ready.handoffId !== message.handoffId || ready.launchId !== message.launchId || ready.tabId !== sender.tab.id) return { ok: false, error: "HANDOFF_PAGE_READY_REJECTED" };
     if (Number.isFinite(Date.parse(ready?.pageReadyAt || "")) && Number.isFinite(Date.parse(ready?.activatedAt || ""))) return { ok: true, status: "ready", extensionId: stored.extensionId, draftFingerprint: stored.draftFingerprint, expiresAt: stored.expiresAt, ...(stored.outputAction === "office" ? { officeFormat: stored.officeFormat } : {}) };
     if (ready?.activationPolicy === "cancelled") return { ok: false, error: "HANDOFF_PAGE_READY_REJECTED" };
     const activationDeadlineAt = Date.parse(ready?.activationDeadlineAt || "");

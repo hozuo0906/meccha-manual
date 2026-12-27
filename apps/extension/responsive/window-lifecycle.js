@@ -30,8 +30,8 @@ export async function applyResponsiveViewport({ windowId, tabId, viewport, windo
   let previousClamp;
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     await windowsApi.update(windowId, bounds);
-    current = await windowsApi.get(windowId);
     actual = await measure(tabId);
+    current = await windowsApi.get(windowId);
     if (withinTolerance(actual, viewport, tolerance)) return { actual, attempts: attempt + 1 };
     // A docked side panel imposes a minimum outer width in some browsers.
     // Accept only a stable browser-imposed phone width at the requested

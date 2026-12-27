@@ -116,6 +116,70 @@ test("Office output carries a required format through the auth handoff", async (
   assert.throws(() => buildContinueUrl("https://meccha-manual-staging.meccha-iiyatsu.com", office.handoffId, office.extensionId, null, "office", null, "xlsx"), /INVALID_OFFICE_FORMAT/);
 });
 
+test("PDF binds the launch to one revision and cannot switch between output actions", async () => {
+  const origin = "https://meccha-manual-staging.meccha-iiyatsu.com";
+  const extension = "a".repeat(32);
+  const launch = "B".repeat(43);
+  const fingerprint = "d".repeat(64);
+  const pdf = createHandoffMetadata("local-pdf", "export_pdf", Date.now(), extension, undefined, fingerprint);
+  const pending = { ...pdf, status: "finalize-pending", operationId: "C".repeat(43), claimIntentId: crypto.randomUUID() };
+  const storage = { async get() { return { [handoffStorageKey(pdf.handoffId)]: pending }; } };
+  const recover = (action, version = fingerprint) => findRecoverableHandoff(pdf.draftId, version, storage, action);
+  assert.deepEqual(await recover("export_pdf"), pending);
+  assert.equal(await recover("export_pdf", "e".repeat(64)), null);
+  for (const action of ["save", "share"]) assert.equal(await recover(action), null);
+  const link = (recovery, action, attempt = launch, format) => buildContinueUrl(origin, pdf.handoffId, extension, recovery, action, attempt, format);
+  const fragment = new URLSearchParams(new URL(link(pending, "export_pdf")).hash.slice(1));
+  assert.equal(fragment.get("action"), "export_pdf");
+  assert.equal(fragment.get("launchId"), launch);
+  assert.equal(fragment.has("officeFormat"), false);
+  assert.equal(fragment.has("requestedAction"), false);
+  assert.throws(() => link(null, "export_pdf", null), /INVALID_PDF_INTENT/u);
+  assert.throws(() => link(null, "export_pdf", launch, "docx"));
+  for (const next of ["save", "share"]) {
+    assert.throws(() => link(pending, next), /INVALID_PDF_INTENT/u);
+    assert.throws(() => link({ ...pending, outputAction: next }, "export_pdf"), /INVALID_PDF_INTENT/u);
+  }
+  assert.throws(() => link({ ...pending, officeFormat: "pptx" }, "export_pdf"), /INVALID_PDF_INTENT/u);
+});
+
+test("PDF rejects the wrong tab, pending action, cancellation and unconfirmed receipt before accessing a draft", async () => {
+  const prev = globalThis.chrome;
+  const handoffId = "P".repeat(43), launchId = "Q".repeat(43);
+  const sender = { url: "https://meccha-manual-staging.meccha-iiyatsu.com/onboarding/continue", frameId: 0, tab: { id: 15 } };
+  const expiresAt = new Date(Date.now() + 60_000).toISOString();
+  const identity = { draftFingerprint: "a".repeat(64), operationId: "J".repeat(43), claimIntentId: crypto.randomUUID() };
+  const metadata = { ...identity, handoffId, draftId: "synthetic-pdf", expiresAt, status: "finalize-pending", outputAction: "export_pdf" };
+  const ready = { handoffId, launchId, requestedAction: "export_pdf", tabId: 15, activationPolicy: "auto", expiresAt };
+  const records = { [handoffStorageKey(handoffId)]: metadata, [handoffReadyStorageKey(handoffId, launchId)]: ready };
+  const request = (type, change = {}, from = sender) => handleExternalCloudClaimMessage({
+    schema: "meccha-manual/cloud-claim-v1", type, action: "export_pdf", handoffId, launchId, ...change
+  }, from);
+  globalThis.chrome = { storage: { local: { async get(key) { return { [key]: records[key] }; } } } };
+  try {
+    assert.equal((await request("handoff.recovery")).status, "finalize-pending");
+    assert.equal((await request("handoff.begin", { officeFormat: "docx" })).error, "HANDOFF_REQUEST_REJECTED");
+    assert.equal((await request("handoff.begin", { launchId: undefined })).error, "HANDOFF_REQUEST_REJECTED");
+    const other = { ...sender, tab: { id: 16 } };
+    for (const type of ["handoff.begin", "handoff.prepare", "handoff.recovery", "handoff.expired"]) {
+      const response = await request(type, type === "handoff.expired" ? identity : {}, other);
+      assert.equal(response.ok, false, type);
+      assert.equal(response.draft, undefined);
+      assert.equal(response.draftFingerprint, undefined);
+    }
+    assert.equal((await request("handoff.completed", { manualId: crypto.randomUUID() })).error, "RECOVERY_IDENTITY_REQUIRED");
+    ready.activationPolicy = "cancelled";
+    assert.equal((await request("handoff.recovery")).error, "RECOVERY_NOT_FOUND");
+    ready.activationPolicy = "auto";
+    ready.requestedAction = "save";
+    assert.equal((await request("handoff.begin")).error, "HANDOFF_EXPIRED_OR_UNKNOWN");
+    assert.equal((await request("handoff.prepare", { action: "save", launchId: undefined })).ok, false);
+  } finally {
+    if (prev === undefined) delete globalThis.chrome;
+    else globalThis.chrome = prev;
+  }
+});
+
 test("Office output never adopts a pending save claim", async () => {
   const storage = {
     async get() { return {
