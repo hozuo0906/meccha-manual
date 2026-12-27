@@ -174,6 +174,103 @@ async function withLocalReader(count, run) {
   }
 }
 
+test("the tablet tools are reachable without covering the step menu or scrolling content", { timeout: 30_000 }, async () => {
+  await withLocalReader(2, async (page) => {
+    for (const width of [769, 900, 1024, 1150]) {
+      await page.setViewportSize({ width, height: 690 });
+      const tools = page.locator(".step-heading .inline-tools");
+      const menu = page.locator(".step-menu summary");
+      const box = await menu.boundingBox();
+      const target = await tools.boundingBox();
+      assert.ok(box && target && box.x + box.width <= target.x && target.x + target.width <= width);
+      await menu.click();
+      await page.locator(".step-controls").waitFor();
+      await menu.click();
+      await tools.click();
+      await page.locator('#contextTools[data-panel-open="true"]').waitFor();
+      await page.keyboard.press("Escape");
+      assert.equal(await tools.getAttribute("aria-expanded"), "false");
+      assert.equal(await tools.evaluate((node) => node === document.activeElement), true);
+    }
+  });
+});
+
+test("review advances only after a confirmed image is saved and never approves the next image", { timeout: 30_000 }, async () => {
+  await withLocalReader(4, async (page, draftId) => {
+    await page.evaluate(async (id) => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      const draft = await draftStore.get(id);
+      for (const image of draft.screenshots) {
+        image.privacyReview = { reviewRequired: true, reasonCodes: ["manual_image_review"] };
+      }
+      await draftStore.put(draft);
+    }, draftId);
+    await page.reload();
+    const advance = page.locator("[data-confirm-next]");
+    await advance.click();
+    await page.locator('#step-step-2 canvas[data-preview-rendered="true"]').waitFor();
+    assert.equal((await readScreenshot(page, draftId)).privacyReview.reviewRequired, false);
+    assert.equal((await readScreenshot(page, draftId, "image-2")).privacyReview.reviewRequired, true);
+    await page.setViewportSize({ width: 320, height: 660 });
+    await page.locator("#detail [data-confirm-image]").click();
+    await page.locator("#step-step-2 .next-review").waitFor();
+    await page.locator(".next-review").click();
+    await page.locator('#step-step-3 canvas[data-preview-rendered="true"]').waitFor();
+    await page.evaluate(async () => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      draftStore.put = async () => { throw new Error("synthetic failure"); };
+    });
+    await advance.click();
+    await page.locator("#retrySave").waitFor();
+    assert.equal(await page.locator("#detail article").getAttribute("data-step-id"), "step-3");
+    assert.equal((await readScreenshot(page, draftId, "image-3")).privacyReview.reviewRequired, true);
+    await page.reload();
+    await advance.click();
+    await page.locator("#step-step-4 [data-confirm-image]").waitFor();
+    assert.equal(await advance.count(), 0);
+    await page.locator("#detail [data-confirm-image]").click();
+    await page.waitForFunction(() => document.getElementById("reviewProgress").value === 4);
+    await page.reload();
+    await page.waitForFunction(() => document.getElementById("reviewProgress").value === 4);
+  });
+});
+
+test("phone single-step view crops the protected canvas and drops the close-up when navigating", { timeout: 25_000 }, async () => {
+  await withLocalReader(2, async (page, draftId) => {
+    await page.evaluate(async (id) => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      const draft = await draftStore.get(id);
+      draft.screenshots[0].annotations = [{
+        id: "ring", type: "rectangle", x: .68, y: .08, width: .18, height: .16, color: "#dc2626", strokeWidth: 3
+      }];
+      await draftStore.put(draft);
+    }, draftId);
+    await page.reload();
+    await page.setViewportSize({ width: 320, height: 680 });
+    await page.locator("#previewManual").click();
+    await page.locator("#readerSteps .reader-visual[data-painted]").first().waitFor();
+    await page.locator("#readerMode").click();
+    const detail = page.locator(".reader-closeup canvas");
+    await detail.waitFor();
+    const pixel = await detail.evaluate((canvas) => {
+      const x = Math.floor(canvas.width / 2);
+      const y = Math.floor(canvas.height / 2);
+      return [...canvas.getContext("2d").getImageData(x, y, 1, 1).data];
+    });
+    assert.deepEqual(pixel, [17, 24, 39, 255]);
+    await page.locator("#readerNext").click();
+    assert.equal(await detail.count(), 0);
+    await page.locator("#readerPrev").click();
+    await detail.waitFor();
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await detail.waitFor({ state: "detached" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await detail.waitFor();
+    await page.locator("#readerMode").click();
+    assert.equal(await detail.count(), 0);
+  });
+});
+
 test("the local reader displays only painted pixels, preserves the selected step and works at phone width", { timeout: 35_000 }, async () => {
   await withLocalReader(11, async (page) => {
     const click = (selector) => page.locator(selector).click();

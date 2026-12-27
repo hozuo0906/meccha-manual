@@ -234,7 +234,7 @@ function button(text, action, className = "secondary") {
 function closePanels() {
   document.querySelectorAll("[data-panel-open]").forEach((panel) => delete panel.dataset.panelOpen);
   document.querySelector("#panelBackdrop").hidden = true;
-  document.querySelectorAll(".mobile-actions [aria-expanded]").forEach((node) => node.setAttribute("aria-expanded", "false"));
+  document.querySelectorAll(".mobile-actions [aria-expanded], .inline-tools").forEach((node) => node.setAttribute("aria-expanded", "false"));
   panelTrigger?.focus({ preventScroll: true }); panelTrigger = null;
 }
 function openPanel(name, trigger) {
@@ -548,8 +548,7 @@ async function drawPreview(canvas, screenshot) {
     }
     canvas.style.visibility = "visible"; canvas.dataset.previewRendered = "true";
     canvas.setAttribute("aria-label", "記録した画面。クリックして画像を調整");
-    const confirm = canvas.closest(".screenshot-area")?.querySelector("[data-confirm-image]");
-    if (confirm) confirm.disabled = false;
+    for (const control of canvas.closest(".screenshot-area")?.querySelectorAll("[data-confirm-image], [data-confirm-next]") || []) control.disabled = false;
   } catch {
     if (previewGenerations.get(canvas) !== generation || !canvas.isConnected) return;
     const step = draft.steps.find((entry) => entry.id === canvas.dataset.stepId);
@@ -656,13 +655,25 @@ function renderScreenshot(step) {
     const manualReview = privacy?.reasonCodes?.includes("manual_image_review");
     if (manualReview || uploadFailures.has(step.id)) {
       const keepOriginal = uploadFailures.has(step.id);
-      const confirm = button(keepOriginal ? "元の画像を使う" : "画像を確認しました", () => confirmImage(step), "confirm-image");
-      confirm.prepend(icon("check"));
+      const canAdvance = !keepOriginal && unresolvedSteps().some((other) => other.id !== step.id && other.screenshotId !== step.screenshotId);
+      const confirm = button(keepOriginal ? "元の画像を使う" : canAdvance ? "確認のみ" : "画像を確認しました",
+        () => confirmImage(step), canAdvance ? "confirm-current secondary" : "confirm-image");
+      if (!canAdvance) confirm.prepend(icon("check"));
       confirm.dataset.confirmImage = "";
       confirm.disabled = true;
       const guidance = document.createElement("span");
       guidance.textContent = keepOriginal ? "差し替え前の画像を表示中です。" : "公開できない情報が写っていないか確認してください。";
-      recovery.append(confirm, guidance);
+      const actions = document.createElement("div");
+      actions.className = "review-actions";
+      actions.append(confirm);
+      if (canAdvance) {
+        const advance = button("確認して次へ", () => confirmImage(step, true), "confirm-image");
+        advance.append(icon("next"));
+        advance.dataset.confirmNext = "";
+        advance.disabled = true;
+        actions.append(advance);
+      }
+      recovery.append(guidance, actions);
     } else {
       recovery.append(button("安全な画像へ差し替える", () => detail.querySelector("input[type=file]")?.click()), button("説明だけの手順にする", () => makeTextOnly(step)));
     }
@@ -751,7 +762,7 @@ function createUploadPanel(step, screenshot) {
   panel.append(hint, uploadButton, fileInput, message); return panel;
 }
 
-async function confirmImage(step) {
+async function confirmImage(step, advance = false) {
   const currentStep = draft.steps.find((entry) => entry.id === step.id);
   const shown = detail.querySelector(".screenshot-canvas");
   if (!currentStep || pendingImages.has(currentStep.id) || currentStep.id !== selectedStepId ||
@@ -767,11 +778,19 @@ async function confirmImage(step) {
     if (linkedStep.privacyReview) linkedStep.privacyReview.reviewRequired = false;
     setImageState(linkedStep, "ready");
   }
-  const action = detail.querySelector("[data-confirm-image]");
-  if (action) action.disabled = true;
-  await persist("確認結果をこの端末に保存しました。");
+  const action = detail.querySelector(advance ? "[data-confirm-next]" : "[data-confirm-image]");
+  const version = currentStep.imageState.version;
+  for (const control of detail.querySelectorAll("[data-confirm-image], [data-confirm-next]")) control.disabled = true;
+  const saved = await persist("確認結果をこの端末に保存しました。");
   const renderedStep = draft.steps.find((entry) => entry.id === currentStep.id);
   const restoreFocus = action && document.activeElement === document.body && selectedStepId === currentStep.id;
+  // A delayed save cannot change the user's selection or interrupt a newer edit.
+  if (advance && saved && action?.isConnected && renderedStep?.imageState?.version === version &&
+      selectedStepId === currentStep.id && !imageDialog.open && !panelTrigger &&
+      (restoreFocus || document.activeElement === action) && nextUnresolved()) {
+    goToReview();
+    return;
+  }
   if (renderedStep) renderStepArticle(renderedStep);
   renderListOnly();
   if (restoreFocus) detail.querySelector(".next-review, .next-step:not(:disabled)")?.focus({ preventScroll: true });
@@ -941,7 +960,11 @@ function render() {
     await persist("手順を削除しました。取り消すことができます。");
   }, "danger");
   controls.append(duplicate, remove);
-  menu.append(summary, controls); headingRow.append(previous, heading, next, menu); article.append(headingRow, renderScreenshot(step));
+  const tools = button("画像ツール", (event) => openPanel("tools", event.currentTarget), "inline-tools secondary");
+  tools.prepend(icon("edit"));
+  tools.setAttribute("aria-controls", "contextTools");
+  tools.setAttribute("aria-expanded", "false");
+  menu.append(summary, controls); headingRow.append(previous, heading, next, menu, tools); article.append(headingRow, renderScreenshot(step));
   const label = document.createElement("label"); label.className = "instruction-label"; label.textContent = "操作の説明";
   const instruction = document.createElement("textarea");
   instruction.placeholder = "例）カレンダーで予約を選びます。";

@@ -22,6 +22,45 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
   let single = false;
   let generation = 0;
   const position = get("readerPosition");
+  const compact = matchMedia("(max-width:600px)");
+  const detail = document.createElement("figure");
+  detail.className = "reader-closeup";
+  const detailLabel = document.createElement("figcaption");
+  detailLabel.textContent = "操作箇所";
+  const detailImage = document.createElement("canvas");
+  detailImage.setAttribute("role", "img");
+  detail.append(detailLabel, detailImage);
+
+  // Keep the whole screen for context. On a phone also show a readable
+  // close-up from the painted, masked canvas. Only one extra canvas is live.
+  function clearDetail() {
+    detail.remove();
+    detailImage.width = detailImage.height = 1;
+  }
+  function showDetail() {
+    clearDetail();
+    if (!single || !compact.matches || !dialog.open) return;
+    const section = body.children[current];
+    const canvas = section?.querySelector(".reader-visual[data-painted] canvas");
+    if (!canvas || section.hidden) return;
+    const target = screenshotFor(draft.steps[current])?.annotations?.find((item) => item.type === "rectangle");
+    if (!target || ![target.x, target.y, target.width, target.height].every(Number.isFinite) ||
+        target.width <= 0 || target.height <= 0 || target.x < 0 || target.y < 0 ||
+        target.x + target.width > 1 || target.y + target.height > 1) return;
+    const { width, height } = canvas;
+    const w = Math.max(190, Math.ceil(target.width * width + 44));
+    const h = Math.min(height, Math.max(94, Math.ceil(target.height * height + 74)));
+    if (w > width * .74 || h > w * .85) return;
+    const x = Math.max(0, Math.min(width - w, Math.round((target.x + target.width / 2) * width - w / 2)));
+    const y = Math.max(0, Math.min(height - h, Math.round(target.y * height - 51)));
+    const scale = Math.min(1, 1200 / w);
+    detailImage.width = Math.round(w * scale);
+    detailImage.height = Math.round(h * scale);
+    detailImage.setAttribute("aria-label", "手順" + (current + 1) + "の囲み枠を拡大");
+    detailImage.getContext("2d").drawImage(canvas, x, y, w, h, 0, 0, detailImage.width, detailImage.height);
+    section.append(detail);
+  }
+  compact.addEventListener("change", showDetail);
 
   function release(canvas) {
     handles.delete(canvas);
@@ -29,6 +68,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     canvas.style.visibility = "hidden";
     const box = canvas.parentElement;
     if (box) {
+      if (box.parentElement === detail.parentElement) clearDetail();
       delete box.dataset.painted;
       if (box.nextElementSibling) box.nextElementSibling.disabled = true;
     }
@@ -52,6 +92,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
       canvas.style.visibility = "visible";
       canvas.parentElement.dataset.painted = "true";
       canvas.parentElement.nextElementSibling.disabled = false;
+      if (Number(canvas.dataset.index) === current) showDetail();
     } catch {
       if (!currentRender()) return;
       observer.unobserve(canvas);
@@ -93,6 +134,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     if (single) {
       for (const section of body.children) section.hidden = Number(section.dataset.index) !== index;
     }
+    showDetail();
     const offset = body.children[index].getBoundingClientRect().top - scroll.getBoundingClientRect().top + scroll.scrollTop;
     scroll.scrollTop = single || index === 0 ? 0 : Math.max(0, offset - 16);
   }
@@ -201,6 +243,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     go(current + (event.key === "ArrowLeft" ? -1 : 1));
   });
   function clear() {
+    clearDetail();
     observer.disconnect();
     cancelAnimationFrame(frame);
     frame = 0;
