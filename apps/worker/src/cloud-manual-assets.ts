@@ -688,8 +688,13 @@ export const CLOUD_MANUAL_JS = `(() => {
   }
   function clearProtectedEditor() { manuals = []; selected = null; detailData = null; editorState = null; dirty = false; saveState = null; shareState = null; shareToken = null; shareMetaError = null; sharePending = null; renderList(); renderDetail(null); }
   function showPdfAccessLost() {
+    showManualAccessLost("認証または閲覧権限を確認できないため、手順書を閉じました。ログイン状態を確認してください。");
+  }
+  function showManualAccessLost(note) {
+    undoStack = []; redoStack = [];
+    activeCloudImageEditor?.dispose(); activeCloudImageEditor = null; pendingImageJobs.clear();
     clearProtectedEditor();
-    setMessage("認証または閲覧権限を確認できないため、手順書を閉じました。ログイン状態を確認してください。", "error");
+    setMessage(note, "error");
     const retry = make("button", "画面を更新する", "primary");
     retry.type = "button"; retry.addEventListener("click", () => location.reload());
     const panel = make("section", "", "cloud-empty-library cloud-list-unavailable");
@@ -732,13 +737,51 @@ export const CLOUD_MANUAL_JS = `(() => {
   function downloadOfficeBytes(bytes, fileName, mimeType) { const blob = new Blob([bytes], { type: mimeType }); const url = URL.createObjectURL(blob); const link = document.createElement("a"); link.href = url; link.download = fileName; link.rel = "noopener"; document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 0); }
   function officeImageError(index) { const error = new Error("office-image-failed"); error.code = "office-image-failed"; error.stepIndex = index; return error; }
   function officeExportChanged() { const error = new Error("office-export-changed"); error.code = "office-export-changed"; return error; }
+  function officeCheckError(code) { return Object.assign(new Error(code), { code }); }
+  function assertOfficeContext(snapshot) {
+    if (requestSerial !== snapshot.requestSerial || editVersion !== snapshot.editVersion || detailData !== snapshot.saved ||
+        selected?.id !== snapshot.manualId || saveInFlight || activeCloudImageEditor || cloudImageBusy || pendingImageJobs.size) throw officeExportChanged();
+  }
+  async function verifyOfficeAccess(snapshot) {
+    assertOfficeContext(snapshot);
+    // Detail access can be shared. Only /manuals resolves the signed-in
+    // owner's personal workspace. Never insert the fetched page into the DOM.
+    let workspace, latest;
+    try {
+      const response = await fetch("/manuals", { credentials: "same-origin", cache: "no-store", redirect: "error" });
+      if (!response.ok) throw Object.assign(new Error("office-workspace"), { status: response.status });
+      if (response.url !== location.origin + "/manuals" || response.headers.get("content-type")?.split(";")[0] !== "text/html") throw new Error("office-workspace");
+      const page = new DOMParser().parseFromString(await response.text(), "text/html");
+      const roots = page.querySelectorAll('main#cloud-manuals[data-editor-mode="cloud"]');
+      if (roots.length !== 1 || !roots[0].dataset.workspaceId) throw new Error("office-workspace");
+      workspace = roots[0].dataset.workspaceId;
+      if (workspace === workspaceId) latest = await json(workspacePath() + "/manuals/" + encodeURIComponent(snapshot.manualId), { redirect: "error" });
+    } catch (error) {
+      if ([401, 403, 404].includes(error?.status)) throw officeCheckError("office-access-lost");
+      throw officeCheckError("office-check-failed");
+    }
+    if (workspace !== workspaceId) throw officeCheckError("office-account-changed");
+    assertOfficeContext(snapshot);
+    if (!latest?.manual || typeof latest.permissions?.canEdit !== "boolean") throw officeCheckError("office-check-failed");
+    if (!latest.permissions.canEdit && snapshot.saved.permissions?.canEdit !== false) throw officeCheckError("office-access-lost");
+    // A read-only manual can have only a published revision. Compare the
+    // server's displayed revision, leaving local edits out of the comparison.
+    const manual = latest.manual;
+    const current = manual.currentDraftRevisionId === null ? manual.currentPublishedRevisionId ?? null : manual.currentDraftRevisionId;
+    if (manual.currentDraftRevisionId !== snapshot.saved.manual.currentDraftRevisionId ||
+        latest.draft?.state !== snapshot.saved.draft?.state || !snapshot.saved.draft ||
+        !samePrintSource({ ...latest, manual: { ...manual, currentDraftRevisionId: current } }, snapshot.saved)) {
+      throw officeCheckError("office-source-changed");
+    }
+  }
   function blobToDataUrl(blob) { return new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("image-data-url-failed")); reader.onerror = () => reject(reader.error || new Error("image-data-url-failed")); reader.onabort = () => reject(new Error("image-data-url-aborted")); reader.readAsDataURL(blob); }); }
   async function renderOfficeImage(step, index, imageBudget, tools) {
     if (!step?.assetId) return null;
     const source = imageUrlFor(step);
     if (!source) throw officeImageError(index);
     let response;
-    try { response = await fetch(source, { credentials: "same-origin", cache: "no-store" }); } catch { throw officeImageError(index); }
+    try { response = await fetch(source, { credentials: "same-origin", cache: "no-store", redirect: "error" }); } catch { throw officeImageError(index); }
+    if (response.status === 401 || response.status === 403) throw officeCheckError("office-access-lost");
     if (!response.ok) throw officeImageError(index);
     const sourceBlob = await response.blob();
     try {
@@ -759,24 +802,31 @@ export const CLOUD_MANUAL_JS = `(() => {
     if (officeExportBusy || saveInFlight) return;
     if (!detailData || !editorState) { setMessage("\u5148\u306b\u624b\u9806\u66f8\u3092\u9078\u629e\u3057\u3066\u304f\u3060\u3055\u3044\u3002", "warning"); return; }
     if (activeCloudImageEditor || cloudImageBusy || pendingImageJobs.size) { setMessage("\u753b\u50cf\u306e\u7de8\u96c6\u30fb\u4fdd\u5b58\u3092\u5b8c\u4e86\u3057\u3066\u304b\u3089Office\u51fa\u529b\u3092\u5b9f\u884c\u3057\u3066\u304f\u3060\u3055\u3044\u3002", "warning"); return; }
-    const exportSnapshot = { manualId: detailData.manual.id, requestSerial, editVersion, title: String(editorState.title || ""), description: String(editorState.description || ""), steps: clone(editorState.steps) };
+    const exportSnapshot = { saved: detailData, manualId: detailData.manual.id, requestSerial, editVersion, title: String(editorState.title || ""), description: String(editorState.description || ""), steps: clone(editorState.steps) };
     officeExportBusy = true; if (button) button.disabled = true; setMessage((format === "docx" ? "Word" : "PowerPoint") + "\u30d5\u30a1\u30a4\u30eb\u3092\u4f5c\u6210\u3057\u3066\u3044\u307e\u3059\u3002");
     try {
       const tools = officeTools();
       const imageBudget = { used: 0 };
       const steps = [];
+      if (exportSnapshot.steps.some(step => step.assetId)) await verifyOfficeAccess(exportSnapshot);
       for (const [index, step] of exportSnapshot.steps.entries()) {
-        if (requestSerial !== exportSnapshot.requestSerial || editVersion !== exportSnapshot.editVersion || detailData?.manual?.id !== exportSnapshot.manualId) throw officeExportChanged();
+        assertOfficeContext(exportSnapshot);
         steps.push({ number: index + 1, title: String(step.title || "").trim(), instruction: String(step.instruction || ""), image: await renderOfficeImage(step, index, imageBudget, tools) });
       }
-      if (requestSerial !== exportSnapshot.requestSerial || editVersion !== exportSnapshot.editVersion || detailData?.manual?.id !== exportSnapshot.manualId) throw officeExportChanged();
+      await verifyOfficeAccess(exportSnapshot);
+      assertOfficeContext(exportSnapshot);
       const value = { title: exportSnapshot.title, description: exportSnapshot.description, steps };
       const bytes = format === "docx" ? tools.buildDocx(value) : tools.buildPptx(value);
       const mime = format === "docx" ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document" : "application/vnd.openxmlformats-officedocument.presentationml.presentation";
       downloadOfficeBytes(bytes, officeFileName(exportSnapshot.title, format === "docx" ? "docx" : "pptx"), mime);
       setMessage((format === "docx" ? "Word" : "PowerPoint") + "\u30d5\u30a1\u30a4\u30eb\u3092\u66f8\u304d\u51fa\u3057\u307e\u3057\u305f\u3002\u30af\u30e9\u30a6\u30c9\u306e\u5185\u5bb9\u3084\u5171\u6709\u8a2d\u5b9a\u306f\u5909\u66f4\u3057\u3066\u3044\u307e\u305b\u3093\u3002", "success");
     } catch (error) {
-      if (error?.code === "office-export-changed") setMessage("\u7de8\u96c6\u4e2d\u306e\u5185\u5bb9\u304c\u5909\u308f\u3063\u305f\u305f\u3081\u3001Office\u30d5\u30a1\u30a4\u30eb\u306e\u66f8\u304d\u51fa\u3057\u3092\u4e2d\u6b62\u3057\u307e\u3057\u305f\u3002\u6700\u65b0\u306e\u5185\u5bb9\u3067\u518d\u5b9f\u884c\u3057\u3066\u304f\u3060\u3055\u3044\u3002", "warning");
+      if (requestSerial !== exportSnapshot.requestSerial || detailData !== exportSnapshot.saved) return;
+      if (error?.code === "office-account-changed") showManualAccessLost("ログイン中のアカウントが変わったため、手順書を閉じました。元のアカウントで開き直してください。");
+      else if (error?.code === "office-access-lost") showManualAccessLost("手順書またはアクセス権限を確認できないため、手順書を閉じました。ログイン状態と権限を確認してください。");
+      else if (error?.code === "office-check-failed") setMessage("ログイン状態と保存内容を確認できませんでした。通信状態を確認して、もう一度書き出してください。", "error");
+      else if (error?.code === "office-source-changed") setMessage("保存された版が変わったため、書き出しを中止しました。編集中の内容は保持しています。最新の手順書を確認してください。", "warning");
+      else if (error?.code === "office-export-changed") setMessage("\u7de8\u96c6\u4e2d\u306e\u5185\u5bb9\u304c\u5909\u308f\u3063\u305f\u305f\u3081\u3001Office\u30d5\u30a1\u30a4\u30eb\u306e\u66f8\u304d\u51fa\u3057\u3092\u4e2d\u6b62\u3057\u307e\u3057\u305f\u3002\u6700\u65b0\u306e\u5185\u5bb9\u3067\u518d\u5b9f\u884c\u3057\u3066\u304f\u3060\u3055\u3044\u3002", "warning");
       else if (error?.code === "office-image-failed") setMessage("\u753b\u50cf\u3092\u8aad\u307f\u8fbc\u3081\u306a\u3044\u624b\u9806\u304c\u3042\u308b\u305f\u3081\u3001Office\u30d5\u30a1\u30a4\u30eb\u3092\u66f8\u304d\u51fa\u3057\u307e\u305b\u3093\u3067\u3057\u305f\u3002\u753b\u50cf\u3092\u78ba\u8a8d\u3057\u3066\u518d\u8a66\u884c\u3057\u3066\u304f\u3060\u3055\u3044\u3002", "error");
       else if (["office-image-budget", "office-archive-budget", "office-zip32-overflow", "office-zip16-overflow", "office-zip-entry-count"].includes(error?.code)) setMessage(error.userMessage || "\u753b\u50cf\u5bb9\u91cf\u304c\u5927\u304d\u305f\u3081\u3001\u753b\u50cf\u3092\u5c0f\u3055\u304f\u3059\u308b\u304b\u624b\u9806\u66f8\u3092\u5206\u3051\u3066\u518d\u8a66\u884c\u3057\u3066\u304f\u3060\u3055\u3044\u3002", "error");
       else setMessage("Office\u30d5\u30a1\u30a4\u30eb\u3092\u66f8\u304d\u51fa\u305b\u307e\u305b\u3093\u3067\u3057\u305f\u3002\u30bf\u30a4\u30c8\u30eb\u3084\u672c\u6587\u3092\u78ba\u8a8d\u3057\u3066\u518d\u7de8\u96c6\u3057\u3066\u304b\u3089\u3001\u3082\u3046\u4e00\u5ea6\u304a\u8a66\u3057\u304f\u3060\u3055\u3044\u3002", "error");
