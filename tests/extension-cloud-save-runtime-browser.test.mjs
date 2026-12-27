@@ -412,11 +412,14 @@ const interruptedClaims = [
   { from: "save", to: "exportPdf", edit: true, image: "missing" },
   { from: "share", to: "exportWord", edit: true, image: "review" },
   { from: "exportWord", to: "exportPowerPoint" },
-  { from: "exportPdf", to: "exportPdf", expired: true, pending: true }
+  { from: "exportPdf", to: "exportPdf", expired: true, pending: true },
+  { from: "save", to: "save", incomplete: "title" },
+  { from: "save", to: "exportWord", incomplete: "instruction" },
+  { from: "save", to: "exportPdf", incomplete: "steps" }
 ];
 
 for (const [index, scenario] of interruptedClaims.entries()) {
-  const reason = scenario.expired ? "after expiry" : scenario.edit ? "after editing" : "after changing the output";
+  const reason = scenario.incomplete ? "with incomplete " + scenario.incomplete : scenario.expired ? "after expiry" : scenario.edit ? "after editing" : "after changing the output";
   test(`an interrupted claim for ${scenario.from} is checked without resending or exporting for ${scenario.to} ${reason}`,
     { timeout: 60_000 }, async t => verifyInterruptedClaim(t, scenario, index));
 }
@@ -470,12 +473,15 @@ async function verifyInterruptedClaim(t, scenario, index) {
     });
     const actionByControl = { exportPdf: "export_pdf", exportWord: "office", exportPowerPoint: "office", save: "save", share: "share" };
     const statusCheck = "前回の保存結果を確認する";
-    const openGate = async (editor, control, expectReview = false) => {
+    const clickOutput = async (editor, control) => {
       if (control.startsWith("export")) {
         const menu = editor.locator(".header-office-actions");
         if (!await menu.evaluate(node => node.open)) await menu.locator("summary").click();
       }
       await editor.locator("#" + control).click();
+    };
+    const openGate = async (editor, control, expectReview = false) => {
+      await clickOutput(editor, control);
       const start = editor.locator("#outputGate[open] " + (control === "share" ? "#startShare" : "#startRegistration") + (expectReview ? ":disabled" : ":enabled"));
       if (expectReview) {
         await editor.locator("#gateStatus").filter({ hasText: "確認が必要な手順" }).waitFor();
@@ -491,7 +497,7 @@ async function verifyInterruptedClaim(t, scenario, index) {
     const launch = async (editor, control, resultsOnly) => {
       const start = await openGate(editor, control);
       assert.equal(await start.innerText() === statusCheck, resultsOnly, control + " recovery label");
-      if (resultsOnly && scenario.image) {
+      if (resultsOnly && (scenario.image || scenario.incomplete)) {
         assert.equal(await editor.locator("#outputIssues button").count(), 0);
         assert.equal(await editor.locator("#outputSummaryTitle:visible, #outputSummary:visible").count(), 0);
         assert.doesNotMatch(await editor.locator("#gateStatus").innerText(), /手順を選んで|画像の問題/);
@@ -546,10 +552,21 @@ async function verifyInterruptedClaim(t, scenario, index) {
         cloudRef: { workspaceId: claim.workspace_id, manualId: claim.manual_id, revisionId: claim.completed_revision_id,
           updatedAt: claim.completed_updated_at, contentVersion: claim.completed_content_version, savedFingerprint: previous.draftFingerprint } });
     }
-    const editedTitle = scenario.edit ? "編集後の研修資料 " + index : draft.title;
-    if (scenario.edit) {
+    const editedTitle = scenario.incomplete === "title" ? "" : scenario.edit ? "編集後の研修資料 " + index : draft.title;
+    if (scenario.edit || scenario.incomplete === "title") {
       await editor.locator("#title").fill(editedTitle);
       await editor.waitForFunction(async ({ key, title }) => (await (await import("../storage/draft-store.js")).draftStore.get(key))?.title === title, { key: id, title: editedTitle });
+    }
+    if (scenario.incomplete === "instruction") {
+      await editor.locator("#detail textarea").fill("");
+      await editor.locator("#saveState[data-state=saved]").waitFor();
+      assert.equal((await readDraft()).steps[0].instruction, "");
+    } else if (scenario.incomplete === "steps") {
+      await editor.locator(".step-menu summary").click();
+      await editor.locator(".step-menu button.danger").click();
+      await editor.locator("#detail .editor-empty").waitFor();
+      await editor.locator("#saveState[data-state=saved]").waitFor();
+      assert.equal((await readDraft()).steps.length, 0);
     }
     if (scenario.image) {
       const replacement = await readDraft();
@@ -563,7 +580,7 @@ async function verifyInterruptedClaim(t, scenario, index) {
       await editor.locator("#steps button").first().waitFor();
     }
     const before = await readDraft();
-    assert.equal((await fingerprintDraft(before)) !== previous.draftFingerprint, Boolean(scenario.edit));
+    assert.equal((await fingerprintDraft(before)) !== previous.draftFingerprint, Boolean(scenario.edit || scenario.incomplete));
     const apiStart = requests.length;
     if (scenario.from === "exportWord" && scenario.to === "exportPdf") {
       const start = await openGate(editor, scenario.to);
@@ -664,10 +681,22 @@ async function verifyInterruptedClaim(t, scenario, index) {
     assert.equal(await getStorage(worker, officeIntentStorageKey(id)), null);
     await recovery.close();
     await editor.bringToFront();
-    const fresh = await openGate(editor, scenario.to, Boolean(scenario.image));
-    assert.notEqual(await fresh.innerText(), statusCheck);
-    assert.equal(await fresh.isDisabled(), Boolean(scenario.image), "the next real output must still check the new images");
-    await editor.locator("#cancelOutput").click();
+    if (scenario.incomplete) {
+      await clickOutput(editor, scenario.to);
+      if (scenario.incomplete === "title") {
+        await editor.waitForFunction(() => document.querySelector("#title").validationMessage.includes("タイトル"));
+      } else {
+        const message = scenario.incomplete === "steps" ? /手順は1件以上/ : /手順1の説明/;
+        await editor.locator("#officeExportStatus").filter({ hasText: message }).waitFor({ state: "attached" });
+      }
+      assert.equal(await editor.locator("#outputGate[open]").count(), 0, "a new output must still reject incomplete content");
+      assert.deepEqual(requests.slice(apiStart), [expectedRequest]);
+    } else {
+      const fresh = await openGate(editor, scenario.to, Boolean(scenario.image));
+      assert.notEqual(await fresh.innerText(), statusCheck);
+      assert.equal(await fresh.isDisabled(), Boolean(scenario.image), "the next real output must still check the new images");
+      await editor.locator("#cancelOutput").click();
+    }
     await editor.close();
     assert.equal(fixture.database.prepare("SELECT COUNT(*) AS count FROM claim_intents").get().count, 1);
     assert.equal(fixture.database.prepare("SELECT COUNT(*) AS count FROM manuals").get().count, scenario.pending ? 0 : 1);

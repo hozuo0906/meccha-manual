@@ -1456,30 +1456,48 @@ async function exportOffice(format, button) {
   }
   finally { officeExportInFlight = false; [exportPdf, exportWord, exportPowerPoint].forEach((item) => { if (item) item.disabled = false; }); if (button) button.removeAttribute("aria-busy"); updateImageSummary(); }
 }
-async function openOutput(action, officeFormat = undefined) {
-  if (draftConflict) { showConflict(); return; }
-  if (action === "office" && !validOfficeFormat(officeFormat)) return;
-  if (action !== "office") officeFormat = undefined;
-  if(imageDialog.open){status.textContent="画像の変更を適用するか、閉じてから保存・共有へ進んでください。";return;}
+function validateNewOutput(action) {
   if (!textFieldsValid()) {
     status.textContent = title.validationMessage || description.validationMessage;
     if (title.validationMessage) title.reportValidity();
     else { document.querySelector(".description-details").open = true; description.reportValidity(); }
-    return;
+    return false;
   }
-  if (action === "office" && !validateOfficeDraftForOutput()) return;
+  if (action === "office" && !validateOfficeDraftForOutput()) return false;
   if (action === "export_pdf" && (!draft.steps.length || draft.steps.length > 200)) {
     setOfficeExportStatus("手順は1件以上、200件以内でPDFに書き出せます。", "error");
+    return false;
+  }
+  return true;
+}
+
+async function openOutput(action, officeFormat = undefined) {
+  if (draftConflict) { showConflict(); return; }
+  if (action === "office" && !validOfficeFormat(officeFormat)) return;
+  if (action !== "office") officeFormat = undefined;
+  if (imageDialog.open) { status.textContent = "画像の変更を適用するか、閉じてから保存・共有へ進んでください。"; return; }
+
+  // A lookup reads a receipt for the earlier edition. The current draft may
+  // be halfway through a title change or have no steps at all.
+  const generation = ++outputGateGeneration;
+  let prior;
+  try {
+    prior = await previousResultOnly(draft, action, officeFormat);
+  } catch {
+    if (generation === outputGateGeneration && !draftConflict) {
+      status.textContent = "前回の保存状況を確認できません。下書きはこの端末に残っています。もう一度お試しください。";
+    }
     return;
   }
-  if (imageDialog.open) { status.textContent = "画像の変更を適用するか、閉じてから保存・共有してください。"; return; }
-  const generation = ++outputGateGeneration; outputIntent = action; outputOfficeFormat = officeFormat || null; closePanels();
+  if (generation !== outputGateGeneration || draftConflict || document.querySelector("dialog[open]")) return;
+  if (!prior && !validateNewOutput(action)) return;
+  outputIntent = action; outputOfficeFormat = officeFormat || null; closePanels();
   outputNote.textContent = action === "export_pdf"
     ? "保存後、この手順書の印刷プレビューが開きます。「PDF / 印刷」を押して送信先に「PDFに保存」を選んでください。共有リンクは作成されません。"
     : defaultOutputNote;
   document.querySelector("#outputGateTitle").textContent = action === "export_pdf" ? "PDFに書き出す内容を確認"
     : action === "share" ? "共有する内容を確認" : action === "office" ? `${officeFormat === "docx" ? "Word" : "PowerPoint"}を書き出す準備` : "クラウドに保存する内容を確認";
-  previousResult = null;
+  previousResult = prior;
   returnIntent = null;
   refreshOutputReturn();
   startShare.textContent = defaultShareLabel;
@@ -1487,38 +1505,37 @@ async function openOutput(action, officeFormat = undefined) {
   if (action === "office") startRegistration.textContent = `ログインして${officeFormat === "docx" ? "Word" : "PowerPoint"}を書き出す`;
   else if (action === "export_pdf") startRegistration.textContent = "ログインしてPDFの準備へ";
   else startRegistration.textContent = "ログインしてクラウドに保存";
-  outputPreflight = true; gateStatus.textContent = unresolvedSteps().length ? "上の「手順を確認する」から編集に戻れます。ほかの画像と端末の保存状態は引き続き確認しています。" : "画像と端末の保存状態を確認しています…"; renderOutputSummary();
+  outputPreflight = true;
+  if (prior) {
+    document.querySelector("#outputGateTitle").textContent = "前回の保存結果を確認";
+    outputNote.textContent = "途中で終了した保存があります。前回の結果だけを確認します。今の手順書は送信されず、共有や書き出しも行いません。";
+    (action === "share" ? startShare : startRegistration).textContent = "前回の保存結果を確認する";
+    gateStatus.textContent = "前回の保存結果を確認する準備をしています。";
+  } else {
+    gateStatus.textContent = unresolvedSteps().length ? "上の「手順を確認する」から編集に戻れます。ほかの画像と端末の保存状態は引き続き確認しています。" : "画像と端末の保存状態を確認しています…";
+  }
+  renderOutputSummary();
   if (!outputGate.open) { outputGate.returnValue = ""; outputGate.showModal(); }
-  if (pendingImages.size) { gateStatus.textContent = "追加した画像を端末に保存しています。完了後、内容を確認できます。"; await Promise.all([...pendingImages.values()].map((entry) => entry.promise)); }
-  if (generation !== outputGateGeneration || !outputGate.open) return;
+  if (pendingImages.size) {
+    gateStatus.textContent = prior
+      ? "画像を端末に保存しています。完了後、前回の結果を確認できます。"
+      : "追加した画像を端末に保存しています。完了後、内容を確認できます。";
+    await Promise.all([...pendingImages.values()].map((entry) => entry.promise));
+    if (generation !== outputGateGeneration || !outputGate.open) return;
+  }
 
-  if (!await persist(undefined, { preflight: true })) {
+  const saved = await persist(undefined, { preflight: true });
+  if (generation !== outputGateGeneration || !outputGate.open) return;
+  if (!saved) {
     outputPreflight = false;
     gateStatus.textContent = draftConflict ? conflictMessage : "端末に保存できないため、クラウドへ進めません。編集内容を確認して再試行してください。";
     startRegistration.disabled = true;
     startShare.disabled = true;
     return;
   }
-  if (generation !== outputGateGeneration || !outputGate.open) return;
-  let prior;
-  try {
-    prior = await previousResultOnly(draft, action, officeFormat);
-  } catch {
-    if (generation !== outputGateGeneration || !outputGate.open) return;
-    outputPreflight = false;
-    gateStatus.textContent = "保存状況を確認できません。下書きを残したまま、画面を閉じてもう一度お試しください。";
-    startRegistration.disabled = startShare.disabled = true;
-    return;
-  }
-  if (generation !== outputGateGeneration || !outputGate.open) return;
   if (!prior) {
     await verifyOutputImages(generation);
     if (generation !== outputGateGeneration || !outputGate.open) return;
-  } else {
-    previousResult = prior;
-    document.querySelector("#outputGateTitle").textContent = "前回の保存結果を確認";
-    outputNote.textContent = "途中で終了した保存があります。前回の結果だけを確認します。今の手順書は送信されず、共有や書き出しも行いません。";
-    (action === "share" ? startShare : startRegistration).textContent = "前回の保存結果を確認する";
   }
   outputPreflight = false;
   gateStatus.textContent = prior ? "前回と同じアカウントで確認後、編集画面に戻ってください。"
