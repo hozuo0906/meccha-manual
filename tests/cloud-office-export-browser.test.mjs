@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { chromium } from "./support/test-browser.mjs";
+import { assertExportedMask, chromium } from "./support/test-browser.mjs";
 import { CLOUD_MANUAL_CSS, CLOUD_MANUAL_JS, renderCloudManualsPage } from "../apps/worker/src/cloud-manual-assets.ts";
 import { EDITOR_TOOLS_JS } from "../apps/worker/src/editor-tools-assets.ts";
 
@@ -31,23 +31,8 @@ function zipEntries(bytes) {
   return entries;
 }
 
-async function inspectPng(page, bytes, xRatio, yRatio) {
-  return page.evaluate(async ({ base64, x, y }) => {
-    const image = new Image();
-    image.src = `data:image/png;base64,${base64}`;
-    await image.decode();
-    const canvas = document.createElement("canvas");
-    canvas.width = image.naturalWidth;
-    canvas.height = image.naturalHeight;
-    const context = canvas.getContext("2d");
-    context.drawImage(image, 0, 0);
-    return {
-      width: image.naturalWidth,
-      height: image.naturalHeight,
-      pixel: [...context.getImageData(Math.floor(canvas.width * x), Math.floor(canvas.height * y), 1, 1).data]
-    };
-  }, { base64: Buffer.from(bytes).toString("base64"), x: xRatio, y: yRatio });
-}
+// Inside the already masked source, clear of the red annotation stroke.
+const maskedArea = { x: 166, y: 94, width: 52, height: 8 };
 
 // The manual API can succeed for a second account with shared access. The
 // personal workspace from /manuals must still match the one that opened it.
@@ -248,9 +233,7 @@ test("cloud Office actions download both formats and refuse a failed image", { t
     assert.ok(wordBytes.includes(Buffer.from("Office", "utf8")), "DOCX keeps the title/body text");
     assert.ok(wordBytes.includes(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])), "DOCX keeps the edited PNG image");
     const wordEntries = zipEntries(wordBytes);
-    const wordImage = await inspectPng(page, wordEntries.get("word/media/image1.png"), 0.3, 0.27);
-    assert.deepEqual({ width: wordImage.width, height: wordImage.height }, { width: 640, height: 360 }, "DOCX keeps the source PNG dimensions");
-    assert.deepEqual(wordImage.pixel.slice(0, 3), [17, 24, 39], "DOCX keeps the masked image pixel");
+    await assertExportedMask(page, wordEntries.get("word/media/image1.png"), [640, 360], maskedArea, "DOCX");
     assert.equal([...wordEntries.keys()].filter((name) => /^word\/media\/image\d+\.png$/u.test(name)).length, 1, "text-only steps do not create a fake image");
     assert.match(await page.locator("#cloud-message").textContent(), /Word/);
     const powerpointDownload = await Promise.all([page.waitForEvent("download"), powerpoint.click()]);
@@ -259,9 +242,7 @@ test("cloud Office actions download both formats and refuse a failed image", { t
     assert.ok(powerpointBytes.includes(Buffer.from("Office", "utf8")), "PPTX keeps the title/body text");
     assert.ok(powerpointBytes.includes(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])), "PPTX keeps the edited PNG image");
     const powerpointEntries = zipEntries(powerpointBytes);
-    const powerpointImage = await inspectPng(page, powerpointEntries.get("ppt/media/image1.png"), 0.3, 0.27);
-    assert.deepEqual({ width: powerpointImage.width, height: powerpointImage.height }, { width: 640, height: 360 }, "PPTX keeps the source PNG dimensions");
-    assert.deepEqual(powerpointImage.pixel.slice(0, 3), [17, 24, 39], "PPTX keeps the masked image pixel");
+    await assertExportedMask(page, powerpointEntries.get("ppt/media/image1.png"), [640, 360], maskedArea, "PPTX");
     assert.equal([...powerpointEntries.keys()].filter((name) => /^ppt\/media\/image\d+\.png$/u.test(name)).length, 1, "text-only steps do not create a fake image");
     assert.match(await page.locator("#cloud-message").textContent(), /PowerPoint/);
     assetStatus = 404;

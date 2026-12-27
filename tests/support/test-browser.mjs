@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { chromium as playwrightChromium } from "@playwright/test";
 
 // CI may select Google's official Chrome for Testing binary. Local defaults
@@ -16,3 +17,37 @@ export const chromium = new Proxy(playwrightChromium, {
     return typeof value === "function" ? value.bind(target) : value;
   }
 });
+
+// Check the PNG embedded in the archive directly. A second canvas readback can
+// introduce its own rounding. Keep opacity exact even on Brave, where a canvas
+// export can shift a few color values by one level.
+export async function assertExportedMask(page, bytes, size, rect, label) {
+  const result = await page.evaluate(async ({ base64, rect }) => {
+    const data = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+    const decoder = new ImageDecoder({ type: "image/png", data });
+    try {
+      const { image } = await decoder.decode({ frameIndex: 0 });
+      try {
+        const pixels = new Uint8Array(rect.width * rect.height * 4);
+        await image.copyTo(pixels, { format: "RGBA", rect });
+        let maxDelta = 0, exact = 0, transparent = 0;
+        for (let i = 0; i < pixels.length; i += 4) {
+          const delta = Math.max(Math.abs(pixels[i] - 17), Math.abs(pixels[i + 1] - 24), Math.abs(pixels[i + 2] - 39));
+          if (pixels[i + 3] !== 255) transparent++;
+          if (delta === 0) exact++;
+          maxDelta = Math.max(maxDelta, delta);
+        }
+        return { width: image.displayWidth, height: image.displayHeight, maxDelta, exact, transparent };
+      } finally {
+        image.close();
+      }
+    } finally {
+      decoder.close();
+    }
+  }, { base64: Buffer.from(bytes).toString("base64"), rect });
+  const brave = /(?:^|[\\/])brave(?:\.exe)?$/i.test(process.env.MECCHA_TEST_CHROME_PATH || "");
+  assert.deepEqual([result.width, result.height], size, label + " preserves the source dimensions");
+  assert.equal(result.transparent, 0, label + " must be fully opaque");
+  assert.ok(result.maxDelta <= (brave ? 1 : 0), label + " mask color error: " + result.maxDelta);
+  assert.ok(result.exact > rect.width * rect.height / 2, label + " must retain the intended mask color");
+}
