@@ -25,7 +25,7 @@ if (!draft) {
   const logo = document.createElement("img"); logo.src = "../assets/meccha-manual-logo-mark.png"; logo.alt = "めっちゃマニュアル"; logo.width = 44; logo.height = 44;
   const eyebrow = document.createElement("p"); eyebrow.className = "eyebrow"; eyebrow.textContent = "この端末の下書き";
   const heading = document.createElement("h1"); heading.tabIndex = -1; heading.textContent = loaded.failed ? "下書きを読み込めませんでした" : "下書きが見つかりません";
-  const explanation = document.createElement("p"); explanation.textContent = loaded.failed ? "端末の保存領域を読み込めませんでした。下書きは上書きしていません。時間をおいて、もう一度読み込んでください。" : "このリンクの下書きを確認できません。拡張機能の「最近の下書き」から、開きたい手順書を選び直してください。";
+  const explanation = document.createElement("p"); explanation.textContent = loaded.failed ? "端末の保存領域を読み込めませんでした。下書きは上書きしていません。時間をおいて、もう一度読み込んでください。" : "このリンクの下書きを確認できません。拡張機能の「この端末の下書き」から、開きたい手順書を選び直してください。";
   const retry = document.createElement("button"); retry.type = "button"; retry.textContent = "もう一度読み込む"; retry.addEventListener("click", () => location.reload());
   main.append(logo, eyebrow, heading, explanation, retry); heading.focus();
 } else {
@@ -60,6 +60,7 @@ const officeIntentKey = "meccha-manual:office-intent:" + id;
 const handoffProgress = document.querySelector("#handoffProgress");
 const handoffProgressText = document.querySelector("#handoffProgressText");
 const pendingRegistrationMessage = "保存先を準備できません。時間をおいてもう一度お試しください。手順書はこの端末に残っています。";
+const oldPageMessage = "保存先の画面が古いため、手順書の送信を止めました。下書きはこの端末に残っています。保存先が更新されてから、もう一度お試しください。";
 const HANDOFF_READY_TIMEOUT_MS = 8_000;
 let outputInFlight = false;
 let pendingHandoffTabId = null;
@@ -524,6 +525,13 @@ async function resumeOfficeAfterClaim(metadata) {
 
 chrome.storage?.onChanged?.addListener((changes, area) => {
   if (area !== "local") return;
+  const waiting = activeHandoffAttempt;
+  if (waiting?.launchId && Number.isInteger(pendingHandoffTabId) && pendingHandoffTabId === waiting.tabId && outputGate.open) {
+    const state = changes[handoffReadyStorageKey(waiting.handoffId, waiting.launchId)]?.newValue;
+    if (sameHandoffTab(waiting, state) && state.incompatiblePage && state.activationPolicy === "cancelled") {
+      dismissManualHandoff(waiting, oldPageMessage);
+    }
+  }
   if (changes[cloudReferenceKey]?.newValue) void refreshCloudReference(changes[cloudReferenceKey].newValue);
   const handoffChanges = Object.entries(changes).filter(([key]) => key.startsWith("meccha-manual:handoff:") && !key.startsWith("meccha-manual:handoff-ready:"));
   for (const [, change] of handoffChanges) if (change.newValue) void resumeOfficeAfterClaim(change.newValue);
@@ -1671,13 +1679,35 @@ async function openHandoffTab(origin, metadata, recovery, outputAction, officeFo
   return { tabId: tab.id, launchId, metadata: base };
 }
 
+function sameHandoffTab(attempt, record) {
+  return Boolean(record && record.handoffId === attempt.handoffId &&
+    record.launchId === attempt.launchId && record.tabId === attempt.tabId);
+}
+
+function dismissManualHandoff(attempt, message) {
+  if (!isActiveHandoffRun(attempt) || pendingHandoffTabId !== attempt.tabId) return;
+  activeHandoffAttempt = null;
+  pendingHandoffTabId = null;
+  const restoreFocus = document.activeElement === activateHandoff;
+  activateHandoff.hidden = true;
+  gateStatus.textContent = message;
+  if (restoreFocus) (outputIntent === "share" ? startShare : startRegistration)?.focus();
+}
+
 async function updateHandoffActivationPolicy(attempt, policy) {
   if (!attempt || !attempt.handoffId || !attempt.launchId || !Number.isInteger(attempt.tabId) || !["cancelled", "manual"].includes(policy)) return;
   await withHandoffReadyLock(attempt.handoffId, async () => {
     if (policy === "manual" && attempt.cancelled) return;
     const key = handoffReadyStorageKey(attempt.handoffId, attempt.launchId);
     const latest = (await chrome.storage.local.get(key))?.[key];
-    if (!latest || latest.handoffId !== attempt.handoffId || latest.launchId !== attempt.launchId || latest.tabId !== attempt.tabId) return;
+    if (!sameHandoffTab(attempt, latest)) {
+      if (policy === "manual") throw new Error("HANDOFF_CANCELLED");
+      return;
+    }
+    if (policy === "manual") {
+      if (latest.incompatiblePage) throw new Error("HANDOFF_OLD_PAGE");
+      if (latest.activationPolicy === "cancelled") throw new Error("HANDOFF_CANCELLED");
+    }
     await chrome.storage.local.set({ [key]: { ...latest, activationPolicy: policy, activationDeadlineAt: new Date().toISOString() } });
   });
 }
@@ -1688,8 +1718,9 @@ async function waitForPageReady(handoffId, launchId, tabId, run) {
   while (Date.now() < deadline) {
     if (!isActiveHandoffRun(run)) return null;
     const stored = (await chrome.storage.local.get(key))?.[key];
-    if (stored?.handoffId === handoffId && stored.launchId === launchId && stored.tabId === tabId) {
+    if (sameHandoffTab(run, stored)) {
       if (stored.incompatiblePage) throw new Error("HANDOFF_OLD_PAGE");
+      if (stored.activationPolicy === "cancelled") throw new Error("HANDOFF_CANCELLED");
       if (Number.isFinite(Date.parse(stored.pageReadyAt || ""))) return stored;
     }
     await waitFor(100);
@@ -1705,7 +1736,9 @@ async function activateHandoffTab(run, policy) {
       const key = handoffReadyStorageKey(run.handoffId, run.launchId);
       const latest = (await chrome.storage.local.get(key))?.[key];
       const deadline = Date.parse(latest?.activationDeadlineAt || "");
-      const validReady = latest && latest.handoffId === run.handoffId && latest.launchId === run.launchId && latest.tabId === run.tabId && latest.activationPolicy === policy;
+      const sameTab = sameHandoffTab(run, latest);
+      if (sameTab && latest.incompatiblePage) throw new Error("HANDOFF_OLD_PAGE");
+      const validReady = sameTab && latest.activationPolicy === policy;
       const withinAutoWindow = policy !== "auto" || (Number.isFinite(Date.parse(latest?.pageReadyAt || "")) && Number.isFinite(deadline) && deadline >= Date.now());
       if (!isActiveHandoffRun(run)) return { activated: false, reason: "cancelled" };
       if (!validReady) return { activated: false, reason: "invalid" };
@@ -1730,7 +1763,7 @@ async function activateHandoffTab(run, policy) {
         return { activated: false, reason: "cancelled" };
       }
       const after = (await chrome.storage.local.get(key))?.[key];
-      if (!after || after.handoffId !== run.handoffId || after.launchId !== run.launchId || after.tabId !== run.tabId || after.activationPolicy !== policy) {
+      if (!sameHandoffTab(run, after) || after.incompatiblePage || after.activationPolicy !== policy) {
         run.tabState = "prepared";
         return { activated: false, reason: "invalid" };
       }
@@ -1752,7 +1785,7 @@ async function activateHandoffTab(run, policy) {
 }
 
 async function activateReadyHandoff(run, ready) {
-  if (!isActiveHandoffRun(run) || !ready || ready.handoffId !== run.handoffId || ready.launchId !== run.launchId || ready.tabId !== run.tabId) return { activated: false, reason: "invalid" };
+  if (!isActiveHandoffRun(run) || !sameHandoffTab(run, ready)) return { activated: false, reason: "invalid" };
   return activateHandoffTab(run, "auto");
 }
 
@@ -1834,7 +1867,7 @@ async function startOutput(outputAction, officeFormat = undefined) {
     if (isActiveHandoffRun(run)) {
       if (handoffProgress) handoffProgress.hidden = true;
       gateStatus.textContent = draftConflict ? conflictMessage : error?.message === "HANDOFF_OLD_PAGE"
-        ? "保存先の画面が古いため、手順書の送信を止めました。下書きはこの端末に残っています。保存先が更新されてから、もう一度お試しください。"
+        ? oldPageMessage
         : error?.message === "PREVIOUS_RESULT_CHANGED" ? "前回の保存状況が変わりました。画面を閉じて、もう一度操作を選んでください。" : ["HANDOFF_STORAGE_UNAVAILABLE", "HANDOFF_LOCK_UNAVAILABLE"].includes(error?.message)
         ? "保存の準備ができませんでした。編集画面からもう一度お試しください。手順書はこの端末に残っています。"
         : "保存先を開けませんでした。元の手順書はこの端末に残っています。";
@@ -1856,22 +1889,18 @@ activateHandoff?.addEventListener("click", async () => {
   if (!Number.isInteger(tabId) || !attempt || attempt.cancelled || !isActiveHandoffRun(attempt)) return;
   activateHandoff.disabled = true;
   try {
-    await updateHandoffActivationPolicy(attempt, "manual");
-    if (!isActiveHandoffRun(attempt) || pendingHandoffTabId !== tabId) return;
+    // The timeout already selected manual mode. Rewriting it here could undo
+    // a rejection received while the user was waiting to open the tab.
     const activation = await activateHandoffTab(attempt, "manual");
-    if (!activation.activated) return;
+    if (!activation.activated) throw new Error("HANDOFF_CANCELLED");
     activeHandoffAttempt = null;
     pendingHandoffTabId = null;
     activateHandoff.hidden = true;
     outputGate.close();
-  } catch {
-    if (isActiveHandoffRun(attempt)) {
-      activeHandoffAttempt = null;
-      pendingHandoffTabId = null;
-      activateHandoff.hidden = true;
-      const retryLabel = outputIntent === "share" ? startShare.textContent : startRegistration.textContent;
-      gateStatus.textContent = `保存先を表示できませんでした。「${retryLabel}」を押して準備し直してください。元の手順書はこの端末に残っています。`;
-    }
+  } catch (error) {
+    const retryLabel = outputIntent === "share" ? startShare.textContent : startRegistration.textContent;
+    dismissManualHandoff(attempt, error?.message === "HANDOFF_OLD_PAGE" ? oldPageMessage :
+      `保存先を表示できませんでした。「${retryLabel}」を押して準備し直してください。元の手順書はこの端末に残っています。`);
   } finally {
     if ((activeHandoffAttempt === attempt || activeHandoffAttempt === null) && attempt.tabState !== "activating") activateHandoff.disabled = false;
   }

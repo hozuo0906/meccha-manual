@@ -2551,6 +2551,25 @@ test("ready config opens the registration tab once and keeps local edits", { tim
     const activeTabIds = await page.evaluate(() => globalThis.__tabsUpdateCalls.filter(({ active }) => active === true).map(({ tabId }) => tabId));
     assert.deepEqual(activeTabIds, [17, 17], "manual activation should reuse the prepared tab");
     assert.equal(await page.locator("#outputGate").evaluate((element) => element.open), false, "the same prepared tab should be manually activated");
+
+    // Simulate a click after a rejection was recorded but before the
+    // storage event reached the editor.
+    await page.evaluate(() => { globalThis.__expireNextReady = true; globalThis.__delayReadyPoll = true; });
+    await page.locator("#save").click();
+    await page.locator("#startRegistration").click();
+    await page.locator("#activateHandoff").waitFor();
+    const rejectedKey = await page.evaluate(() => {
+      const [key, record] = Object.entries(globalThis.__handoffStorage).find(([k, value]) =>
+        k.includes(":handoff-ready:") && value.activationPolicy === "manual" && !value.activatedAt);
+      globalThis.__handoffStorage[key] = { ...record, pageReadyAt: null, incompatiblePage: true, activationPolicy: "cancelled" };
+      return key;
+    });
+    await page.locator("#activateHandoff").click();
+    await page.locator("#gateStatus").filter({ hasText: "画面が古い" }).waitFor({ timeout: 2_000 });
+    assert.equal(await page.evaluate(key => globalThis.__handoffStorage[key].activationPolicy, rejectedKey), "cancelled");
+    assert.equal(await page.evaluate(() => globalThis.__tabsUpdateCalls.filter(({ active }) => active).length), 2);
+    assert.equal(await page.locator("#activateHandoff").isVisible(), false);
+    assert.equal(await page.locator("#startRegistration").isEnabled(), true);
   } finally {
     await context?.close();
     server.closeAllConnections?.();
@@ -3797,6 +3816,7 @@ test("restored step rail and unavailable draft recovery stay visible without wri
       await page.goto(baseUrl + "/seed.html");
       await page.goto(baseUrl + "/editor/editor.html#missing-quality-draft");
       await page.getByRole("heading", { name: "下書きが見つかりません", exact: true }).waitFor();
+      assert.match(await page.locator(".editor-unavailable p:not(.eyebrow)").innerText(), /「この端末の下書き」/);
       assert.equal(await page.locator("#save").count(), 0); assert.equal(await page.getByRole("button", { name: "もう一度読み込む" }).isVisible(), true);
       assert.equal(await page.evaluate(async () => Boolean(await (await import('/storage/draft-store.js')).draftStore.get('missing-quality-draft'))), false);
       await captureEditorEvidence(page, "local-draft-missing-" + width, { emptyDraftWritten: false });

@@ -9,7 +9,7 @@ import test from "node:test";
 import { chromium } from "./support/test-browser.mjs";
 import { exportJWK, SignJWT } from "jose";
 import { fingerprintDraft, handoffReadyStorageKey, handoffStorageKey } from "../apps/extension/editor/handoff.js";
-import { ONBOARDING_JS, renderOnboardingContinuePage } from "../apps/worker/src/onboarding-assets.ts";
+import { ONBOARDING_CSS, ONBOARDING_JS, renderOnboardingContinuePage } from "../apps/worker/src/onboarding-assets.ts";
 import cloudWorker from "../apps/worker/src/index.ts";
 
 const STAGING_ORIGIN = "https://meccha-manual-staging.meccha-iiyatsu.com";
@@ -185,6 +185,9 @@ async function serveStaging(route, fixture) {
   if (url.pathname === "/onboarding/continue") {
     await route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: renderOnboardingContinuePage({ bootstrapEnabled: true }) }); return;
   }
+  if (url.pathname === "/assets/onboarding.css") {
+    await route.fulfill({ status: 200, contentType: "text/css; charset=utf-8", body: ONBOARDING_CSS }); return;
+  }
   if (url.pathname === "/assets/onboarding.js") {
     await route.fulfill({ status: 200, contentType: "application/javascript; charset=utf-8", body: ONBOARDING_JS }); return;
   }
@@ -338,6 +341,70 @@ test("actual MV3 coordinator completes authenticated Office docx and pptx claims
   }
 });
 
+function localSaveFixture(id, title) {
+  return {
+    id, title, description: "合成テスト専用", updatedAt: "2026-10-03T00:00:00.000Z",
+    steps: [{ id: "s1", order: 1, instruction: "予定表を開きます。", screenshotId: "i1" }],
+    screenshots: [{ id: "i1", dataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", masks: [{ x: 0, y: 0, width: 1, height: 1 }] }]
+  };
+}
+
+test("a legacy save page detected after the readiness timeout dismisses manual activation", { timeout: 40_000 }, async () => {
+  const profile = profilePath(await mkdtemp(join(tmpdir(), "meccha-manual-office-runtime-")));
+  const { promise: responseAllowed, resolve: allowResponse } = Promise.withResolvers();
+  let context;
+  try {
+    let worker, extensionId;
+    ({ context, worker, extensionId } = await openExtension(profile));
+    const api = [];
+    await context.route(/^https?:\/\//, async route => {
+      const url = new URL(route.request().url());
+      if (url.origin === STAGING_ORIGIN && url.pathname === "/onboarding/continue") {
+        await responseAllowed;
+        return route.fulfill({ contentType: "text/html; charset=utf-8", body:
+          '<main id="onboarding"><p id="status"></p><button id="bootstrap">保存</button></main>' });
+      }
+      if (url.pathname.startsWith("/api/")) api.push(url.pathname);
+      return route.abort();
+    });
+    const draft = localSaveFixture("slow-legacy", "端末の手順を保つ");
+    await putDraft(worker, draft);
+    const editor = await context.newPage();
+    editor.setDefaultTimeout(12_000);
+    await editor.goto("chrome-extension://" + extensionId + "/editor/editor.html#" + draft.id);
+    await editor.locator("#steps button").first().waitFor();
+    const saved = () => editor.evaluate(async id => (await import("../storage/draft-store.js")).draftStore.get(id), draft.id);
+    const before = await saved();
+    await editor.locator("#save").click();
+    await editor.locator("#startRegistration:enabled").waitFor();
+    const opening = context.waitForEvent("page", { timeout: 25_000 });
+    await editor.locator("#startRegistration:enabled").click();
+    const show = editor.locator("#activateHandoff");
+    await show.waitFor();
+    allowResponse();
+    const legacy = await opening;
+    await legacy.locator("#bootstrap:disabled").waitFor({ timeout: 7_000 });
+    const state = () => worker.evaluate(async () => {
+      const records = await chrome.storage.local.get(null);
+      return Object.entries(records).find(([key]) => key.includes(":handoff-ready:"))?.[1]?.activationPolicy;
+    });
+    assert.equal(await state(), "cancelled");
+    await editor.locator("#gateStatus").filter({ hasText: "画面が古い" }).waitFor();
+    assert.equal(await state(), "cancelled", "manual activation must not undo a late rejection");
+    assert.equal(await editor.locator("#outputGate").isVisible(), true);
+    assert.match(await editor.locator("#gateStatus").innerText(), /画面が古い.*端末に残/);
+    assert.equal(await show.isVisible(), false);
+    assert.equal(await editor.locator("#startRegistration").isEnabled(), true);
+    assert.ok(await editor.evaluate(async () => (await chrome.tabs.getCurrent()).active));
+    assert.equal(await fingerprintDraft(await saved()), await fingerprintDraft(before));
+    assert.deepEqual(api, []);
+  } finally {
+    allowResponse();
+    await closeContext(context);
+    await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => undefined);
+  }
+});
+
 const interruptedClaims = [
   { from: "exportPdf", to: "exportPdf", edit: true },
   { from: "exportPdf", to: "share", edit: true, completionPending: true, image: "review" },
@@ -448,11 +515,7 @@ async function verifyInterruptedClaim(t, scenario, index) {
       return state.entries.find(entry => entry.handoffId === state.activeHandoffId);
     });
     const id = "pending-output-" + index;
-    const draft = {
-      id, title: "保存前の研修資料 " + index, description: "合成テスト専用", updatedAt: "2026-10-03T00:00:00.000Z",
-      steps: [{ id: "s1", order: 1, instruction: "予定表を開きます。", screenshotId: "i1" }],
-      screenshots: [{ id: "i1", dataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", masks: [{ x: 0, y: 0, width: 1, height: 1 }] }]
-    };
+    const draft = localSaveFixture(id, "保存前の研修資料 " + index);
     await putDraft(worker, draft);
     const editor = await context.newPage();
     editor.setDefaultTimeout(10_000);
@@ -462,6 +525,7 @@ async function verifyInterruptedClaim(t, scenario, index) {
     const readDraft = () => editor.evaluate(async key => (await import("../storage/draft-store.js")).draftStore.get(key), id);
     interruption = scenario.pending ? "pending" : "lost";
     const first = await launch(editor, scenario.from, false);
+    assert.equal(await first.locator(".prep:visible,.flow:visible,.boundary:visible").count(), 3, "regular saves retain all preparation guidance");
     await first.locator("#bootstrap").click();
     await first.locator("#save-confirm").click();
     await first.locator("#status.error").waitFor();
@@ -520,6 +584,15 @@ async function verifyInterruptedClaim(t, scenario, index) {
     const recovery = await launch(editor, scenario.to, true);
     assert.equal(await recovery.locator("#bootstrap").innerText(), statusCheck);
     const resumed = await readSession(recovery);
+    const checkResultScreen = async () => {
+      assert.equal(await recovery.locator(".prep:visible, .flow:visible, .boundary:visible, #save-summary:visible").count(), 0,
+        "a read-only result must not advertise a new save or a confirmation");
+      const copy = await recovery.locator("body").innerText();
+      assert.doesNotMatch(copy, /保存へ進みます|手順書を保存|この内容で保存する/);
+      assert.match(await recovery.title(), /前回の保存結果/);
+    };
+    await checkResultScreen();
+    assert.match(await recovery.locator("#status").innerText(), /今の手順書は送信しません/);
     assert.equal(resumed.handoffId, previous.handoffId);
     assert.equal(resumed.outputAction, previous.outputAction);
     assert.equal(resumed.officeFormat, previous.officeFormat);
@@ -552,6 +625,7 @@ async function verifyInterruptedClaim(t, scenario, index) {
       await recovery.locator("#status").filter({ hasText: "前回の保存結果がまだ確定していません" }).waitFor();
       await recovery.locator("#bootstrap:enabled").waitFor();
       assert.deepEqual(requests.slice(apiStart), [expectedRequest]);
+      await checkResultScreen();
       assert.equal((await getStorage(worker, key)).status, "finalize-pending");
       assert.equal(await recovery.locator("#save-confirm").isVisible(), false);
       // Expire only the local D1 fixture after checking the pending result.
@@ -560,6 +634,7 @@ async function verifyInterruptedClaim(t, scenario, index) {
       await recovery.locator("#status").filter({ hasText: /期限/ }).waitFor();
       assert.equal((await getStorage(worker, key)).status, "expired");
       assert.equal((await readDraft()).cloudRef ?? null, null);
+      assert.match(await recovery.locator(".recovery-guide").innerText(), /この端末の下書き/);
     } else {
       await recovery.locator("#status").filter({ hasText: "前回の保存が完了しています" }).waitFor();
       const resolved = await getStorage(worker, key);
@@ -579,6 +654,7 @@ async function verifyInterruptedClaim(t, scenario, index) {
     }
     assert.deepEqual(requests.slice(apiStart), scenario.pending ? [expectedRequest, expectedRequest] : [expectedRequest]);
     const after = await readDraft();
+    await checkResultScreen();
     assert.equal(after.title, editedTitle);
     assert.equal(await fingerprintDraft(after), await fingerprintDraft(before));
     assert.deepEqual(after.screenshots, before.screenshots);

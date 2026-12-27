@@ -7,6 +7,7 @@ body{background:#f2f6f7;color:#183039}main{border:1px solid #d7e2e5;border-top:4
 .save-summary{width:100%;padding:20px;border:1px solid #cde3e2;border-radius:12px;background:#f3f9f8}.save-summary h2{margin:0 0 12px;font-size:18px}.save-summary p{margin:8px 0;overflow-wrap:anywhere}.save-summary-actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:16px}[hidden]{display:none!important}
 
 .notice.warning{background:#fff8e8;border-color:#ddc48c;color:#6b4f00}.onboarding-retry{background:#fff;color:#183039;border:1px solid #789099}.onboarding-retry:hover{background:#edf4f4}
+#onboarding[data-result-only] :is(.prep,.flow,.boundary){display:none}
 #onboarding[data-completed] :is(.prep,.intro,.boundary,.flow,.status-label,.action-note){display:none}
 #onboarding[data-completed] .actions{padding-top:10px;gap:20px}
 #onboarding[data-completed] button{width:min(100%,340px)}
@@ -645,7 +646,7 @@ export const ONBOARDING_JS = `(() => {
       const guide=document.createElement("section");guide.className="recovery-guide";guide.setAttribute("aria-label","下書きからやり直す方法");
       const title=document.createElement("h2");title.textContent="下書きから保存し直せます";
       const list=document.createElement("ol");
-      for(const text of ["手順書を編集していたタブに戻ります。閉じた場合は、Chromeの拡張機能から「最近の下書き」を開きます。","「クラウドに保存」または「共有」を押します。最新の編集内容で、保存の準備をやり直せます。"]){const item=document.createElement("li");item.textContent=text;list.append(item);}
+      for(const text of ["手順書を編集していたタブに戻ります。閉じた場合は、拡張機能の「この端末の下書き」から該当の手順書を開きます。","「クラウドに保存」または「共有」を押します。最新の編集内容で、保存の準備をやり直せます。"]){const item=document.createElement("li");item.textContent=text;list.append(item);}
       guide.append(title,list);button.insertAdjacentElement("afterend",guide);
     }
     return true;
@@ -957,6 +958,14 @@ export const ONBOARDING_JS = `(() => {
   }
   for (const image of document.querySelectorAll?.(".brand img,.prep img") || []) { image.addEventListener("error", () => { image.hidden = true; }); if(image.complete && image.naturalWidth === 0) image.hidden = true; }
   const terminalCapturedContext = hasFragment ? initializeCapturedContext() : initializeActiveContext();
+  if (terminalCapturedContext?.resultOnly) {
+    root.dataset.resultOnly = "true";
+    document.title = "前回の保存結果を確認 | めっちゃマニュアル";
+    document.querySelector("h1")?.replaceChildren("前回の保存結果を確認");
+    document.querySelector(".intro")?.replaceChildren("前回と同じアカウントで保存結果だけを確認します。");
+    document.querySelector(".eyebrow")?.replaceChildren("保存状況の確認");
+    document.querySelector(".action-note")?.replaceChildren("確認が終わったら、元の編集画面に戻ってください。");
+  }
   if (!configured) { message("保存先の準備画面は現在利用できません。保存や共有は開始していません。編集中の下書きがある場合は、そのタブで作業を続けられます。", "warning"); setButton("保存を開始できません", true);const retry=document.createElement("button");retry.type="button";retry.className="onboarding-retry";retry.textContent="もう一度確認する";retry.addEventListener("click",()=>location.reload());button.insertAdjacentElement("afterend",retry); }
   else if (hasTerminalExpiry(terminalCapturedContext)) showExpiredHandoff();
   else if (!getHandoff()) { message("保存を続けるための情報を確認できません。拡張機能の編集画面から、もう一度進んでください。", "error"); setButton("保存を続ける", true); }
@@ -964,10 +973,6 @@ export const ONBOARDING_JS = `(() => {
     const context = currentOperation();
     const recovery = !hasFragment && (context?.state === "recovery" || context?.state === "recovery-probe");
     if (context?.resultOnly) {
-      document.querySelector("h1")?.replaceChildren("前回の保存結果を確認");
-      document.querySelector(".intro")?.replaceChildren("前回と同じアカウントで保存結果だけを確認します。");
-      document.querySelector(".eyebrow")?.replaceChildren("保存状況の確認");
-      document.querySelector(".action-note")?.replaceChildren("確認が終わったら、元の編集画面に戻ってください。");
       message("今の手順書は送信しません。共有や書き出しも行いません。");
       setButton("前回の保存結果を確認する");
       button.addEventListener("click", bootstrap);
