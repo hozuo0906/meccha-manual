@@ -15,6 +15,8 @@ const colors = {
   list: [39, 74, 180], detail: [184, 47, 91], saved: [13, 160, 103], reloaded: [248, 167, 12],
   filter: [26, 102, 143], filtered: [214, 83, 49], drift: [39, 74, 180], afterDrift: [44, 168, 105],
   shrink: [205, 71, 23], shrinkChanged: [86, 47, 197], afterShrink: [58, 115, 86],
+  link: [51, 70, 165], linkDrift: [194, 127, 52], linkBare: [17, 85, 75],
+  linkNeighbor: [43, 145, 195], afterLink: [140, 49, 82],
   changed: [108, 36, 176], confirm: [10, 137, 177], pressed: [234, 82, 22], idle: [91, 136, 38],
   expired: [119, 56, 49], switch: [23, 64, 88], returned: [150, 100, 220], end: [86, 86, 86],
   other: [255, 0, 255], hover: [196, 67, 6], afterHover: [57, 33, 123],
@@ -44,8 +46,16 @@ function fixture(stage) {
       ${Object.keys(syntheticFields).map((key) => `
         body[data-stage=${key}] #dynamic { background:rgb(${colors[key]}) }
         body[data-stage=${key}] #dynamic:placeholder-shown { background:rgb(${colors[key + "Changed"]}) }`).join("")}
-      button { position:fixed; left:100px; top:96px; width:238px; height:72px;
+      button, #confirmLink { position:fixed; left:100px; top:96px; width:238px; height:72px;
         background:#172944; color:white; border:none; padding:0 }
+      #confirmLink { display:none; transition:transform 150ms cubic-bezier(0,0,.2,1) }
+      body[data-stage^=link] #confirmLink { display:block }
+      body[data-stage^=link] #go { display:none }
+      #confirmLink:active { transform:scale(.97) }
+      body[data-stage=linkDrift] #confirmLink:active { transform:translateX(-60px) scale(.97) }
+      body[data-stage=linkNeighbor] #panel { position:fixed; left:340px; top:96px; width:30px;
+        height:30px; background:#841728; transition:transform 500ms linear }
+      body[data-stage=linkNeighbor]:has(#confirmLink:active) #panel { transform:translateX(24px) }
       #save { left:200px; top:240px; width:194px }
       body:not([data-stage=filter]) #filter, body[data-stage=filter] #go { display:none }
       #filter select { position:fixed; left:100px; top:96px; width:160px; height:44px }
@@ -63,7 +73,9 @@ function fixture(stage) {
       #dynamic[popover] { margin:0; padding:0; background:rgb(${colors.overlay}) }
       body[data-stage=detail] #go, body:not([data-stage=detail]) #save { display:none }
     </style>
-    <body><div id="marker"></div><div id="panel"></div>
+    <body><div id="marker"></div>
+    <a id="confirmLink" role="link" href="/afterLink"><span>予約内容を確認</span></a>
+    <div id="panel"></div>
     <button id="go">次へ</button>
     <form action="/saved" method="get"><input type="hidden" name="probe" value="${canary}">
       <button id="save" type="submit">更新する</button>
@@ -106,6 +118,11 @@ function fixture(stage) {
         repaint(kind);
       };
       show(${JSON.stringify(stage)});
+      document.querySelector("#confirmLink").onclick = (event) => {
+        event.preventDefault();
+        history.pushState({}, "", "/afterLink");
+        show("afterLink");
+      };
       const go = document.querySelector("#go");
       go.onpointerdown = () => {
         if (document.body.dataset.stage === "confirm") show("pressed");
@@ -282,7 +299,7 @@ async function verifyVisualScenes({ target, live, ready, record }) {
 // A held mouse press exercises the real :active transition. A zero-delay
 // automation click can skip every frame between pointerdown and pointerup.
 async function verifyPressFeedback({ target, live, ready, record }) {
-  const hold = async (button) => {
+  const hold = async (button, scale = 0.98) => {
     const before = await button.boundingBox();
     await target.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
     await target.mouse.down();
@@ -291,7 +308,7 @@ async function verifyPressFeedback({ target, live, ready, record }) {
       await Promise.all(node.getAnimations().map((animation) => animation.finished));
     });
     const held = await button.boundingBox();
-    assert.ok(Math.abs(held.width / before.width - 0.98) < 0.0001, "The press did not shrink the control");
+    assert.ok(Math.abs(held.width / before.width - scale) < 0.0001, "The press did not shrink the control");
     return held.x + held.width / 2 - (before.x + before.width / 2);
   };
   await target.evaluate(() => window.show("filter"));
@@ -330,6 +347,36 @@ async function verifyPressFeedback({ target, live, ready, record }) {
     if (stage === "shrink") await target.evaluate(() => window.paint("shrinkChanged"));
     await record(stage === "drift" ? "button moves sideways during press" : "panel repaints during press",
       ["click", "navigation"], () => target.mouse.up(), destination, stage === "drift" ? "drift" : "shrinkChanged", true);
+  }
+
+  // The reservation link uses a real href and the same feedback as a button.
+  // A rejected ticket preserves the live, contracted click rectangle, never
+  // the full-width rectangle from the earlier photograph.
+  for (const [stage, name] of [
+    ["link", "a held native link uses its original frame"],
+    ["linkDrift", "a translating link cannot use the original frame"],
+    ["linkBare", "an anchor without href cannot claim native link feedback"],
+    ["linkNeighbor", "movement beside a held link invalidates the scene"]
+  ]) {
+    await target.mouse.move(430, 420);
+    const previous = (await live()).lastShot;
+    await target.evaluate((stage) => {
+      const link = document.querySelector("#confirmLink");
+      if (stage === "linkBare") link.removeAttribute("href");
+      else link.setAttribute("href", "/afterLink");
+      window.show(stage);
+    }, stage);
+    await ready(previous);
+    const link = target.locator("#confirmLink");
+    const before = await link.boundingBox();
+    await record(name, ["click", "navigation"], async () => {
+      const offset = await hold(link, 0.97);
+      assert.ok(Math.abs(offset - (stage === "linkDrift" ? -60 : 0)) < 0.01);
+      if (stage === "linkNeighbor") assert.ok((await target.locator("#panel").boundingBox()).x > 340);
+      await target.mouse.up();
+    }, "afterLink", stage, stage !== "link");
+    const click = (await live()).events.findLast((event) => event.kind === "click");
+    assert.ok(Math.abs(click.clickTarget.width / before.width - (stage === "link" ? 1 : 0.97)) < 0.0001, name);
   }
 }
 
@@ -492,7 +539,7 @@ test("real MV3 keeps the pre-click scene and exactly one result per navigation",
     const segments = [];
     const record = async (name, kinds, act, stage, source, optional = false) => {
       const start = (await live()).events.length;
-      const geometry = source && await target.locator("button:visible").evaluate((button) => {
+      const geometry = source && await target.locator("button:visible, #confirmLink:visible").evaluate((button) => {
         const { left, top, width, height } = button.getBoundingClientRect();
         return { x: left / innerWidth, y: top / innerHeight, width: width / innerWidth, height: height / innerHeight };
       });

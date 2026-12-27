@@ -532,7 +532,7 @@
       return Object.keys(before).every((key) => Object.hasOwn(expected, key)
         ? Math.abs(expected[key] - current[key]) < 0.01 : before[key] === current[key]);
     };
-    // Only allow a native button's own short, centered press feedback:
+    // Only allow a native button or HTML link's own centered press feedback:
     // none -> uniform contraction at pointerdown, then the reverse at click.
     // Translation, rotation, ancestor transforms and concurrent motion still
     // invalidate the frame. No synthetic events or layout edits are needed.
@@ -548,8 +548,8 @@
       ticket.press = null;
       if (!event.isTrusted || !event.isPrimary || event.pointerType !== "mouse" || event.button !== 0) return;
       try {
-        const target = event.target?.closest?.("button:active");
-        if (!target || !samePosition(target)) return;
+        const target = event.target?.closest?.("button:active,a[href]:active");
+        if (!(target instanceof HTMLButtonElement || target instanceof HTMLAnchorElement) || !samePosition(target)) return;
         const frames = buttonTransition(target)?.effect.getKeyframes();
         if (frames?.length !== 2 || frames[0].transform !== "none") return;
         const minimum = smallScale(frames[1].transform);
