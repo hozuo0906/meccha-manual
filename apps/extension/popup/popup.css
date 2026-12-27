@@ -8,6 +8,11 @@
 .popup .draft-section[data-recovery="true"] { padding-top: 0; }
 .popup .controls { border-top: 0; padding: 16px 0 0; }
 .popup #openDraft { width: 100%; margin-top: 8px; }
+.popup .draft-section .section-heading { margin-bottom: 8px; flex-wrap: wrap; gap: 4px; }
+.popup .draft-section label { display: flex; align-items: center; gap: 8px; margin: 0; }
+.popup .recent-details { font-size: .75rem; color: var(--muted); }
+.popup #status[data-tone="info"] { background: var(--water); }
+.popup:has([data-phase="paused"]) #status[data-tone="info"] { color: #70400d; background: #fff5e3; }
 .popup:has(#start[hidden]) :is(.start-section, #draftSection, h1) { display: none; }
 .popup:has(#start[hidden]) .recording-state { margin-left: 4px; font-size: .9375rem; font-weight: 700; }
 .popup:has(#start[hidden]) .mode-badge:not(:empty) { display: inline-flex; }

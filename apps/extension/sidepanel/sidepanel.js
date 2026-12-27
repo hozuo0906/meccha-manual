@@ -32,10 +32,18 @@ const liveImageSummary = document.querySelector("#liveImageSummary");
 const failedDisplayImages = new Set();
 const stepRenderKeys = new WeakMap();
 const liveLatest = document.querySelector("#liveLatest");
+const latestLabel = document.querySelector("#latestLabel");
 const liveProgress = document.querySelector("#liveProgress");
 const draftSection = document.querySelector("#draftSection");
 const drafts = document.querySelector("#drafts");
 const draftCount = document.querySelector("#draftCount");
+const jumpDrafts = document.querySelector("#jumpDrafts");
+const backToRecord = document.querySelector("#backToRecord");
+const draftFinder = document.querySelector("#draftFinder");
+const draftSearch = document.querySelector("#draftSearch");
+const clearSearch = document.querySelector("#clearSearch");
+const draftResult = document.querySelector("#draftResult");
+const noDrafts = document.querySelector("#noDrafts");
 const emptyState = document.querySelector("#emptyState");
 const controls = document.querySelector(".controls");
 const SEMANTIC_LABELS = new Set(["ボタン", "リンク", "メニュー", "入力欄", "選択欄", "ファイル選択", "保護された入力欄", "操作対象"]);
@@ -108,8 +116,10 @@ function setText(element, text) {
   if (element.textContent !== text) element.textContent = text;
 }
 
-function showStatus(text, tone = "info") {
+function showStatus(text, tone = "info", saved = false) {
   status.setAttribute?.("data-tone", tone);
+  status.setAttribute?.("data-saved", String(saved));
+  if (saved) setText(recordingState, "下書き保存済み");
   setText(status, text);
 }
 
@@ -190,7 +200,24 @@ function imageSummaryFor(events, imageEntries, imageRefs) {
 }
 
 function updateLiveLatestVisibility() {
-  liveLatest.hidden = followLiveTail || !liveSteps.children.length;
+  const total = liveSteps.children.length;
+  if (followLiveTail || !total) {
+    if (readingSince === null && liveLatest.hidden) return;
+    readingSince = null;
+    liveLatest.hidden = true;
+    liveProgress.setAttribute("aria-live", "polite");
+    return;
+  }
+  // Incoming operations must not interrupt a person re-reading an earlier
+  // step. Only the explicit jump reports how many steps have arrived.
+  if (readingSince === null) liveProgress.setAttribute("aria-live", "off");
+  readingSince = Math.min(readingSince ?? total, total);
+  const count = total - readingSince;
+  const label = count > 0 ? "新着 " + count + "件" : "最新へ";
+  if (!liveLatest.hidden && latestLabel.textContent === label) return;
+  setText(latestLabel, label);
+  liveLatest.setAttribute("aria-label", latestLabel.textContent + "　最新の手順を見る");
+  liveLatest.hidden = false;
 }
 
 function usesLiveScroller() {
@@ -227,6 +254,7 @@ function isLiveTailVisible() {
 }
 
 function captureLiveScrollAnchor() {
+  if (usesLiveScroller() && liveSection.scrollTop < 1) return null;
   const viewport = usesLiveScroller() ? liveSection.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
   const anchor = [...liveSteps.children].find((item) => {
     const rect = item.getBoundingClientRect();
@@ -483,38 +511,119 @@ const draftTime = new Intl.DateTimeFormat("ja-JP", {
   year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23"
 });
 
-function renderDrafts(items = []) {
-  const focusedDraftId = document.activeElement?.dataset?.draftId || "";
-  drafts.replaceChildren();
-  draftCount.textContent = String(items.length);
-  draftSection.hidden = items.length === 0;
-  for (const draft of items) {
-    const card = document.createElement("article");
-    card.className = "draft-card";
-    const icon = document.createElement("span");
-    icon.className = "draft-icon";
-    icon.setAttribute("aria-hidden", "true");
-    const content = document.createElement("div");
-    const title = document.createElement("h3");
-    title.textContent = draft.title || "無題の手順書";
-    const detail = document.createElement("p");
-    const updatedAt = Date.parse(draft.updatedAt);
-    detail.textContent = `${draft.stepCount}手順` + (Number.isFinite(updatedAt) ? ` · ${draftTime.format(updatedAt)}` : "");
-    const open = document.createElement("button");
-    open.type = "button";
-    open.dataset.draftId = draft.id;
-    open.textContent = "開く";
-    open.setAttribute("aria-label", `「${title.textContent}」を開く`);
-    open.addEventListener("click", () => withError(() => reopenDraft(draft.id),
-      "編集画面を開けませんでした。手順書はこの端末に残っています。もう一度開いてください。", open, "開く…"));
-    content.append(title, detail);
-    card.append(icon, content, open);
-    drafts.append(card);
+// The search is local to this panel. During IME composition, polling must
+// continue to use the committed query, not the unfinished text in the field.
+let draftQuery = "";
+function filterDrafts() {
+  const terms = draftQuery.trim().split(/\s+/u).filter(Boolean);
+  let matches = 0;
+  for (const [i, card] of [...drafts.children].entries()) {
+    const item = localDrafts[i];
+    const name = (item.title || "無題の手順書").normalize("NFKC").toLowerCase();
+    card.hidden = !terms.every(term => /^\d+手順$/.test(term)
+      ? term === item.stepCount + "手順" : name.includes(term));
+    if (!card.hidden) matches++;
   }
-  if (focusedDraftId) {
-    const focused = [...drafts.querySelectorAll("button[data-draft-id]")]
-      .find((button) => button.dataset.draftId === focusedDraftId);
-    focused?.focus();
+  const total = localDrafts.length;
+  const filtered = terms.length > 0;
+  setText(draftCount, filtered ? matches + " / " + total : String(total));
+  setText(draftResult, filtered ? "検索結果 " + matches + "件" : "下書き " + total + "件");
+  noDrafts.hidden = !filtered || matches > 0;
+  clearSearch.hidden = !draftQuery;
+}
+
+function searchDrafts(value) {
+  draftQuery = value.normalize("NFKC").toLowerCase();
+  filterDrafts();
+  // This list can span many screens. Filtering from the bottom should show
+  // the first match while leaving the keyboard and caret in the search field.
+  if (Math.abs(draftSection.getBoundingClientRect().top) > 1) draftSection.scrollIntoView({ block: "start" });
+}
+
+jumpDrafts.addEventListener("click", () => {
+  draftSection.scrollIntoView({ block: "start" });
+  const target = draftFinder.hidden ? drafts.querySelector("button") : draftSearch;
+  target?.focus({ preventScroll: true });
+});
+backToRecord.addEventListener("click", () => {
+  // On an editor failure the draft list is promoted above the start form.
+  if (draftSection.dataset.recovery === "true") mode.scrollIntoView({ block: "center" });
+  else window.scrollTo({ top: 0 });
+  mode.focus({ preventScroll: true });
+});
+draftSearch.addEventListener("input", event => {
+  if (!event.isComposing) searchDrafts(draftSearch.value);
+});
+draftSearch.addEventListener("compositionend", () => searchDrafts(draftSearch.value));
+draftSearch.addEventListener("keydown", event => {
+  if (event.isComposing || event.keyCode === 229) return;
+  if (event.key === "Escape" && draftSearch.value) {
+    event.preventDefault();
+    clearSearch.click();
+  } else if (event.key === "ArrowDown" || event.key === "Enter") {
+    event.preventDefault();
+    drafts.querySelector("article:not([hidden]) button")?.focus();
+  }
+});
+clearSearch.addEventListener("click", () => {
+  draftSearch.value = "";
+  draftSearch.focus({ preventScroll: true });
+  searchDrafts("");
+});
+
+function createDraftCard(id) {
+  const card = document.createElement("article");
+  card.className = "draft-card";
+  card.dataset.draftId = id;
+  const icon = document.createElement("span");
+  icon.className = "draft-icon";
+  icon.setAttribute("aria-hidden", "true");
+  const content = document.createElement("div");
+  content.append(document.createElement("h3"), document.createElement("p"));
+  const open = document.createElement("button");
+  open.type = "button";
+  open.dataset.draftId = id;
+  open.textContent = "開く";
+  open.addEventListener("click", () => withError(() => reopenDraft(id),
+    "編集画面を開けませんでした。手順書はこの端末に残っています。もう一度開いてください。", open, "開く…"));
+  card.append(icon, content, open);
+  return card;
+}
+
+function renderDrafts(items = []) {
+  const previous = new Map([...drafts.children].map(card => [card.dataset.draftId, card]));
+  const focused = document.activeElement?.dataset?.draftId ? document.activeElement : null;
+  const toolbarBottom = Math.max(0, draftFinder.getBoundingClientRect().bottom);
+  const anchor = focused || (window.scrollY > 0 ? [...previous.values()].find(card => {
+    const bounds = card.getBoundingClientRect();
+    return !card.hidden && bounds.bottom > toolbarBottom && bounds.top < window.innerHeight;
+  }) : null);
+  const top = anchor?.getBoundingClientRect().top;
+  draftSection.hidden = jumpDrafts.hidden = !items.length;
+  setText(document.querySelector("#jumpCount"), String(items.length));
+  // Keep the first one to three recent drafts one click away.
+  draftFinder.hidden = backToRecord.hidden = items.length < 4 && !draftQuery && document.activeElement !== draftSearch;
+  for (const [index, draft] of items.entries()) {
+    const card = previous.get(draft.id) || createDraftCard(draft.id);
+    previous.delete(draft.id);
+    const [, content, open] = card.children;
+    const [title, detail] = content.children;
+    const updatedAt = Date.parse(draft.updatedAt);
+    setText(title, draft.title || "無題の手順書");
+    setText(detail, draft.stepCount + "手順" + (Number.isFinite(updatedAt) ? " · " + draftTime.format(updatedAt) : ""));
+    open.setAttribute("aria-label", `「${title.textContent}」を開く（${detail.textContent}）`);
+    if (!drafts.children[index]) drafts.append(card);
+    else if (drafts.children[index] !== card) drafts.insertBefore(card, drafts.children[index]);
+  }
+  for (const removed of previous.values()) removed.remove();
+  filterDrafts();
+  // Another editor can reorder or rename a draft between polls. Keep the
+  // focused button or the row being read at its existing screen position.
+  if (anchor?.getClientRects().length) {
+    focused?.focus({ preventScroll: true });
+    window.scrollBy({ top: anchor.getBoundingClientRect().top - top });
+  } else if (focused) {
+    (draftSection.hidden ? mode : draftFinder.hidden ? drafts.querySelector("button") : draftSearch)?.focus();
   }
 }
 
@@ -546,7 +655,8 @@ function showCaptureGuidance(state, waitingForRestore, active) {
     : "保存済みの手順書一覧を読み込めませんでした。端末の下書きは変更していません。自動で再確認します。", "warning");
   if (state.phase === "paused") return showStatus(outsideRecordingTab(state)
     ? "戻ってから「再開」を押してください。" : "記録を始めたタブで「再開」を押してください。");
-  if (!active && status.getAttribute?.("data-tone") === "success") return;
+  // A partial recording needs attention even after the next status poll.
+  if (!active && (status.getAttribute?.("data-tone") === "success" || status.getAttribute?.("data-saved") === "true")) return;
   showStatus(active ? "画像は未加工です。編集時に個人情報が写っていないか確認してください。" : "");
 }
 
@@ -565,7 +675,8 @@ function renderStatus(state = {}, imageEntries = []) {
       : statusOverride.includes("編集画面") ? "editor_failed" : "action_failed"
     : statePhase;
   const starting = phase === "idle" && start.getAttribute?.("aria-busy") === "true";
-  setText(recordingState, starting ? "開始中" : ({
+  const saved = phase === "idle" && status.getAttribute?.("data-saved") === "true";
+  setText(recordingState, starting ? "開始中" : saved ? "下書き保存済み" : ({
     start_failed: "開始できません", editor_failed: "編集待ち", action_failed: "要確認",
     recording: outside ? (state.targetUnavailable ? "記録先が不明です" : "別タブを記録中") : "操作を記録中",
     paused: "一時停止中", finish_failed: "終了を再試行",
@@ -588,6 +699,11 @@ function renderStatus(state = {}, imageEntries = []) {
     failedDisplayImages.clear();
     liveSteps.replaceChildren();
     lastLiveKey = "";
+    // A previous filter must never hide a newly recorded draft on recovery.
+    if (state.sessionId && draftQuery) {
+      draftQuery = draftSearch.value = "";
+      filterDrafts();
+    }
   }
   const active = ["recording", "paused", "finish_failed", "reinjection_failed", "cancel_failed"].includes(state.phase);
   if (state.mode) {
@@ -954,8 +1070,8 @@ finish.addEventListener("click", async () => {
         : result.imageCount ? "記録できました。画像付きの手順を保存しました。" : "手順書の下書きを端末に保存しました。";
       if (result.reviewImageCount) message += `編集画面で${result.reviewImageCount}件の画像を確認してください。`;
       if (refreshError) message += "下書き一覧の更新は次回表示時に確認してください。";
-      if (!sidePanelClosed) message += "記録パネルを自動で閉じられませんでした。手動で閉じてください。";
-      showStatus(message, result.missingImageCount || refreshError ? "warning" : "success");
+      if (!sidePanelClosed) message += "編集画面を開きました。このパネルは閉じて構いません。";
+      showStatus(message, result.missingImageCount || refreshError ? "warning" : "success", true);
     }
   } catch {
     await showFinishFailureOutcome();
@@ -1058,6 +1174,7 @@ let liveSessionId = null;
 let panelWindowId;
 let coverSessionId = null;
 let followLiveTail = true;
+let readingSince = null;
 let programmaticFollowPending = false;
 
 function updateLiveTailPosition() {

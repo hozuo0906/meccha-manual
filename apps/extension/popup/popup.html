@@ -56,8 +56,11 @@
       <button id="cancel" class="quiet" type="button" aria-haspopup="dialog" hidden>破棄</button>
     </div>
     <section id="draftSection" class="draft-section" hidden>
-      <label for="recentDraft">この端末の下書き</label>
-      <select id="recentDraft"></select>
+      <div class="section-heading">
+        <label for="recentDraft">この端末の下書き <span id="draftCount" class="count-badge"></span></label>
+        <p id="recentDetails" class="recent-details" hidden></p>
+      </div>
+      <select id="recentDraft" aria-describedby="recentDetails"></select>
       <button id="openDraft" class="quiet" type="button">選択した下書きを開く</button>
     </section>
   </main>

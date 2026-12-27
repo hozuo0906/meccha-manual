@@ -11,6 +11,10 @@
     <header class="brand-header">
       <img class="brand-mark" src="../assets/meccha-manual-logo-mark.png" alt="" width="30" height="30">
       <span class="brand-name">めっちゃマニュアル</span>
+      <button id="jumpDrafts" class="draft-jump" type="button" aria-controls="draftSection" hidden>
+        下書き<span id="jumpCount"></span>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16m-7-7 7 7 7-7"/></svg>
+      </button>
       <span class="local-badge">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4.5" y="10" width="15" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 15v2"/></svg>
         端末内のみ
@@ -62,7 +66,10 @@
         <span id="liveCurrentStatus" class="live-current-status">操作を待っています</span>
         <span id="liveImageSummary" class="live-image-summary" hidden></span>
       </div>
-      <button id="liveLatest" class="quiet live-latest" type="button" hidden>最新の手順を見る</button>
+      <button id="liveLatest" class="quiet live-latest" type="button" aria-controls="liveSection" hidden>
+        <span id="latestLabel">最新へ</span>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v15m-7-7 7 7 7-7"/></svg>
+      </button>
     </div>
 
     <section id="liveSection" class="live-section" hidden tabindex="0" aria-labelledby="liveTitle">
@@ -80,11 +87,25 @@
     </section>
 
     <section id="draftSection" class="draft-section" hidden aria-labelledby="draftTitle">
-      <div class="section-heading">
-        <h2 id="draftTitle">この端末の下書き</h2>
-        <span id="draftCount" class="count-badge">0</span>
+      <div class="draft-toolbar">
+        <div class="section-heading">
+          <h2 id="draftTitle">この端末の下書き</h2>
+          <span id="draftCount" class="count-badge">0</span>
+          <button id="backToRecord" class="draft-jump" type="button" hidden>記録へ
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
+          </button>
+        </div>
+        <div id="draftFinder" class="draft-finder" hidden>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.75"/><path d="m16 16 5 5"/></svg>
+          <input type="search" id="draftSearch" autocomplete="off" spellcheck="false" maxlength="120" aria-controls="drafts" aria-label="タイトルや手順数で下書きを検索" placeholder="タイトルや手順数で検索">
+          <button id="clearSearch" type="button" aria-label="検索をクリア" hidden>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12m-12 0L18 6"/></svg>
+          </button>
+        </div>
       </div>
+      <p id="draftResult" class="visually-hidden" role="status"></p>
       <div id="drafts" class="draft-list"></div>
+      <p id="noDrafts" class="no-drafts" hidden>一致する下書きがありません。<br>別の言葉や「8手順」などで検索してください。</p>
       <p class="local-note">拡張機能やブラウザのデータを削除すると、端末内の下書きは復元できません。</p>
     </section>
 

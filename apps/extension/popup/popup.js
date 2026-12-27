@@ -12,6 +12,7 @@ const status = document.querySelector("#status");
 const restore = document.querySelector("#restore");
 const draftSection = document.querySelector("#draftSection");
 const recentDraft = document.querySelector("#recentDraft");
+const recentDetails = document.querySelector("#recentDetails");
 const openDraft = document.querySelector("#openDraft");
 const recordingState = document.querySelector("#recordingState");
 const SITE_GUIDANCE = "記録したいサイトを開き、「めっちゃマニュアル」のアイコンを押してください。\n「新しいタブ」や拡張機能の管理画面では記録できません。";
@@ -170,16 +171,30 @@ async function showFinishFailureOutcome() {
   status.textContent = finishFailureMessage(current, statusAvailable, draftsState);
 }
 
+function showSelectedDraft() {
+  const details = recentDraft.selectedOptions?.[0]?.title;
+  recentDetails.hidden = !details;
+  recentDetails.textContent = details || "";
+}
+recentDraft.addEventListener("change", showSelectedDraft);
+
 async function refreshDrafts() {
   try {
     const drafts = (await draftStore.list()).sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
     recentDraft.replaceChildren();
+    document.querySelector("#draftCount").textContent = String(drafts.length);
     for (const draft of drafts) {
       const option = document.createElement("option");
       option.value = draft.id;
-      option.textContent = draft.title || "無題の下書き";
+      const count = draft.steps?.length || 0;
+      const updated = Date.parse(draft.updatedAt);
+      option.textContent = count + "手順 · " + (draft.title || "無題の下書き");
+      option.title = Number.isFinite(updated) ? new Date(updated).toLocaleString("ja-JP", {
+        year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit"
+      }) + " 更新" : "";
       recentDraft.append(option);
     }
+    showSelectedDraft();
     draftSection.hidden = drafts.length === 0;
     return { available: true, count: drafts.length };
   } catch {
@@ -242,9 +257,12 @@ finish.addEventListener("click", () => withBusy(finish, "保存中…", async ()
     recordingState.setAttribute?.("data-phase", "editor_failed");
     status.setAttribute?.("data-tone", "error");
     if ([...(recentDraft.options || [])].some((option) => option.value === draftId)) recentDraft.value = draftId;
+    showSelectedDraft();
     status.textContent = savedDraftOpenMessage(draftsState);
     syncDraftRecoveryPlacement(true);
   } else {
+    status.setAttribute?.("data-tone", "success");
+    status.textContent = "下書きを端末に保存し、編集画面を開きました。";
     window.close();
   }
 }));
@@ -315,6 +333,7 @@ openDraft.addEventListener("click", () => withBusy(openDraft, "下書きを開�
   if (!recentDraft.value) return;
   try {
     await chrome.tabs.create({ url: chrome.runtime.getURL(`editor/editor.html#${encodeURIComponent(recentDraft.value)}`) });
+    status.setAttribute?.("data-tone", "success");
     status.textContent = "下書きの編集画面を開きました。";
   } catch {
     status.setAttribute?.("data-tone", "error");
