@@ -679,6 +679,47 @@ test("phone single-step view crops the protected canvas and drops the close-up w
   });
 });
 
+test("short single-step previews keep the target and zoom action beside long directions", { timeout: 30_000 }, async () => {
+  await withLocalReader(2, async (page, draftId) => {
+    await page.evaluate(async (id) => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      const draft = await draftStore.get(id);
+      draft.steps[0].instruction = "日付、担当者と予約内容を確認して「予約を確定」を押します。\n" + "選択中の予定が正しいか、もう一度確認してください。".repeat(5);
+      await draftStore.put(draft);
+    }, draftId);
+    await page.reload();
+    await page.locator("#previewManual").click();
+    await page.locator("#readerSteps .reader-visual[data-painted]").first().waitFor();
+    await page.locator("#readerMode").click();
+    const active = page.locator("#readerSteps section:visible");
+    await active.locator(".reader-context").waitFor();
+    for (const [width, height] of [[480, 320], [568, 320], [640, 360], [769, 430], [844, 390], [1024, 560]]) {
+      await page.setViewportSize({ width, height });
+      const result = await active.evaluate(async (section) => {
+        await Promise.all(section.getAnimations().map((a) => a.finished.catch(() => {})));
+        const scroller = document.querySelector("#readerScroll");
+        const bounds = scroller.getBoundingClientRect();
+        const measure = (key) => section.querySelector(key).getBoundingClientRect();
+        const image = measure(".reader-visual"), zoom = measure(".reader-enlarge"), text = measure(".reader-context");
+        return {
+          visible: image.top >= bounds.top - 1 && image.height >= 100 && image.bottom <= bounds.bottom + 1,
+          beside: image.left > text.right && image.bottom <= zoom.top + 1,
+          zoom: zoom.bottom <= bounds.bottom + 1 && zoom.height >= 44 && zoom.width >= 44,
+          fits: scroller.scrollWidth <= scroller.clientWidth + 1,
+          scrollable: text.bottom <= bounds.top + scroller.scrollHeight + 1
+        };
+      });
+      assert.deepEqual(result, { visible: true, beside: true, zoom: true, fits: true, scrollable: true }, width + "x" + height);
+    }
+    await active.locator(".reader-enlarge").click();
+    await page.locator("#readerZoom[open]").waitFor();
+    await page.keyboard.press("Escape");
+    await page.locator("#readerNext").click();
+    assert.equal(await active.count(), 1);
+    assert.equal(await active.getAttribute("data-index"), "1");
+  });
+});
+
 test("a short penultimate step remains the edit target at the reader's scroll limit", { timeout: 25_000 }, async () => {
   await withLocalReader(8, async (page, draftId) => {
     await page.evaluate(async (id) => {

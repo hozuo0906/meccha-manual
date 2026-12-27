@@ -563,6 +563,31 @@ dialog::backdrop { background:#172d3666 }
   #copyDialog #copyForm #copyChoices { max-height:none;overflow:visible }
 }
 
+/* Show the instruction and its target together on a phone turned sideways
+   or when two work windows share a short screen. Long instructions still scroll. */
+@media (min-width:480px) and (max-height:560px) {
+  #manualPreview[data-single=true] .reader-bar,#manualPreview[data-single=true] .reader-footer { padding:5px 10px }
+  #manualPreview[data-single=true] #readerScroll { padding:8px }
+  #manualPreview[data-single=true] .reader-paper { padding:12px 14px }
+  #manualPreview[data-single=true] #readerSteps section:not([hidden]):has(.reader-visual) {
+    --picture-height:clamp(100px,calc(100dvh - 202px),330px);
+    display:grid;grid-template-columns:minmax(0,44fr) minmax(0,56fr);column-gap:14px;
+    grid-template-rows:auto auto 1fr;align-items:start
+  }
+  #manualPreview[data-single=true] #readerSteps h3 { font-size:16px;line-height:1.55;grid-template-columns:26px minmax(0,1fr);gap:8px }
+  #manualPreview[data-single=true] #readerSteps h3 span { width:26px;height:26px;font-size:14px }
+  #manualPreview[data-single=true] .reader-context { font-size:14px;line-height:1.65;margin:8px 0 0 }
+  #manualPreview[data-single=true] .reader-warning { margin:6px 0 0 }
+  #manualPreview[data-single=true] .reader-visual { grid-column:2;grid-row:1 / 4;min-width:0;margin:0;height:var(--picture-height);max-height:none }
+  #manualPreview[data-single=true] .reader-enlarge { grid-column:2;grid-row:1 / 4;margin:var(--picture-height) 0 0;justify-self:end }
+  #manualPreview[data-single=true] .reader-closeup { grid-row:4;grid-column:2;margin-top:12px }
+}
+@media (min-width:769px) and (max-width:1000px) and (max-height:560px) {
+  #manualPreview[data-single=true] .reader-layout { grid-template-columns:190px minmax(0,1fr) }
+  #manualPreview[data-single=true] .reader-layout>nav h2 { padding:12px 14px 6px }
+  #manualPreview[data-single=true] #readerToc { padding:4px 8px 12px }
+}
+
 body:has(.image-editor-dialog[open]) .mobile-actions { display:none }
 .image-editor-dialog .image-editor-tools .tool-group>.tool-grid+.tool-grid,.image-editor-dialog .image-editor-tools .advanced-tools+.tool-grid { margin-top:7px }
 .image-editor-dialog .image-editor-tools .tool-grid button { padding:8px 2px;min-height:44px;border-radius:8px }
