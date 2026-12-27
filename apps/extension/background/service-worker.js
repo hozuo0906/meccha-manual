@@ -428,13 +428,14 @@ async function takeScreenshot(session, assertCurrent = () => undefined, event) {
   assertCaptureCurrent();
   try { await chrome.storage.session.set({ [SCREENSHOT_TIMING_KEY]: { pending: true } }); }
   catch { throw new Error("SCREENSHOT_STORAGE_FAILED"); }
-  assertCaptureCurrent();
-  await assertCaptureTarget(session, initialIdentity);
-  assertCaptureCurrent();
-  lastStepScreenshotAt = Date.now();
   let dataUrl;
-  try { dataUrl = await chrome.tabs.captureVisibleTab(session.windowId, { format: "jpeg", quality: 75 }); }
-  finally {
+  try {
+    assertCaptureCurrent();
+    await assertCaptureTarget(session, initialIdentity);
+    assertCaptureCurrent();
+    lastStepScreenshotAt = Date.now();
+    dataUrl = await chrome.tabs.captureVisibleTab(session.windowId, { format: "jpeg", quality: 75 });
+  } finally {
     try { await chrome.storage.session.set({ [SCREENSHOT_TIMING_KEY]: { completedAt: Date.now() } }); }
     catch { throw new Error("SCREENSHOT_STORAGE_FAILED"); }
   }
@@ -454,6 +455,22 @@ function markClick(dataUrl, target) {
   return { dataUrl, annotations: [annotation] };
 }
 
+async function remainingScreenshotDelay() {
+  const timing = (await chrome.storage.session.get(SCREENSHOT_TIMING_KEY))[SCREENSHOT_TIMING_KEY];
+  const now = Date.now();
+  // All callers share the serialized capture queue. A reservation left here
+  // belongs to a stopped worker or a failed final write. Charge one full
+  // interval from recovery, then allow a fresh request, including after a restart.
+  if (timing?.pending || timing?.completedAt > now) {
+    lastStepScreenshotAt = now;
+    await chrome.storage.session.set({ [SCREENSHOT_TIMING_KEY]: { completedAt: now } });
+  } else if (Number.isFinite(timing?.completedAt)) {
+    lastStepScreenshotAt = Math.max(lastStepScreenshotAt, timing.completedAt);
+  }
+  if (!lastStepScreenshotAt) return 0;
+  return Math.min(MIN_STEP_SCREENSHOT_INTERVAL_MS, Math.max(0, MIN_STEP_SCREENSHOT_INTERVAL_MS - (now - lastStepScreenshotAt)));
+}
+
 // One ephemeral, uncommitted frame, scoped to the current recording, top
 // document and viewport. Never persist it or send image bytes to a page.
 async function prepareClick(message, sender) {
@@ -463,11 +480,8 @@ async function prepareClick(message, sender) {
   if (session?.phase !== "recording" || session.tabId !== sender.tab.id ||
       session.windowId !== sender.tab.windowId || session.events.length >= MAX_CAPTURE_STEPS ||
       session.stepImageRefs?.filter((r) => r.status === "protected" || r.status === "ready").length >= CLOUD_CLAIM_MAX_ASSETS) return { ready: false };
-  const timing = (await chrome.storage.session.get(SCREENSHOT_TIMING_KEY))[SCREENSHOT_TIMING_KEY];
-  const last = Math.max(lastStepScreenshotAt, Number(timing?.completedAt) || 0);
-  const retryAfter = MIN_STEP_SCREENSHOT_INTERVAL_MS - (Date.now() - last);
   // Never make a real user action wait in line for a speculative image.
-  if (timing?.pending) return { ready: false };
+  const retryAfter = await remainingScreenshotDelay();
   if (retryAfter > 0) return { ready: false, retryAfter };
   const generation = captureEventGenerations.get(session.tabId) || nextCaptureEventGeneration(session.tabId);
   const assertCurrent = () => assertCaptureGeneration(session.tabId, generation);
@@ -829,11 +843,8 @@ function screenshotSceneLease(command, token) {
 
 async function waitForScreenshotSlot(session, assertCurrent = () => undefined) {
   assertCurrent();
-  const timing = (await chrome.storage.session.get(SCREENSHOT_TIMING_KEY))[SCREENSHOT_TIMING_KEY];
-  if (timing?.pending) lastStepScreenshotAt = Date.now();
-  else if (Number.isFinite(timing?.completedAt) && timing.completedAt > lastStepScreenshotAt) lastStepScreenshotAt = timing.completedAt;
-  const remaining = Math.min(MIN_STEP_SCREENSHOT_INTERVAL_MS, Math.max(0, MIN_STEP_SCREENSHOT_INTERVAL_MS - (Date.now() - lastStepScreenshotAt)));
-  if (!lastStepScreenshotAt || !remaining) return;
+  const remaining = await remainingScreenshotDelay();
+  if (!remaining) return;
   const token = crypto.randomUUID();
   let leaseStarted = false;
   try {

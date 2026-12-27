@@ -452,9 +452,50 @@
       }
       return !previous || previous.count === count ? { states, count } : null;
     };
+    // CSSOM edits and selectors such as :has(:hover) can repaint a page
+    // without touching its DOM. Sample a bounded part of the viewport and
+    // small panels beside visible actions, only at preparation and use.
+    // Never read a label, image URL or CSS rule into the ticket.
+    const appearance = (node) => {
+      const rect = node.getBoundingClientRect();
+      const style = getComputedStyle(node);
+      const state = [rect.x, rect.y, rect.width, rect.height, style.display,
+        style.visibility, style.contentVisibility, style.opacity];
+      // Decoding can complete before the browser dispatches the load event.
+      if (node instanceof HTMLImageElement) state.push(node.complete, node.naturalWidth, node.naturalHeight);
+      // Normal pointer/focus decoration on a button is not a scene change.
+      if (!node.closest(controls)) state.push(style.color, style.backgroundColor);
+      return state;
+    };
+    const atPoint = (x, y) => {
+      const hit = document.elementFromPoint(x, y);
+      return hit?.closest(controls) || hit;
+    };
+    const captureAppearance = (neighbors) => {
+      const points = [];
+      const coordinates = (size) => {
+        const inset = Math.min(32, size / 8);
+        return [inset, size / 4, size / 2, size * 3 / 4, size - inset];
+      };
+      for (const x of coordinates(innerWidth)) {
+        for (const y of coordinates(innerHeight)) {
+          const node = atPoint(x, y);
+          points.push({ x, y, node });
+          if (node) neighbors.add(node);
+        }
+      }
+      const samples = Array.from(neighbors, (node) => ({ node, state: appearance(node) }));
+      return () => points.every(({ x, y, node }) => atPoint(x, y) === node) &&
+        samples.every(({ node, state }) => {
+          if (!node.isConnected) return false;
+          const current = appearance(node);
+          return current.length === state.length && state.every((part, i) => part === current[i]);
+        });
+    };
     const capturePositions = () => {
       if (hasMovingContent()) return null;
       const positions = new WeakMap();
+      const neighbors = new Set();
       const matches = document.querySelectorAll(controls);
       let count = 0;
       for (let index = 0; index < Math.min(matches.length, 400); index += 1) {
@@ -463,9 +504,14 @@
         if (!rect || !target.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))) continue;
         if (target.checkVisibility && !target.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
         positions.set(target, rect);
+        if (neighbors.size < 32) {
+          for (const node of [target.previousElementSibling, target.nextElementSibling, target.parentElement]) {
+            if (node && neighbors.size < 32) neighbors.add(node);
+          }
+        }
         count += 1;
       }
-      return count ? positions : null;
+      return count ? { positions, unchanged: captureAppearance(neighbors) } : null;
     };
     const samePosition = (target) => {
       const before = ticket?.positions.get(target);
@@ -474,21 +520,24 @@
       return current && Object.keys(before).every((key) => before[key] === current[key]);
     };
     const schedule = (wait = 180) => {
-      clearTimeout(timer);
       if (!visible() || valid() || Date.now() > requestedUntil) return;
+      clearTimeout(timer);
       timer = setTimeout(async () => {
         if (!visible() || valid() || Date.now() > requestedUntil) return;
         const version = revision;
         const token = crypto.randomUUID();
         try {
-          const positions = capturePositions();
-          if (!positions) return;
+          const scene = capturePositions();
+          if (!scene) return;
           const fields = stableControls();
           if (!fields) return;
           const response = await chrome.runtime.sendMessage({ type: "capture:prepare-click", token });
           if (version !== revision || !visible()) return;
           if (response?.ok && response.value?.ready) {
-            ticket = { token, expires: Date.now() + 7500, positions, fields };
+            if (!scene.unchanged()) return schedule();
+            ticket = { token, expires: Date.now() + 7500, ...scene, fields };
+            clearTimeout(timer);
+            timer = setTimeout(invalidate, 7500);
           } else if (response?.value?.retryAfter > 0) {
             schedule(Math.min(650, response.value.retryAfter + 20));
           }
@@ -506,22 +555,32 @@
       if (valid() && !samePosition(target)) invalidate();
       if (!valid()) request();
     };
-    const observer = new MutationObserver(() => {
-      // DOM changes invalidate the previous scene, but never start an
+    const visualChange = () => {
+      // Visual changes invalidate the previous scene, but never start an
       // indefinite series of captures on pages with animations or clocks.
       invalidate();
       schedule();
-    });
+    };
+    const assetChange = (event) => {
+      const node = event.target;
+      if (node?.matches?.("img,image,input[type=image],link[rel~=stylesheet]")) visualChange();
+    };
+    const observer = new MutationObserver(visualChange);
     observer.observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
     const changes = ["input","change","scroll","resize","visibilitychange","pagehide","pageshow","popstate","hashchange",HISTORY_EVENT];
     for (const name of changes) addEventListener(name, changed, true);
+    // A resource's load event is captured on document, not window.
+    for (const name of ["load", "error"]) document.addEventListener(name, assetChange, true);
+    for (const name of ["beforetoggle", "toggle", "close"]) document.addEventListener(name, visualChange, true);
+    document.fonts?.addEventListener("loadingdone", visualChange);
+    document.fonts?.addEventListener("loadingerror", visualChange);
     addEventListener("pointerover", interest, true);
     request();
     return {
       take(event, target) {
         try {
           const usable = event.isTrusted && visible() && valid() && !observer.takeRecords().length
-            && samePosition(target) && !hasMovingContent() && stableControls(ticket.fields);
+            && samePosition(target) && ticket.unchanged() && !hasMovingContent() && stableControls(ticket.fields);
           return usable ? ticket.token : undefined;
         } catch {
           return undefined;
@@ -534,6 +593,10 @@
         invalidate();
         observer.disconnect();
         for (const name of changes) removeEventListener(name, changed, true);
+        for (const name of ["load", "error"]) document.removeEventListener(name, assetChange, true);
+        for (const name of ["beforetoggle", "toggle", "close"]) document.removeEventListener(name, visualChange, true);
+        document.fonts?.removeEventListener("loadingdone", visualChange);
+        document.fonts?.removeEventListener("loadingerror", visualChange);
         removeEventListener("pointerover", interest, true);
       }
     };

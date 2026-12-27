@@ -16,6 +16,11 @@ const colors = {
   changed: [108, 36, 176], confirm: [10, 137, 177], pressed: [234, 82, 22], idle: [91, 136, 38],
   expired: [119, 56, 49], switch: [23, 64, 88], returned: [150, 100, 220], end: [86, 86, 86],
   other: [255, 0, 255], hover: [196, 67, 6], afterHover: [57, 33, 123],
+  css: [32, 81, 131], cssChanged: [189, 127, 27], afterCss: [54, 162, 66],
+  adjacent: [23, 192, 92], adjacentChanged: [163, 16, 56], afterAdjacent: [17, 93, 172],
+  late: [111, 49, 129], lateChanged: [31, 126, 67], afterLate: [177, 76, 24],
+  open: [39, 74, 180], overlay: [204, 49, 107], afterOpen: [45, 99, 22],
+  close: [163, 133, 77], afterClose: [49, 125, 64], tint: [122, 64, 190], afterTint: [210, 108, 64],
   canvas: [176, 53, 138], canvasChanged: [12, 156, 128], afterCanvas: [127, 72, 23],
   iframe: [46, 50, 89], iframeChanged: [218, 134, 19], afterIframe: [49, 125, 64],
   field: [39, 74, 180], fieldChanged: [119, 56, 49], afterField: [74, 161, 218],
@@ -42,9 +47,15 @@ function fixture(stage) {
       #save { left:200px; top:240px; width:194px }
       body[data-stage=changed] #go { left:160px; top:202px; height:58px }
       body[data-stage=hover] #go:hover { transform:translateX(-80px) }
+      body[data-stage=tint] #go:hover { background:#556d97; color:#dbeafe; box-shadow:0 4px 12px #1234 }
+      body[data-stage=adjacent] #panel { position:fixed; left:344px; top:96px; width:34px;
+        height:34px; background:rgb(${colors.adjacent}) }
+      body[data-stage=adjacent]:has(#go:hover) #panel { background:rgb(${colors.adjacentChanged}) }
+      img#dynamic, #dynamic[popover] { pointer-events:none }
+      #dynamic[popover] { margin:0; padding:0; background:rgb(${colors.overlay}) }
       body[data-stage=detail] #go, body:not([data-stage=detail]) #save { display:none }
     </style>
-    <body><div id="marker"></div>
+    <body><div id="marker"></div><div id="panel"></div>
     <button id="go">次へ</button>
     <form action="/saved" method="get"><input type="hidden" name="probe" value="${canary}">
       <button id="save" type="submit">更新する</button>
@@ -89,7 +100,8 @@ function fixture(stage) {
       };
       go.onclick = () => {
         const destination = { list:"detail", changed:"confirm", pressed:"idle", idle:"switch", switch:"end",
-          hover:"afterHover", ...${JSON.stringify(Object.fromEntries(dynamicScenes))} }[document.body.dataset.stage];
+          hover:"afterHover", css:"afterCss", adjacent:"afterAdjacent", late:"afterLate", open:"afterOpen",
+          close:"afterClose", tint:"afterTint", ...${JSON.stringify(Object.fromEntries(dynamicScenes))} }[document.body.dataset.stage];
         if (!destination) return;
         history.pushState({}, "", "/" + destination + "?probe=${canary}");
         history.replaceState({ready:true}, "", location.href);
@@ -159,12 +171,14 @@ async function readDraft(editor) {
       const bitmap = await createImageBitmap(await (await fetch(image.dataUrl)).blob());
       const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d", { willReadFrequently: true });
       ctx.drawImage(bitmap, 0, 0);
-      const offset = Math.round(24 * devicePixelRatio);
-      const marker = [...ctx.getImageData(offset, offset, 1, 1).data].slice(0, 3);
+      const pixel = (x, y) => [...ctx.getImageData(Math.round(x * devicePixelRatio),
+        Math.round(y * devicePixelRatio), 1, 1).data].slice(0, 3);
+      const marker = pixel(24, 24);
+      const adjacent = pixel(360, 113);
       const rect = image.annotations?.find((annotation) => annotation.type === "rectangle");
       const control = rect && [...ctx.getImageData(Math.round((rect.x + rect.width * 0.1) * bitmap.width),
         Math.round((rect.y + rect.height * 0.5) * bitmap.height), 1, 1).data].slice(0, 3);
-      images.push({ id: image.id, marker, control, annotations: image.annotations || [] });
+      images.push({ id: image.id, marker, adjacent, control, annotations: image.annotations || [] });
       bitmap.close();
     }
     return { images, steps: draft.steps };
@@ -173,8 +187,84 @@ async function readDraft(editor) {
 
 function checkColor(image, name) {
   assert.ok(image, `Missing ${name} image`);
-  assert.ok(image.marker.every((value, i) => Math.abs(value - colors[name][i]) < 14),
-    `Expected ${name} pixels, received ${image.marker.join(",")}`);
+  const pixel = name === "adjacentChanged" ? image.adjacent : image.marker;
+  assert.ok(pixel.every((value, i) => Math.abs(value - colors[name][i]) < 14),
+    `Expected ${name} pixels, received ${pixel.join(",")}`);
+}
+
+// Every scene starts with a real prepared shot. Neither the button's bounds
+// nor any DOM attribute changes between that shot and these visual updates.
+async function verifyVisualScenes({ target, live, ready, record }) {
+  const prepare = async (stage) => {
+    await target.mouse.move(430, 420);
+    const previous = (await live()).lastShot;
+    await target.evaluate((stage) => {
+      window.show(stage);
+      if (stage === "late") {
+        const image = new Image(64, 64);
+        image.id = "dynamic";
+        image.src = "/delayed.svg";
+        document.body.append(image);
+      } else if (stage === "open" || stage === "close") {
+        const panel = document.createElement("div");
+        panel.id = "dynamic";
+        panel.popover = "manual";
+        document.body.append(panel);
+        if (stage === "close") panel.showPopover();
+      }
+    }, stage);
+    await ready(previous);
+  };
+  const capture = async (name, destination, source, optional = true) => {
+    assert.deepEqual(await target.locator("#go").boundingBox(), { x: 100, y: 96, width: 238, height: 72 });
+    await record(name, ["click", "navigation"], () => target.mouse.click(219, 132), destination, source, optional);
+  };
+  const color = (selector) => target.locator(selector).evaluate((node) =>
+    getComputedStyle(node).backgroundColor.match(/\d+/g).map(Number));
+  await prepare("css");
+  await target.evaluate(() => window.paint("cssChanged"));
+  assert.deepEqual(await color("#marker"), colors.cssChanged);
+  await capture("CSSOM edit inside the ticket lifetime", "afterCss", "cssChanged");
+
+  await prepare("adjacent");
+  await target.mouse.move(219, 132);
+  assert.deepEqual(await color("#panel"), colors.adjacentChanged);
+  await capture("small panel next to a stationary button changes on hover", "afterAdjacent", "adjacentChanged");
+
+  const { promise, resolve } = Promise.withResolvers();
+  await target.route("**/delayed.svg", async (route) => {
+    await promise;
+    await route.fulfill({ contentType: "image/svg+xml",
+      body: `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="rgb(${colors.lateChanged})"/></svg>` });
+  }, { times: 1 });
+  try {
+    await prepare("late");
+  } finally {
+    resolve();
+  }
+  // The image and popovers ignore pointer events. Hit tests still see the
+  // original marker, so these cases need the actual resource/toggle signals.
+  await target.locator("#dynamic").evaluate(async (image) => {
+    await image.decode();
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  await capture("image finishes loading without a layout change", "afterLate", "lateChanged");
+
+  for (const [stage, destination, source] of [["open", "afterOpen", "overlay"], ["close", "afterClose", "close"]]) {
+    await prepare(stage);
+    const open = await target.locator("#dynamic").evaluate((panel) => {
+      panel.togglePopover();
+      return panel.matches(":popover-open");
+    });
+    assert.equal(open, stage === "open");
+    await capture("native popover " + stage, destination, source);
+  }
+
+  // A button's own normal hover decoration should keep the prepared shot.
+  await prepare("tint");
+  await target.mouse.move(219, 132);
+  assert.equal(await target.locator("#go").evaluate((node) => getComputedStyle(node).backgroundColor), "rgb(85, 109, 151)");
+  await capture("ordinary button hover preserves the pre-click frame", "afterTint", "tint", false);
 }
 
 async function verifyDynamicScenes(t, { target, live, ready, record, click }) {
@@ -428,6 +518,7 @@ test("real MV3 keeps the pre-click scene and exactly one result per navigation",
     await record("CSS-only hover movement", ["click", "navigation"],
       () => target.mouse.click(219, 132), "afterHover", "hover", true);
 
+    await verifyVisualScenes({ target, live, ready, record });
     await verifyDynamicScenes(t, { target, live, ready, record, click });
     await record("same-document navigation after worker restart", ["navigation"], async () => {
       worker = await restartDuringNavigation(context, worker, target);

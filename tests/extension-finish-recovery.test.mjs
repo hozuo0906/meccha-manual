@@ -85,6 +85,10 @@ async function harness({ screenshotFails = false, draftPutFails = false, initial
   await restart();
   return { start: () => context.start(1, "pc"), recorderReleaseCalls: () => recorderReleaseCalls, finish: () => context.finish(), pause: () => context.pause(), resume: () => context.resume(1), cancel: () => context.cancel(), session: () => session, draft: () => draft, restoreCalls: () => restoreCalls, recorderStopCalls: () => recorderStopCalls,
     journal: () => journal,
+    timing: () => lastCaptureAt,
+    seedTiming: (value) => { lastCaptureAt = value; },
+    prepare: () => new Promise((resolve) => onMessage({ type: "capture:prepare-click", token: crypto.randomUUID() },
+      { frameId: 0, documentId: "current", tab: { id: 1, windowId: 2, active: true } }, resolve)),
     injections, screenshotTimes, setLivePutFails: (value) => { livePutFails = value; }, status: () => context.status(), restore: () => context.restore(), restart,
     setScreenshotFails: (value) => { screenshotFailure = value; }, setDraftPutFails: (value) => { draftPutFailure = value; }, setRestoreSucceeds: (value) => { restoreSuccess = value; }, setWindowExists: (value) => { windowExists = value; }, setLiveCleanupFails: (value) => { clearFails = value; }, setLiveReadFails: (value) => { liveStoreReadFailure = value; }, setLiveCountFails: (value) => { liveStoreCountFailure = value; }, setReleaseOutcome: (fails, missingAck = false, emptyResults = false) => { recorderReleaseFailure = fails; recorderReleaseMissingAck = missingAck; recorderReleaseEmptyResults = emptyResults; }, setRetainOutcome: (fails, missingAck = false, emptyResults = false, missingEvents = false, failureAfter = 0) => { recorderRetainFailure = fails; recorderRetainMissingAck = missingAck; recorderRetainEmptyResults = emptyResults; recorderRetainMissingEvents = missingEvents; recorderRetainFailureAfter = failureAfter; }, setInjectionFails: (value) => { injectionFailure = value; }, seedLiveImages: (entries) => { liveEntries = entries; }, liveImages: () => liveEntries,
     setStorageFails: (sessionValue, localValue) => {
@@ -381,6 +385,8 @@ test("event arriving during screenshot capture cannot receive the earlier screen
 test("target activation is checked again after screenshot timing storage", async () => {
   const capture = await harness({ pendingEvents: [], switchDuringStorage: true });
   const response = await capture.event({ kind: "click", at: 10, eventId: "switch-after-storage:1", target: { tagName: "button" } });
+  assert.ok(Number.isFinite(capture.timing().completedAt), "a tab switch must release the screenshot reservation");
+  assert.equal(capture.timing().pending, undefined);
   assert.equal(response.ok, true);
   assert.equal(capture.liveImages().some((entry) => entry.dataUrl), false);
   const ref = capture.session().stepImageRefs.find((entry) => entry.eventId === "switch-after-storage:1");
@@ -388,6 +394,22 @@ test("target activation is checked again after screenshot timing storage", async
   assert.equal(ref?.reason, "tab_not_visible");
   assert.equal(ref?.attempts, 1);
   assert.equal(ref?.version, 1);
+});
+
+test("an orphaned screenshot reservation recovers after one interval across worker restarts", async () => {
+  for (const orphaned of [{ pending: true }, { completedAt: 90000 }]) {
+    const capture = await harness({ pendingEvents: [] });
+    capture.seedTiming(orphaned);
+    await capture.restart();
+    const reply = await capture.prepare();
+    assert.equal(reply.value.retryAfter, 500);
+    assert.equal(capture.timing().completedAt, 1000);
+    assert.equal(capture.timing().pending, undefined);
+    assert.equal(capture.screenshotTimes.length, 0);
+    await capture.restart();
+    await capture.event({ kind: "click", at: 10, eventId: "after-recovery", target: { tagName: "button" } });
+    assert.deepEqual(capture.screenshotTimes, [1500]);
+  }
 });
 
 test("activation during capture invalidates the image generation before persistence", async () => {
