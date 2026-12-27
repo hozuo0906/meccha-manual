@@ -2,6 +2,10 @@
 
 Status: Accepted
 
+## 拡張内の操作記録・画像確認（DEC-119）
+
+記録用の内部メッセージ、遷移前の画像の有効範囲、操作文と画像の違い、記録終了後の確認は[操作記録と編集の契約](extension-recording-and-review.md)に従う。HTTP の新規経路や Product Event は追加しない。クラウド移行と認証の契約は[ゲストオンボーディング](guest-onboarding-and-claim-api.md)を維持する。
+
 ## 登録後サンプル投入とD1アーカイブ（段階D、DEC-115）
 
 既存の製品sessionまたは検証済みhuman Access主体を認証し、active identity・workspace・membershipをWorker/D1で照合する。writeは既存のsame-origin条件を要求する。認証不足は401、権限不足・origin違反は403、非対応メソッドは405、storage利用不能は503とし、JSON応答はno-storeとする。

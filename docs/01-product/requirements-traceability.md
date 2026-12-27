@@ -2,6 +2,17 @@
 
 Status: Accepted
 
+## 2026-12-27 限定配布版 0.2.0 の記録・確認・閲覧（DEC-119）
+
+| 要求／判断 | 実装・契約 | 検証 |
+|---|---|---|
+| FR-006～008、010、011、016、022、ADR-0031 | サイドパネル、遷移元の照合、重複排除、表示幅の実測とウィンドウ復元。[記録契約](../05-api/extension-recording-and-review.md) | extension-navigation-browser、extension-native-recording-browser、extension-mvp、extension-finish-recovery、extension-recording-quality-browser |
+| FR-004、005、009、022、ADR-0040 | 手順の整理・取消、画像の確認、切り抜き、端末プレビュー。[UX原則](../02-ux/experience-principles.md) | extension-editor-browser、extension-sidepanel-browser、annotation-redaction-export |
+| FR-001、004、012～014、022、ADR-0032 | [導入案内](../02-ux/onboarding.md)、権限に応じた編集、共有先の閲覧、印刷時の画像エラー | product-auth-browser、cloud-manual-ui-browser、cloud-manual-uiux-browser、cloud-manual-tools-browser、share-viewer-browser、all-screen-quality-browser |
+| FR-024、ADR-0040 | [Word・PowerPoint 出力](../05-api/manual-local-office-export-api.md)の文と画像の配置 | office-export、extension-office-export-browser、cloud-office-export-browser、extension-cloud-save-runtime-browser、office-auth-runtime-browser |
+
+テスト名は `tests/` からの相対名で末尾の `.test.mjs` を省略。[実施範囲と限界](../09-delivery/brave-recording-2026-12-27.md)も参照する。
+
 ## 2026-11-10 Discord interactions到達不能実装の撤去（DEC-118）
 
 | 要求／判断 | 実装・契約 | 検証 |
