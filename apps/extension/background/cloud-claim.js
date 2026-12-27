@@ -47,7 +47,7 @@ export function safeMessage(message, type) {
     "handoff.logo.chunk": ["schema", "type", "handoffId", "action", "officeFormat", "launchId", "sequence"],
     "handoff.asset.start": ["schema", "type", "handoffId", "action", "officeFormat", "launchId", "assetSlot"],
     "handoff.asset.chunk": ["schema", "type", "handoffId", "action", "officeFormat", "launchId", "assetSlot", "sequence"],
-    "handoff.recovery": ["schema", "type", "handoffId", "action", "officeFormat", "launchId"],
+    "handoff.recovery": ["schema", "type", "handoffId", "action", "officeFormat", "launchId", "resultOnly"],
     "handoff.finalize-pending": ["schema", "type", "handoffId", "action", "officeFormat", "launchId", "operationId", "claimIntentId", "draftFingerprint", "cloudRef"],
     "handoff.expired": ["schema", "type", "handoffId", "action", "officeFormat", "launchId", "operationId", "claimIntentId", "draftFingerprint", "claimResult"],
     "handoff.completed": ["schema", "type", "handoffId", "action", "officeFormat", "launchId", "manualId", "operationId", "claimIntentId", "draftFingerprint", "cloudRef"]
@@ -68,24 +68,45 @@ function isFileOutput(action) {
   return action === "office" || action === "export_pdf";
 }
 
+function resultMessage(type) {
+  return type === "handoff.recovery" || type === "handoff.completed" || type === "handoff.expired";
+}
+
 function validRequest(message, sender, type) {
   if (!exactSenderOrigin(sender) || !safeMessage(message, type) || !validSchema(message) ||
       message?.type !== type || !validHandoffId(message?.handoffId) || !validOutputAction(message?.action)) return false;
+  if (message.resultOnly !== undefined && (type !== "handoff.recovery" || message.resultOnly !== true || !validHandoffId(message.launchId))) return false;
   if (message.action === "office") return validOfficeFormat(message.officeFormat);
   if (message.action === "export_pdf") return message.officeFormat === undefined && validHandoffId(message.launchId);
-  return message.officeFormat === undefined && message.launchId === undefined;
+  return message.officeFormat === undefined && (message.launchId === undefined || (resultMessage(type) && validHandoffId(message.launchId)));
 }
 
 function sameIntent(metadata, message) {
   return metadata?.outputAction === message?.action && (message.action === "office" ? metadata.officeFormat === message.officeFormat : metadata.officeFormat === undefined && message.officeFormat === undefined);
 }
 
-async function validFileCoordinator(metadata, message, sender) {
-  if (!isFileOutput(message.action)) return true;
-  if (!/^[A-Za-z0-9_-]{43}$/.test(message.launchId || "") || !Number.isInteger(sender?.tab?.id)) return false;
-  const ready = (await chrome.storage.local.get(handoffReadyStorageKey(message.handoffId, message.launchId)))?.[handoffReadyStorageKey(message.handoffId, message.launchId)];
-  if (message.action === "export_pdf" && (ready?.requestedAction !== message.action || ready.requestedOfficeFormat !== undefined)) return false;
-  return ready?.handoffId === message.handoffId && ready.launchId === message.launchId && ready.tabId === sender.tab.id && ready.activationPolicy !== "cancelled" && ready.expiresAt === metadata.expiresAt;
+async function validClaimCoordinator(metadata, message, sender) {
+  if (!isFileOutput(message.action) && message.launchId === undefined) {
+    // A legacy save or share uses no launch id. A status-only tab cannot
+    // fall back to that path by stripping its launch id.
+    if (!metadata.status || !Number.isInteger(sender?.tab?.id)) return true;
+    const entries = await chrome.storage.local.get(null);
+    return !Object.entries(entries || {}).some(([key, item]) => key.startsWith("meccha-manual:handoff-ready:") &&
+      item?.resultOnly === true && item.handoffId === message.handoffId && item.tabId === sender.tab.id);
+  }
+  if (!validHandoffId(message.launchId) || !Number.isInteger(sender?.tab?.id)) return false;
+  const key = handoffReadyStorageKey(message.handoffId, message.launchId);
+  const ready = (await chrome.storage.local.get(key))?.[key];
+  if (!ready || ready.handoffId !== message.handoffId || ready.launchId !== message.launchId ||
+      ready.tabId !== sender.tab.id || ready.activationPolicy === "cancelled" || ready.expiresAt !== metadata.expiresAt) return false;
+  if (ready.resultOnly === true) {
+    if (!resultMessage(message.type) || (message.type === "handoff.recovery" && message.resultOnly !== true) ||
+        !["finalize-pending", "completion-pending", "completed", "expired"].includes(metadata.status) ||
+        !validRecoveryIdentity(metadata) || !(Date.parse(ready.checkUntil) > Date.now())) return false;
+    return ready.requestedAction === metadata.outputAction && ready.requestedOfficeFormat === metadata.officeFormat;
+  }
+  if (!isFileOutput(message.action) || message.resultOnly !== undefined) return false;
+  return message.action !== "export_pdf" || (ready.requestedAction === message.action && ready.requestedOfficeFormat === undefined);
 }
 
 function isFresh(metadata, now = Date.now()) {
@@ -339,7 +360,7 @@ async function prepare(message, sender) {
   if (!validRequest(message, sender, "handoff.prepare")) return reject("HANDOFF_REQUEST_REJECTED");
   const metadata = await readHandoff(message.handoffId);
   if (!metadata || !sameIntent(metadata, message)) return reject("HANDOFF_EXPIRED_OR_UNKNOWN");
-  if (!await validFileCoordinator(metadata, message, sender)) return reject("HANDOFF_EXPIRED_OR_UNKNOWN");
+  if (!await validClaimCoordinator(metadata, message, sender)) return reject("HANDOFF_EXPIRED_OR_UNKNOWN");
   if (!DRAFT_FINGERPRINT_PATTERN.test(metadata.draftFingerprint || "")) return reject("DRAFT_FINGERPRINT_REQUIRED");
   if (await hasOtherPendingClaim(metadata.draftId, metadata.handoffId)) return reject("DRAFT_CLAIM_PENDING");
   const draft = await draftStore.get(metadata.draftId);
@@ -385,7 +406,7 @@ async function begin(message, sender) {
     const key = handoffStorageKey(handoffId);
     const result = await chrome.storage.local.get(key);
     const metadata = result?.[key];
-    if (!metadata || metadata.handoffId !== handoffId || !sameIntent(metadata, message) || !DRAFT_FINGERPRINT_PATTERN.test(metadata.draftFingerprint || "") || !await validFileCoordinator(metadata, message, sender)) return reject("HANDOFF_EXPIRED_OR_UNKNOWN");
+    if (!metadata || metadata.handoffId !== handoffId || !sameIntent(metadata, message) || !DRAFT_FINGERPRINT_PATTERN.test(metadata.draftFingerprint || "") || !await validClaimCoordinator(metadata, message, sender)) return reject("HANDOFF_EXPIRED_OR_UNKNOWN");
     if (metadata.status === "superseded") return reject("DRAFT_CLOUD_CHANGED");
     if (metadata.status === "expired") return reject("HANDOFF_EXPIRED_OR_UNKNOWN");
     const expiresAt = Date.parse(metadata.expiresAt || "");
@@ -418,7 +439,7 @@ async function startAsset(message, sender) {
   try {
     cleanupTransfers();
     const metadata = await readHandoff(message.handoffId);
-    if (!metadata || !sameIntent(metadata, message) || !await validFileCoordinator(metadata, message, sender)) return reject("HANDOFF_EXPIRED_OR_UNKNOWN");
+    if (!metadata || !sameIntent(metadata, message) || !await validClaimCoordinator(metadata, message, sender)) return reject("HANDOFF_EXPIRED_OR_UNKNOWN");
     if (!DRAFT_FINGERPRINT_PATTERN.test(metadata.draftFingerprint || "")) return reject("DRAFT_FINGERPRINT_REQUIRED");
     const snapshot = snapshots.get(message.handoffId);
     if (!snapshot || snapshot.expiresAt <= Date.now() || snapshot.draftId !== metadata.draftId || (metadata.draftFingerprint && snapshot.draftFingerprint !== metadata.draftFingerprint)) return reject("DRAFT_CHANGED");
@@ -462,7 +483,7 @@ async function assetChunk(message, sender) {
     const transfer = transferFor(message.handoffId, assetSlot);
     if (!transfer || message.sequence !== transfer.nextSequence) return reject("CHUNK_SEQUENCE_INVALID");
     const metadata = await readHandoff(message.handoffId);
-    if (!metadata || !sameIntent(metadata, message) || metadata.status === "completed" || !await validFileCoordinator(metadata, message, sender)) return reject("HANDOFF_EXPIRED_OR_UNKNOWN");
+    if (!metadata || !sameIntent(metadata, message) || metadata.status === "completed" || !await validClaimCoordinator(metadata, message, sender)) return reject("HANDOFF_EXPIRED_OR_UNKNOWN");
     if (transferFor(message.handoffId, assetSlot) !== transfer || message.sequence !== transfer.nextSequence) return reject("CHUNK_SEQUENCE_INVALID");
     const totalChunks = Math.ceil(transfer.bytes.byteLength / CLOUD_CLAIM_CHUNK_BYTES);
     if (message.sequence >= totalChunks) return reject("CHUNK_SEQUENCE_INVALID");
@@ -498,7 +519,7 @@ async function finalizePending(message, sender) {
     const key = handoffStorageKey(handoffId);
     const result = await chrome.storage.local.get(key);
     const metadata = result?.[key];
-    if (!metadata || metadata.handoffId !== handoffId || !sameIntent(metadata, message) || !DRAFT_FINGERPRINT_PATTERN.test(metadata.draftFingerprint || "") || !await validFileCoordinator(metadata, message, sender)) return reject("HANDOFF_EXPIRED_OR_UNKNOWN");
+    if (!metadata || metadata.handoffId !== handoffId || !sameIntent(metadata, message) || !DRAFT_FINGERPRINT_PATTERN.test(metadata.draftFingerprint || "") || !await validClaimCoordinator(metadata, message, sender)) return reject("HANDOFF_EXPIRED_OR_UNKNOWN");
     if (metadata.status === "superseded") return reject("DRAFT_CLOUD_CHANGED");
     if (metadata.status === "expired") return reject("HANDOFF_EXPIRED_OR_UNKNOWN");
     if (metadata.draftFingerprint !== message.draftFingerprint) return reject("DRAFT_CHANGED");
@@ -552,9 +573,10 @@ async function recovery(message, sender) {
   const key = handoffStorageKey(message.handoffId);
   const result = await chrome.storage.local.get(key);
   const metadata = result?.[key];
-  if (!metadata || metadata.handoffId !== message.handoffId || !sameIntent(metadata, message) || !["finalize-pending", "completion-pending", "completed", "expired"].includes(metadata.status) || !validRecoveryIdentity(metadata) || !await validFileCoordinator(metadata, message, sender)) return reject("RECOVERY_NOT_FOUND");
+  if (!metadata || metadata.handoffId !== message.handoffId || !sameIntent(metadata, message) || !["finalize-pending", "completion-pending", "completed", "expired"].includes(metadata.status) || !validRecoveryIdentity(metadata) || !await validClaimCoordinator(metadata, message, sender)) return reject("RECOVERY_NOT_FOUND");
   return {
     ok: true,
+    ...(message.resultOnly === true ? { resultOnly: true } : {}),
     status: metadata.status,
     operationId: metadata.operationId,
     claimIntentId: metadata.claimIntentId,
@@ -576,7 +598,7 @@ async function expired(message, sender) {
   try {
     const key = handoffStorageKey(handoffId);
     const metadata = (await chrome.storage.local.get(key))?.[key];
-    if (!metadata || metadata.handoffId !== handoffId || !sameIntent(metadata, message) || !["finalize-pending", "expired"].includes(metadata.status) || !await validFileCoordinator(metadata, message, sender)) return reject("RECOVERY_NOT_FOUND");
+    if (!metadata || metadata.handoffId !== handoffId || !sameIntent(metadata, message) || !["finalize-pending", "expired"].includes(metadata.status) || !await validClaimCoordinator(metadata, message, sender)) return reject("RECOVERY_NOT_FOUND");
     if (!validRecoveryIdentity(metadata) || metadata.operationId !== message.operationId || metadata.claimIntentId !== message.claimIntentId || metadata.draftFingerprint !== message.draftFingerprint) return reject("RECOVERY_MISMATCH");
     // As with completion, only the trusted Web/Access coordinator transports
     // the authenticated server result. The extension never fetches credentials
@@ -601,7 +623,7 @@ async function expired(message, sender) {
 async function completed(message, sender) {
   if (!validRequest(message, sender, "handoff.completed") || typeof message.manualId !== "string" || message.manualId.length < 1 || message.manualId.length > 128) return reject("HANDOFF_REQUEST_REJECTED");
   if (message.cloudRef !== undefined && !validCloudRef(message.cloudRef, message.manualId)) return reject("HANDOFF_REQUEST_REJECTED");
-  if (isFileOutput(message.action) && (!validRecoveryIdentity(message) || !validCloudRef(message.cloudRef, message.manualId))) return reject("RECOVERY_IDENTITY_REQUIRED");
+  if ((isFileOutput(message.action) || message.launchId !== undefined) && (!validRecoveryIdentity(message) || !validCloudRef(message.cloudRef, message.manualId))) return reject("RECOVERY_IDENTITY_REQUIRED");
   const handoffId = message.handoffId;
   const previous = finalizeLocks.get(handoffId) || Promise.resolve();
   let release;
@@ -613,7 +635,7 @@ async function completed(message, sender) {
     const key = handoffStorageKey(handoffId);
     const result = await chrome.storage.local.get(key);
     const metadata = result?.[key];
-    if (!metadata || metadata.handoffId !== handoffId || !sameIntent(metadata, message) || !await validFileCoordinator(metadata, message, sender)) return reject("HANDOFF_EXPIRED_OR_UNKNOWN");
+    if (!metadata || metadata.handoffId !== handoffId || !sameIntent(metadata, message) || !await validClaimCoordinator(metadata, message, sender)) return reject("HANDOFF_EXPIRED_OR_UNKNOWN");
     if (metadata.status === "expired" || metadata.status === "superseded") return reject("HANDOFF_EXPIRED_OR_UNKNOWN");
     if (!DRAFT_FINGERPRINT_PATTERN.test(metadata.draftFingerprint || "")) return reject("DRAFT_FINGERPRINT_REQUIRED");
     if (isFileOutput(message.action) && !["finalize-pending", "completion-pending", "completed"].includes(metadata.status)) return reject("RECOVERY_MISMATCH");

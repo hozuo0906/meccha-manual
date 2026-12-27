@@ -24,7 +24,7 @@ test("guest share claim returns to manual sharing settings without auto-issuing 
     if (url.pathname === "/assets/onboarding.js") { response.setHeader("content-type", "application/javascript; charset=utf-8"); response.end(ONBOARDING_JS); return; }
     if (url.pathname === "/assets/onboarding.css") { response.setHeader("content-type", "text/css; charset=utf-8"); response.end(ONBOARDING_CSS); return; }
     if (url.pathname === "/manuals") { response.setHeader("content-type", "text/html; charset=utf-8"); response.end("<!doctype html><title>manuals</title>"); return; }
-    if (url.pathname === "/api/onboarding/bootstrap" && request.method === "POST") { bootstrapCalls += 1; json(200, { status: "ready", workspaceId: "workspace-share" }); return; }
+    if (url.pathname === "/api/onboarding/bootstrap" && request.method === "POST") { bootstrapCalls += 1; json(200, { status: "ready", workspaceId: "11111111-1111-4111-8111-111111111111" }); return; }
     if (url.pathname === "/api/onboarding/claim-intents" && request.method === "POST") { claimIntentCalls += 1; json(200, { claimIntentId }); return; }
     if (url.pathname === `/api/onboarding/claims/${claimIntentId}` && request.method === "POST") { claimCalls += 1; json(200, { status: "claimed", manualId: "manual-share" }); return; }
     if (url.pathname.includes("/share-links") && request.method === "POST") { sharePosts += 1; json(500, { message: "unexpected share issue" }); return; }

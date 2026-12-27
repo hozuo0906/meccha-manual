@@ -45,6 +45,8 @@ export const ONBOARDING_JS = `(() => {
   const officeFormatValues = fragmentParams.getAll("officeFormat");
   const requestedActionValues = fragmentParams.getAll("requestedAction");
   const requestedOfficeFormatValues = fragmentParams.getAll("requestedOfficeFormat");
+  const resultValues = fragmentParams.getAll("resultOnly");
+  const fragmentResultOnly = resultValues.length === 1 && resultValues[0] === "1";
   const hasFragment = location.hash.length > 0;
   const fragmentHandoff = !hasFragment ? undefined : fragmentValues.length === 1 ? fragmentValues[0] : null;
   const fragmentLaunchId = !hasFragment ? undefined : launchValues.length === 1 ? launchValues[0] : null;
@@ -82,7 +84,7 @@ export const ONBOARDING_JS = `(() => {
     if (action !== "export_pdf" && requested !== "export_pdf") return true;
     return action === "export_pdf" && requested === action && validLaunchId(launchId) && validExtensionId(extensionId) && format === undefined && requestedFormat === undefined;
   }
-  function needsLaunch(context) { return context.outputAction === "office" || context.outputAction === "export_pdf"; }
+  function needsLaunch(context) { return context.resultOnly === true || context.outputAction === "office" || context.outputAction === "export_pdf"; }
   function hasRecoveryIdentity(value) { return (value?.claimStatus === "finalize-pending" || value?.claimStatus === "completion-pending" || value?.claimStatus === "completed") && validOperationId(value.operationId) && validClaimIntentId(value.claimIntentId) && validDraftFingerprint(value.draftFingerprint); }
   function hasTerminalExpiry(value) { return value?.claimStatus === "expired" && validOperationId(value.operationId) && validClaimIntentId(value.claimIntentId) && validDraftFingerprint(value.draftFingerprint); }
   function recoveryFresh(value, now = Date.now()) { const expiresAt = Date.parse(value?.recoveryExpiresAt || ""); return Number.isFinite(expiresAt) && expiresAt > now; }
@@ -118,6 +120,9 @@ export const ONBOARDING_JS = `(() => {
     let needsWrite = value.entries.some((entry) => entry.outputAction === undefined);
     for (const entry of state.entries) {
       if (!validPdfIntent(entry.outputAction, entry.requestedAction, entry.launchId, entry.extensionId, entry.officeFormat, entry.requestedOfficeFormat)) return { ok: false, state: null, needsWrite: false };
+      if (entry.resultOnly !== undefined && (entry.resultOnly !== true || !validLaunchId(entry.launchId) || !validExtensionId(entry.extensionId) ||
+          !(hasRecoveryIdentity(entry) || hasTerminalExpiry(entry)) || entry.outputAction !== entry.requestedAction ||
+          entry.officeFormat !== entry.requestedOfficeFormat)) return { ok: false, state: null, needsWrite: false };
       if (entry.requestedAction !== undefined && !validOutputAction(entry.requestedAction)) return { ok: false, state: null, needsWrite: false };
       if (!validOutputIntent(entry.outputAction, entry.officeFormat)) return { ok: false, state: null, needsWrite: false };
       if (entry.requestedAction !== undefined && !validOutputIntent(entry.requestedAction, entry.requestedOfficeFormat)) return { ok: false, state: null, needsWrite: false };
@@ -147,7 +152,10 @@ export const ONBOARDING_JS = `(() => {
     }
     capturedContextInitialized = true;
     if (!validPdfIntent(fragmentAction, fragmentRequestedAction, fragmentLaunchId, fragmentExtensionId, fragmentOfficeFormat, fragmentRequestedOfficeFormat)) return null;
-    if (fragmentAction === "export_pdf" && Array.from(fragmentParams.keys()).some(key => !["handoff", "launchId", "extensionId", "operationId", "claimIntentId", "draftFingerprint", "action", "requestedAction"].includes(key))) return null;
+    if (resultValues.length && (!fragmentResultOnly || !validLaunchId(fragmentLaunchId) || !validExtensionId(fragmentExtensionId) ||
+        operationValues.length !== 1 || claimIntentValues.length !== 1 || fingerprintValues.length !== 1 ||
+        requestedActionValues.length || requestedOfficeFormatValues.length)) return null;
+    if (fragmentAction === "export_pdf" && Array.from(fragmentParams.keys()).some(key => !["handoff", "launchId", "extensionId", "operationId", "claimIntentId", "draftFingerprint", "action", "requestedAction", "resultOnly"].includes(key))) return null;
     if (!hasFragment || !validHandoff(fragmentHandoff) || !validOutputIntent(fragmentRequestedAction, fragmentRequestedOfficeFormat) || (launchValues.length > 0 && (launchValues.length !== 1 || !validLaunchId(fragmentLaunchId))) || (extensionValues.length > 0 && !validExtensionId(fragmentExtensionId)) || (actionValues.length > 1 || (actionValues.length === 1 && !validOutputIntent(fragmentAction, fragmentOfficeFormat))) || (officeFormatValues.length > 1 || (officeFormatValues.length === 1 && !validOfficeFormat(fragmentOfficeFormat))) || (requestedOfficeFormatValues.length > 1 || (requestedOfficeFormatValues.length === 1 && !validOfficeFormat(fragmentRequestedOfficeFormat))) || (operationValues.length > 0 && (operationValues.length !== 1 || !validOperationId(operationValues[0]))) || (claimIntentValues.length > 0 && (claimIntentValues.length !== 1 || !validClaimIntentId(claimIntentValues[0]))) || (fingerprintValues.length > 0 && (fingerprintValues.length !== 1 || !validDraftFingerprint(fingerprintValues[0])))) return null;
     const saved = readSaved();
     if (!saved.ok) return null;
@@ -157,7 +165,7 @@ export const ONBOARDING_JS = `(() => {
       try {
         const now = Date.now();
         const recovery = operationValues.length === 1 && claimIntentValues.length === 1 && fingerprintValues.length === 1;
-        const entry = { handoffId: fragmentHandoff, operationId: recovery ? operationValues[0] : randomId(), outputAction: fragmentAction, ...(fragmentAction === "office" ? { officeFormat: fragmentOfficeFormat } : {}), requestedAction: fragmentRequestedAction, ...(fragmentRequestedAction === "office" ? { requestedOfficeFormat: fragmentRequestedOfficeFormat } : {}), createdAt: new Date(now).toISOString(), state: recovery ? "recovery" : "active", ...(validExtensionId(fragmentExtensionId) ? { extensionId: fragmentExtensionId } : {}), ...(validLaunchId(fragmentLaunchId) ? { launchId: fragmentLaunchId } : {}), ...(recovery ? { claimStatus: "finalize-pending", claimIntentId: claimIntentValues[0], draftFingerprint: fingerprintValues[0] } : {}) };
+        const entry = { handoffId: fragmentHandoff, ...(fragmentResultOnly ? { resultOnly: true } : {}), operationId: recovery ? operationValues[0] : randomId(), outputAction: fragmentAction, ...(fragmentAction === "office" ? { officeFormat: fragmentOfficeFormat } : {}), requestedAction: fragmentRequestedAction, ...(fragmentRequestedAction === "office" ? { requestedOfficeFormat: fragmentRequestedOfficeFormat } : {}), createdAt: new Date(now).toISOString(), state: recovery ? "recovery" : "active", ...(validExtensionId(fragmentExtensionId) ? { extensionId: fragmentExtensionId } : {}), ...(validLaunchId(fragmentLaunchId) ? { launchId: fragmentLaunchId } : {}), ...(recovery ? { claimStatus: "finalize-pending", claimIntentId: claimIntentValues[0], draftFingerprint: fingerprintValues[0] } : {}) };
         state = { version: STORAGE_VERSION, activeHandoffId: fragmentHandoff, entries: [entry] };
         if (!persistState(state)) return null;
         capturedContext = entry;
@@ -166,6 +174,9 @@ export const ONBOARDING_JS = `(() => {
     }
     const existing = state.entries.find((entry) => entry.handoffId === fragmentHandoff);
     if (existing) {
+      if (Boolean(existing.resultOnly) !== fragmentResultOnly || (fragmentResultOnly &&
+          (existing.launchId !== fragmentLaunchId || existing.extensionId !== fragmentExtensionId || existing.operationId !== operationValues[0] ||
+           existing.claimIntentId !== claimIntentValues[0] || existing.draftFingerprint !== fingerprintValues[0]))) return null;
       if (existing.outputAction === "export_pdf" && (existing.launchId !== fragmentLaunchId || existing.extensionId !== fragmentExtensionId)) return null;
       if ((existing.outputAction || "save") !== fragmentAction || (existing.outputAction === "office" && (existing.officeFormat !== fragmentOfficeFormat || fragmentRequestedAction !== "office" || fragmentRequestedOfficeFormat !== fragmentOfficeFormat))) return null;
       if (existing.requestedAction !== fragmentRequestedAction || existing.requestedOfficeFormat !== fragmentRequestedOfficeFormat) {
@@ -204,7 +215,7 @@ export const ONBOARDING_JS = `(() => {
     try {
       const now = Date.now();
       const recovery = operationValues.length === 1 && claimIntentValues.length === 1 && fingerprintValues.length === 1;
-      const entry = { handoffId: fragmentHandoff, operationId: recovery ? operationValues[0] : randomId(), outputAction: fragmentAction, ...(fragmentAction === "office" ? { officeFormat: fragmentOfficeFormat } : {}), requestedAction: fragmentRequestedAction, ...(fragmentRequestedAction === "office" ? { requestedOfficeFormat: fragmentRequestedOfficeFormat } : {}), createdAt: new Date(now).toISOString(), state: recovery ? "recovery" : "active", ...(validExtensionId(fragmentExtensionId) ? { extensionId: fragmentExtensionId } : {}), ...(validLaunchId(fragmentLaunchId) ? { launchId: fragmentLaunchId } : {}), ...(recovery ? { claimStatus: "finalize-pending", claimIntentId: claimIntentValues[0], draftFingerprint: fingerprintValues[0] } : {}) };
+      const entry = { handoffId: fragmentHandoff, ...(fragmentResultOnly ? { resultOnly: true } : {}), operationId: recovery ? operationValues[0] : randomId(), outputAction: fragmentAction, ...(fragmentAction === "office" ? { officeFormat: fragmentOfficeFormat } : {}), requestedAction: fragmentRequestedAction, ...(fragmentRequestedAction === "office" ? { requestedOfficeFormat: fragmentRequestedOfficeFormat } : {}), createdAt: new Date(now).toISOString(), state: recovery ? "recovery" : "active", ...(validExtensionId(fragmentExtensionId) ? { extensionId: fragmentExtensionId } : {}), ...(validLaunchId(fragmentLaunchId) ? { launchId: fragmentLaunchId } : {}), ...(recovery ? { claimStatus: "finalize-pending", claimIntentId: claimIntentValues[0], draftFingerprint: fingerprintValues[0] } : {}) };
       state.entries.push(entry);
       state.activeHandoffId = fragmentHandoff;
       if (!persistState(state)) return null;
@@ -344,6 +355,7 @@ export const ONBOARDING_JS = `(() => {
       DRAFT_CLOUD_CHANGED: "前の保存が完了しています。新しい編集を保存するには、編集画面からもう一度進んでください。",
       DRAFT_CHANGED: "転送後の新しい編集はこの端末に残っています。前の保存結果を確認してから、編集画面で保存をやり直してください。",
       CLOUD_REFERENCE_INCOMPLETE: "保存先の版を確認できません。同じ手順書を重複作成せず、下書きをこの端末に保持しています。",
+      SAVE_DESTINATION_CHANGED: "保存先を確認できませんでした。ログイン中のアカウントと保存先を確認してから、もう一度お試しください。下書きはこの端末に残っています。",
       HANDOFF_EXPIRED_OR_UNKNOWN: "保存の受渡し情報が見つからないか、期限が切れました。下書きはこの端末に残っています。編集画面から保存・共有を選び直してください。",
       HANDOFF_REQUEST_REJECTED: "保存の受渡しを確認できませんでした。下書きはこの端末に残っています。編集画面から保存・共有を選び直してください。",
       CLAIM_TOO_LARGE: "手順書または画像が保存できる容量を超えています。下書きはこの端末に残っています。編集画面で手順や画像を減らして、保存をやり直してください。",
@@ -447,6 +459,7 @@ export const ONBOARDING_JS = `(() => {
     return saved.state.entries.find((entry) => entry.handoffId === context.handoffId && entry.operationId === context.operationId) || null;
   }
   function ensureFinalizeWriteAllowed(context) {
+    if (context?.resultOnly) throw new Error("CLAIM_RESULT_INVALID");
     if (context?.state === "active" && operationFresh(context)) return;
     expireCapturedContext(context || {});
     throw new Error("保存準備の期限が切れました。元の下書きはこの端末に保持しています。新しい保存は開始していません。");
@@ -545,9 +558,10 @@ export const ONBOARDING_JS = `(() => {
       ...(metadata?.cloudRef ? { cloudRef: metadata.cloudRef } : {}),
       ...(metadata?.claimIntentId ? { operationId: context.operationId, claimIntentId: metadata.claimIntentId, draftFingerprint: metadata.draftFingerprint } : {})
     });
-    if (!completed?.ok || (pdf && completed.status !== "completed")) throw new Error("保存完了を拡張機能へ通知できませんでした。元の下書きは保持されています。");
+    if (!completed?.ok || ((pdf || context.resultOnly) && completed.status !== "completed")) throw new Error("保存完了を拡張機能へ通知できませんでした。元の下書きは保持されています。");
     const completedSaved = saveCloudMetadata({ handoffId: context.handoffId, operationId: context.operationId, claimStatus: "completed", manualId });
     if (!completedSaved) throw new Error("CLOUD_STATE_UNAVAILABLE");
+    if (context.resultOnly) return showCheckedResult();
     return pdf ? resumePdf(context, manualId) : showClaimSuccess(context, manualId);
   }
   function showExpiredHandoff() {
@@ -563,8 +577,8 @@ export const ONBOARDING_JS = `(() => {
     return true;
   }
   async function reconcileFinalize(context, extensionId, metadata) {
-    const pendingPdf = context.outputAction === "export_pdf" && metadata?.claimStatus === "completion-pending";
-    if (!(pendingPdf || metadata?.claimStatus === "finalize-pending" || metadata?.claimStatus === "expired") || typeof metadata.claimIntentId !== "string") return false;
+    const pendingReceipt = (context.resultOnly || context.outputAction === "export_pdf") && metadata?.claimStatus === "completion-pending";
+    if (!(pendingReceipt || metadata?.claimStatus === "finalize-pending" || metadata?.claimStatus === "expired") || typeof metadata.claimIntentId !== "string") return false;
     const statusUrl = "/api/onboarding/claims/" + encodeURIComponent(metadata.claimIntentId) + "?operationId=" + encodeURIComponent(context.operationId);
     const response = await fetch(statusUrl, {
       method: "GET",
@@ -572,7 +586,7 @@ export const ONBOARDING_JS = `(() => {
       cache: "no-store",
       headers: { Accept: "application/json", "X-Requested-With": "XMLHttpRequest" }
     });
-    if (response.status === 401 && context.outputAction === "export_pdf") {
+    if (response.status === 401 && (context.resultOnly || context.outputAction === "export_pdf")) {
       message("ログイン後に前回の保存状況を確認します。");
       setButton("ログイン画面を開いています…", true);
       redirectToProductLogin();
@@ -580,11 +594,15 @@ export const ONBOARDING_JS = `(() => {
     }
     let result = null;
     try { result = await response.json(); } catch {}
+    if (context.resultOnly && (hashNavigationPending || location.hash || metadataForContext(context)?.launchId !== context.launchId)) throw new Error("CLAIM_RESULT_INVALID");
+    if (context.resultOnly && (response.status === 403 || response.status === 404)) throw new Error("前回と同じアカウントでログインしてから、保存結果を確認してください。");
+    if (context.resultOnly && (result?.status === "claimed" || result?.status === "completed") &&
+        (result.status !== "completed" || !result.cloudRef || result.cloudRef.manualId !== result.manualId)) throw new Error("CLAIM_RESULT_INVALID");
     if (response.ok && (result?.status === "claimed" || result?.status === "completed") && typeof result.manualId === "string") {
       await completePending(context, extensionId, result.manualId, result.cloudRef);
       return true;
     }
-    if (pendingPdf) throw new Error("CLAIM_RESULT_INVALID");
+    if (pendingReceipt) throw new Error("CLAIM_RESULT_INVALID");
     if (response.ok && result?.status === "pending") return { status: "pending", claimIntentId: metadata.claimIntentId };
     if (response.ok && result?.status === "expired") {
       if (result.claimIntentId !== metadata.claimIntentId || result.operationId !== context.operationId || !validClaimIntentId(result.workspaceId) || !Number.isFinite(Date.parse(result.expiresAt || ""))) throw new Error("CLAIM_RESULT_INVALID");
@@ -661,16 +679,23 @@ export const ONBOARDING_JS = `(() => {
     if (prepared.draftFingerprint !== confirmationPrepared.draftFingerprint) throw new Error("下書きが変更されたため保存を停止しました。拡張機能からもう一度進めてください。");
     // fingerprint一致で確認済み内容を担保し、転送には再準備したsnapshotを使う。
     const manual = claimManualForWeb(prepared);
-    if (context.outputAction === "export_pdf" && (!validDraftFingerprint(prepared.draftFingerprint) || (!resumeIntentId && !validClaimIntentId(bootstrapPayload.workspaceId)) || (prepared.cloudRef && bootstrapPayload.workspaceId && prepared.cloudRef.workspaceId !== bootstrapPayload.workspaceId))) throw new Error("CLOUD_REFERENCE_INCOMPLETE");
+    // A receipt can change in another tab even when the editor text is identical.
+    // Keep the destination and revision the user just confirmed.
+    const original = confirmationPrepared.cloudRef;
+    if (Boolean(original) !== Boolean(prepared.cloudRef) ||
+        (original && !["workspaceId", "manualId", "revisionId", "updatedAt", "contentVersion"].every(key => original[key] === prepared.cloudRef[key])) ||
+        (!resumeIntentId && !prepared.cloudRef && !validClaimIntentId(bootstrapPayload.workspaceId))) throw new Error("SAVE_DESTINATION_CHANGED");
+    if (context.outputAction === "export_pdf" && (!validDraftFingerprint(prepared.draftFingerprint) || (prepared.cloudRef && bootstrapPayload.workspaceId && prepared.cloudRef.workspaceId !== bootstrapPayload.workspaceId))) throw new Error("CLOUD_REFERENCE_INCOMPLETE");
     const intentResponse = resumeIntentId ? null : await fetch("/api/onboarding/claim-intents", {
       method: "POST",
       credentials: "same-origin",
       cache: "no-store",
       headers: { "Content-Type": "application/json", Accept: "application/json", "X-Requested-With": "XMLHttpRequest" },
-      body: JSON.stringify({ operationId, assetCount: prepared.assets.length, ...(prepared.cloudRef ? { target: { workspaceId: prepared.cloudRef.workspaceId, manualId: prepared.cloudRef.manualId, revisionId: prepared.cloudRef.revisionId, expectedUpdatedAt: prepared.cloudRef.updatedAt } } : {}) })
+      body: JSON.stringify({ operationId, assetCount: prepared.assets.length, ...(prepared.cloudRef ? { target: { workspaceId: prepared.cloudRef.workspaceId, manualId: prepared.cloudRef.manualId, revisionId: prepared.cloudRef.revisionId, expectedUpdatedAt: prepared.cloudRef.updatedAt } } : { expectedWorkspaceId: bootstrapPayload.workspaceId }) })
     });
     let intent = resumeIntentId ? { claimIntentId: resumeIntentId } : null;
     if (intentResponse) { try { intent = await intentResponse.json(); } catch {} }
+    if (intentResponse && (intentResponse.status === 401 || intentResponse.status === 403 || intent?.error === "CLAIM_WORKSPACE_INVALID")) throw new Error("SAVE_DESTINATION_CHANGED");
     if (!intent || (intentResponse && (!intentResponse.ok || typeof intent.claimIntentId !== "string"))) throw new Error(intentResponse?.status === 410 ? "保存準備の期限が切れました。拡張機能からもう一度進めてください。" : "保存準備に失敗しました。元の下書きは拡張機能に残っています。");
     if (!resumeIntentId && !saveCloudMetadata({ handoffId: context.handoffId, operationId, claimIntentId: intent.claimIntentId, workspaceId: prepared.cloudRef?.workspaceId || bootstrapPayload.workspaceId || "", claimStatus: "uploading", draftFingerprint: prepared.draftFingerprint })) throw new Error("保存状態を端末に記録できませんでした。元の下書きは保持されています。");
     const staged = [];
@@ -761,9 +786,38 @@ export const ONBOARDING_JS = `(() => {
     operationInFlight = true;
     try { return await task(); } finally { operationInFlight = false; }
   }
+  function showCheckedResult() {
+    message("前回の保存が完了しています。現在の編集は端末に残っています。編集画面のタブに戻って、保存・共有・書き出しをもう一度選んでください。", "success");
+    setButton("確認が完了しました", true);
+    return true;
+  }
+  // A status-only launch never starts a new operation, reads the local
+  // draft, resumes an upload, or dispatches an output. A missing binding
+  // is an error, not a reason to proceed with an ordinary bootstrap.
+  async function checkPreviousResult(context) {
+    setButton("前回の結果を確認中…", true);
+    try {
+      if (!context?.resultOnly || !hasRecoveryIdentity(context)) throw new Error("CLAIM_RESULT_INVALID");
+      const extensionId = extensionIdFor(context);
+      const reply = await extensionMessage(extensionId, "handoff.recovery", context, { resultOnly: true });
+      if (reply.resultOnly !== true || !["operationId", "claimIntentId", "draftFingerprint"].every(key => reply[key] === context[key]) ||
+          !["finalize-pending", "completion-pending", "completed", "expired"].includes(reply.status)) throw new Error("CLAIM_RESULT_INVALID");
+      if (reply.status === "expired") return showExpiredHandoff();
+      const metadata = metadataForContext(context);
+      if (!metadata?.resultOnly || metadata.launchId !== context.launchId || hashNavigationPending || location.hash) throw new Error("CLAIM_RESULT_INVALID");
+      const result = await reconcileFinalize(context, extensionId, { ...metadata, claimStatus: reply.status === "completed" ? "completion-pending" : reply.status });
+      if (result === true) return;
+      if (result?.status !== "pending") throw new Error("CLAIM_RESULT_INVALID");
+      message("前回の保存結果がまだ確定していません。下書きはこの端末に残っています。少し時間をおいて確認し直してください。");
+    } catch (error) {
+      message(displayError(error, "前回の保存結果を確認できませんでした。前回と同じアカウントでお試しください。"), "error");
+    }
+    setButton("前回の保存結果を確認する");
+  }
   function bootstrap() { return runExclusive(runBootstrap); }
   async function runBootstrap() {
     let context = currentOperation();
+    if (fragmentResultOnly || context?.resultOnly) return checkPreviousResult(context);
     try {
       context = await recoverExtensionContext(context);
       if (context?.claimStatus === "expired" && context.state === "expired") return showExpiredHandoff();
@@ -823,7 +877,15 @@ export const ONBOARDING_JS = `(() => {
   else {
     const context = currentOperation();
     const recovery = !hasFragment && (context?.state === "recovery" || context?.state === "recovery-probe");
-    if (!hasFragment) {
+    if (context?.resultOnly) {
+      document.querySelector("h1")?.replaceChildren("前回の保存結果を確認");
+      document.querySelector(".intro")?.replaceChildren("前回と同じアカウントで保存結果だけを確認します。");
+      document.querySelector(".eyebrow")?.replaceChildren("保存状況の確認");
+      document.querySelector(".action-note")?.replaceChildren("確認が終わったら、元の編集画面に戻ってください。");
+      message("今の手順書は送信しません。共有や書き出しも行いません。");
+      setButton("前回の保存結果を確認する");
+      button.addEventListener("click", bootstrap);
+    } else if (!hasFragment) {
       message(recovery ? "保存状況を確認するには、ボタンを押してください。元の下書きはこの端末に残っています。" : "保存を再開するには、ボタンを押してください。元の下書きはこの端末に残っています。");
       setButton(recovery ? "保存状況を確認する" : "保存を再開する");
       button.addEventListener("click", resumeAccessReturn);

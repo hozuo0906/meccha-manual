@@ -113,7 +113,7 @@ async function openExtension(profile) {
 
 async function closeContext(context) {
   if (!context) return;
-  await Promise.race([Promise.resolve().then(() => context.close()).catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 5_000))]);
+  await Promise.race([Promise.resolve().then(() => context.close()).catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 5_000).unref())]);
 }
 
 async function putDraft(worker, draft) {
@@ -175,22 +175,24 @@ async function tabIdForPage(worker, page) {
 
 async function createStagingPage(context, fixture) {
   const page = await context.newPage();
-  await page.route("**/*", async (route) => {
-    const url = new URL(route.request().url());
-    if (url.origin !== STAGING_ORIGIN) { await route.abort(); return; }
-    if (url.pathname === "/onboarding/continue") {
-      await route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: renderOnboardingContinuePage({ bootstrapEnabled: true }) }); return;
-    }
-    if (url.pathname === "/assets/onboarding.js") {
-      await route.fulfill({ status: 200, contentType: "application/javascript; charset=utf-8", body: ONBOARDING_JS }); return;
-    }
-    if (url.pathname.startsWith("/api/") || url.pathname === "/manuals" || url.pathname.startsWith("/assets/cloud-manual.")) {
-      const response = await cloudWorker.fetch(workerRequest(route.request(), fixture.token), fixture.env, {});
-      await route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers.entries()), body: Buffer.from(await response.arrayBuffer()) }); return;
-    }
-    await route.fulfill({ status: 200, contentType: "text/plain; charset=utf-8", body: "" });
-  });
+  await page.route("**/*", route => serveStaging(route, fixture));
   return page;
+}
+
+async function serveStaging(route, fixture) {
+  const url = new URL(route.request().url());
+  if (url.origin !== STAGING_ORIGIN) { await route.abort(); return; }
+  if (url.pathname === "/onboarding/continue") {
+    await route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: renderOnboardingContinuePage({ bootstrapEnabled: true }) }); return;
+  }
+  if (url.pathname === "/assets/onboarding.js") {
+    await route.fulfill({ status: 200, contentType: "application/javascript; charset=utf-8", body: ONBOARDING_JS }); return;
+  }
+  if (url.pathname.startsWith("/api/") || url.pathname === "/manuals" || url.pathname.startsWith("/assets/cloud-manual.")) {
+    const response = await cloudWorker.fetch(workerRequest(route.request(), fixture.token), fixture.env, {});
+    await route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers.entries()), body: Buffer.from(await response.arrayBuffer()) }); return;
+  }
+  await route.fulfill({ status: 200, contentType: "text/plain; charset=utf-8", body: "" });
 }
 
 async function waitForCompleted(worker, key) {
@@ -335,3 +337,235 @@ test("actual MV3 coordinator completes authenticated Office docx and pptx claims
     fixture.database.close();
   }
 });
+
+const interruptedClaims = [
+  { from: "exportPdf", to: "exportPdf", edit: true },
+  { from: "exportPdf", to: "share", edit: true, completionPending: true },
+  { from: "exportWord", to: "exportPdf" },
+  { from: "save", to: "exportPdf", edit: true },
+  { from: "share", to: "exportWord", edit: true },
+  { from: "exportWord", to: "exportPowerPoint" },
+  { from: "exportPdf", to: "exportPdf", expired: true, pending: true }
+];
+
+for (const [index, scenario] of interruptedClaims.entries()) {
+  const reason = scenario.expired ? "after expiry" : scenario.edit ? "after editing" : "after changing the output";
+  test(`an interrupted claim for ${scenario.from} is checked without resending or exporting for ${scenario.to} ${reason}`,
+    { timeout: 60_000 }, async t => verifyInterruptedClaim(t, scenario, index));
+}
+
+async function verifyInterruptedClaim(t, scenario, index) {
+  const fixture = await createFixture();
+  const profile = profilePath(await mkdtemp(join(tmpdir(), "meccha-manual-office-runtime-")));
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async url => {
+    if (String(url) === ACCESS_JWKS_URL) return Response.json({ keys: [fixture.publicJwk] });
+    throw new Error("Unexpected network request from the local worker");
+  };
+  let context;
+  const stop = () => { void closeContext(context); };
+  t.signal.addEventListener("abort", stop, { once: true });
+  try {
+    let worker, extensionId;
+    ({ context, worker, extensionId } = await openExtension(profile));
+    const requests = [], downloads = [], errors = [];
+    let handoffTab;
+    let interruption;
+    context.on("page", page => {
+      page.on("download", download => downloads.push(download.suggestedFilename()));
+      page.on("pageerror", error => errors.push(error.message));
+    });
+    await context.addInitScript(() => { window.print = () => { window.printAttempted = true; }; });
+    await context.route(/^https?:\/\//, async route => {
+      const request = route.request();
+      const { origin, pathname, search } = new URL(request.url());
+      if (origin === STAGING_ORIGIN && pathname === "/onboarding/continue" && handoffTab) {
+        // Let Playwright attach to the inactive about:blank tab before
+        // serving the in-memory response, as in the Office auth fixture.
+        const page = await handoffTab;
+        if (page.url() === "about:blank") await page.waitForLoadState("domcontentloaded");
+        handoffTab = null;
+      }
+      if (origin === STAGING_ORIGIN && pathname.startsWith("/api/")) {
+        requests.push({ method: request.method(), pathname, search });
+        if (interruption && request.method() === "POST" && pathname.startsWith("/api/onboarding/claims/")) {
+          // Drop either the request or its response. Only the worker can
+          // commit a manual. The extension must keep the same recovery ID.
+          if (interruption !== "pending") {
+            const response = await cloudWorker.fetch(workerRequest(request, fixture.token), fixture.env, {});
+            if (!response.ok) errors.push("Initial claim failed: " + response.status);
+          }
+          interruption = null;
+          return route.abort("failed");
+        }
+      }
+      return serveStaging(route, fixture);
+    });
+    const actionByControl = { exportPdf: "export_pdf", exportWord: "office", exportPowerPoint: "office", save: "save", share: "share" };
+    const statusCheck = "前回の保存結果を確認する";
+    const openGate = async (editor, control) => {
+      if (control.startsWith("export")) {
+        const menu = editor.locator(".header-office-actions");
+        if (!await menu.evaluate(node => node.open)) await menu.locator("summary").click();
+      }
+      await editor.locator("#" + control).click();
+      const start = editor.locator("#outputGate[open] " + (control === "share" ? "#startShare" : "#startRegistration") + ":enabled");
+      await start.waitFor({ timeout: 10_000 }).catch(async cause => {
+        const status = await editor.locator("#gateStatus").textContent();
+        const issues = await editor.locator("#outputIssues").textContent();
+        throw new Error([control, status, issues, ...errors].join(" | "), { cause });
+      });
+      return start;
+    };
+    const launch = async (editor, control, resultsOnly) => {
+      const start = await openGate(editor, control);
+      assert.equal(await start.innerText() === statusCheck, resultsOnly, control + " recovery label");
+      handoffTab = context.waitForEvent("page", { timeout: 10_000 });
+      const [page] = await Promise.all([handoffTab, start.click()]);
+      page.setDefaultTimeout(10_000);
+      try {
+        await page.locator("#bootstrap:enabled").waitFor();
+        await editor.locator("#outputGate[open]").waitFor({ state: "detached", timeout: 12_000 });
+      } catch (cause) {
+        const status = await editor.locator("#gateStatus").textContent();
+        const webStatus = await page.locator("#status").textContent({ timeout: 1_500 }).catch(() => "unavailable");
+        const label = await page.locator("#bootstrap").textContent({ timeout: 1_500 }).catch(() => "unavailable");
+        throw new Error([new URL(editor.url()).hash, control, status, webStatus, label, ...errors].join(" | "), { cause });
+      }
+      return page;
+    };
+    const readSession = page => page.evaluate(() => {
+      const state = JSON.parse(sessionStorage.getItem("meccha-manual:onboarding-operation"));
+      return state.entries.find(entry => entry.handoffId === state.activeHandoffId);
+    });
+    const id = "pending-output-" + index;
+    const draft = {
+      id, title: "保存前の研修資料 " + index, description: "合成テスト専用", updatedAt: "2026-10-03T00:00:00.000Z",
+      steps: [{ id: "s1", order: 1, instruction: "予定表を開きます。", screenshotId: "i1" }],
+      screenshots: [{ id: "i1", dataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", masks: [{ x: 0, y: 0, width: 1, height: 1 }] }]
+    };
+    await putDraft(worker, draft);
+    const editor = await context.newPage();
+    editor.setDefaultTimeout(10_000);
+    await editor.setViewportSize({ width: 1440, height: 900 });
+    await editor.goto("chrome-extension://" + extensionId + "/editor/editor.html#" + id);
+    await editor.waitForFunction(expectedTitle => document.querySelector("#title")?.value === expectedTitle && document.querySelector("#steps button"), draft.title);
+    const readDraft = () => editor.evaluate(async key => (await import("../storage/draft-store.js")).draftStore.get(key), id);
+    interruption = scenario.pending ? "pending" : "lost";
+    const first = await launch(editor, scenario.from, false);
+    await first.locator("#bootstrap").click();
+    await first.locator("#save-confirm").click();
+    await first.locator("#status.error").waitFor();
+    const entry = await readSession(first);
+    await first.close();
+    const key = handoffStorageKey(entry.handoffId);
+    const previous = await getStorage(worker, key);
+    assert.equal(previous.status, "finalize-pending");
+    assert.equal(previous.outputAction, actionByControl[scenario.from]);
+    const claim = fixture.database.prepare("SELECT * FROM claim_intents WHERE id=?").get(previous.claimIntentId);
+    assert.equal(claim.status, scenario.pending ? "pending" : "completed");
+    assert.equal(claim.operation_id, previous.operationId);
+    const past = new Date(Date.now() - 60_000).toISOString();
+    if (scenario.expired) await setStorage(worker, key, { ...previous, expiresAt: past });
+    if (scenario.completionPending) {
+      // The existing local transaction may have persisted only its receipt.
+      await setStorage(worker, key, { ...previous, status: "completion-pending", completedManualId: claim.manual_id,
+        cloudRef: { workspaceId: claim.workspace_id, manualId: claim.manual_id, revisionId: claim.completed_revision_id,
+          updatedAt: claim.completed_updated_at, contentVersion: claim.completed_content_version, savedFingerprint: previous.draftFingerprint } });
+    }
+    const editedTitle = scenario.edit ? "編集後の研修資料 " + index : draft.title;
+    if (scenario.edit) {
+      await editor.locator("#title").fill(editedTitle);
+      await editor.waitForFunction(async ({ key, title }) => (await (await import("../storage/draft-store.js")).draftStore.get(key))?.title === title, { key: id, title: editedTitle });
+    }
+    const before = await readDraft();
+    assert.equal((await fingerprintDraft(before)) !== previous.draftFingerprint, Boolean(scenario.edit));
+    const apiStart = requests.length;
+    const recovery = await launch(editor, scenario.to, true);
+    assert.equal(await recovery.locator("#bootstrap").innerText(), statusCheck);
+    const resumed = await readSession(recovery);
+    assert.equal(resumed.handoffId, previous.handoffId);
+    assert.equal(resumed.outputAction, previous.outputAction);
+    assert.equal(resumed.officeFormat, previous.officeFormat);
+    assert.notEqual(resumed.launchId, entry.launchId);
+    const ready = await getStorage(worker, handoffReadyStorageKey(previous.handoffId, resumed.launchId));
+    assert.equal(ready.resultOnly, true);
+    assert.match(ready.checkUntil, /Z$/);
+    assert.ok(Date.parse(ready.checkUntil) > Date.now());
+    assert.equal(requests.length, apiStart, "no requests before checking the previous save");
+    const sender = { schema: "meccha-manual/cloud-claim-v1", handoffId: previous.handoffId,
+      action: previous.outputAction, launchId: resumed.launchId, ...(previous.officeFormat && { officeFormat: previous.officeFormat }) };
+    const check = { ...sender, type: "handoff.recovery", resultOnly: true };
+    const identity = await sendExternalMessage(recovery, extensionId, check);
+    assert.equal(identity.ok, true);
+    assert.equal(identity.resultOnly, true);
+    assert.equal(identity.draftFingerprint, previous.draftFingerprint);
+    assert.equal(identity.operationId, previous.operationId);
+    assert.equal(identity.claimIntentId, previous.claimIntentId);
+    const blocked = await sendExternalMessage(recovery, extensionId, { ...sender, type: "handoff.prepare" });
+    assert.equal(blocked.ok, false, "a result check may not read the current draft");
+    assert.equal(blocked.draft, undefined);
+    const other = await createStagingPage(context, fixture);
+    await other.goto(STAGING_ORIGIN + "/onboarding/continue");
+    const foreign = await sendExternalMessage(other, extensionId, check);
+    assert.equal(foreign.ok, false, "the same recovery identifiers in another tab are not a coordinator");
+    await other.close();
+    const expectedRequest = { method: "GET", pathname: "/api/onboarding/claims/" + claim.id, search: "?operationId=" + claim.operation_id };
+    await recovery.locator("#bootstrap").click();
+    if (scenario.pending) {
+      await recovery.locator("#status").filter({ hasText: "前回の保存結果がまだ確定していません" }).waitFor();
+      await recovery.locator("#bootstrap:enabled").waitFor();
+      assert.deepEqual(requests.slice(apiStart), [expectedRequest]);
+      assert.equal((await getStorage(worker, key)).status, "finalize-pending");
+      assert.equal(await recovery.locator("#save-confirm").isVisible(), false);
+      // Expire only the local D1 fixture after checking the pending result.
+      fixture.database.prepare("UPDATE claim_intents SET expires_at=? WHERE id=?").run(past, claim.id);
+      await recovery.locator("#bootstrap").click();
+      await recovery.locator("#status").filter({ hasText: /期限/ }).waitFor();
+      assert.equal((await getStorage(worker, key)).status, "expired");
+      assert.equal((await readDraft()).cloudRef ?? null, null);
+    } else {
+      await recovery.locator("#status").filter({ hasText: "前回の保存が完了しています" }).waitFor();
+      const resolved = await getStorage(worker, key);
+      assert.equal(resolved.status, "completed");
+      assert.equal(resolved.officeReturnReceipt, undefined);
+      if (previous.outputAction === "office") {
+        const forbiddenReturn = await sendExternalMessage(recovery, extensionId, {
+          schema: sender.schema, type: "handoff.office-return", handoffId: previous.handoffId,
+          launchId: resumed.launchId, officeFormat: previous.officeFormat
+        });
+        assert.equal(forbiddenReturn.ok, false, "checking an earlier Office result cannot issue a download receipt");
+      }
+      assert.equal((await readDraft()).cloudRef.manualId, claim.manual_id);
+      assert.equal((await readDraft()).cloudRef.savedFingerprint, previous.draftFingerprint);
+      const manual = fixture.database.prepare("SELECT title FROM manuals WHERE id=?").get(claim.manual_id);
+      assert.equal(manual.title, draft.title, "the already committed edition stays intact");
+    }
+    assert.deepEqual(requests.slice(apiStart), scenario.pending ? [expectedRequest, expectedRequest] : [expectedRequest]);
+    const after = await readDraft();
+    assert.equal(after.title, editedTitle);
+    assert.equal(await fingerprintDraft(after), await fingerprintDraft(before));
+    assert.deepEqual(after.screenshots, before.screenshots);
+    assert.equal(await recovery.locator("#save-confirm").isVisible(), false);
+    assert.equal(await recovery.locator(".manual-print-preview").count(), 0);
+    assert.equal(await recovery.evaluate(() => window.printAttempted ?? false), false);
+    assert.equal(await getStorage(worker, officeIntentStorageKey(id)), null);
+    await recovery.close();
+    await editor.bringToFront();
+    const fresh = await openGate(editor, scenario.to);
+    assert.notEqual(await fresh.innerText(), statusCheck, "the latest local edit can be submitted on a new explicit request");
+    await editor.locator("#cancelOutput").click();
+    await editor.close();
+    assert.equal(fixture.database.prepare("SELECT COUNT(*) AS count FROM claim_intents").get().count, 1);
+    assert.equal(fixture.database.prepare("SELECT COUNT(*) AS count FROM manuals").get().count, scenario.pending ? 0 : 1);
+    assert.equal(fixture.database.prepare("SELECT COUNT(*) AS count FROM share_links").get().count, 0);
+    assert.deepEqual(downloads, []);
+    assert.deepEqual(errors, []);
+  } finally {
+    t.signal.removeEventListener("abort", stop);
+    await closeContext(context);
+    globalThis.fetch = originalFetch;
+    fixture.database.close();
+    await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => undefined);
+  }
+}

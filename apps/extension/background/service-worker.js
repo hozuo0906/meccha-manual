@@ -1118,6 +1118,9 @@ const OFFICE_RETURN_RECEIPT_TTL_MS = 30_000;
 const handoffExternalOperations = new Map();
 
 function samePdfIntent(metadata, ready) {
+  if (ready?.resultOnly === true && (!metadata || ready.requestedAction !== metadata.outputAction ||
+      ready.requestedOfficeFormat !== metadata.officeFormat || !(Date.parse(ready.checkUntil) > Date.now()) ||
+      !["finalize-pending", "completion-pending"].includes(metadata.status) || !recoveryMetadataForHandoff(metadata))) return false;
   if (metadata?.outputAction !== "export_pdf" && ready?.requestedAction !== "export_pdf") return true;
   return metadata?.outputAction === "export_pdf" && ready?.requestedAction === "export_pdf" &&
     metadata.officeFormat === undefined && ready.requestedOfficeFormat === undefined;
@@ -1157,7 +1160,7 @@ async function handleOfficeReturn(message, sender) {
     const values = await chrome.storage.local.get([key, metadataKey]);
     const ready = values?.[key];
     const metadata = values?.[metadataKey];
-    if (!ready || !metadata || ready.handoffId !== message.handoffId || ready.launchId !== message.launchId || ready.tabId !== sender.tab.id || ready.activationPolicy === "cancelled" ||
+    if (!ready || ready.resultOnly || !metadata || ready.handoffId !== message.handoffId || ready.launchId !== message.launchId || ready.tabId !== sender.tab.id || ready.activationPolicy === "cancelled" ||
       metadata.status !== "completed" || !validHandoffIntent(metadata.outputAction, metadata.officeFormat) || metadata.outputAction !== "office" || metadata.officeFormat !== message.officeFormat || metadata.expiresAt !== ready.expiresAt || !Number.isFinite(Date.parse(metadata.expiresAt || "")) || Date.parse(metadata.expiresAt) <= Date.now()) return { ok: false, error: "OFFICE_RETURN_REJECTED" };
     editorUrl = chrome.runtime.getURL(`editor/editor.html#${metadata.draftId}`);
     const intentKey = `meccha-manual:office-intent:${metadata.draftId}`;
@@ -1242,7 +1245,7 @@ async function handleInitialHandoffAccessReturn(sender, locked = false) {
   if ((ready.requestedAction ?? metadata.outputAction) === "office" && (ready.requestedOfficeFormat ?? metadata.officeFormat) !== metadata.officeFormat) return { ok: false, error: "HANDOFF_ACCESS_RETURN_REJECTED" };
   let pendingUrl;
   try {
-    pendingUrl = buildContinueUrl(STAGING_ONBOARDING_ORIGIN, ready.handoffId, metadata.extensionId, recoveryMetadataForHandoff(metadata), ready.requestedAction ?? metadata.outputAction, ready.launchId, ready.requestedOfficeFormat ?? metadata.officeFormat);
+    pendingUrl = buildContinueUrl(STAGING_ONBOARDING_ORIGIN, ready.handoffId, metadata.extensionId, recoveryMetadataForHandoff(metadata), ready.requestedAction ?? metadata.outputAction, ready.launchId, ready.requestedOfficeFormat ?? metadata.officeFormat, ready.resultOnly === true);
   } catch {
     return { ok: false, error: "HANDOFF_ACCESS_RETURN_REJECTED" };
   }
@@ -1285,7 +1288,7 @@ async function handleHandoffAccessReturn(message, sender) {
     if ((ready.requestedAction ?? metadata.outputAction) === "office" && (ready.requestedOfficeFormat ?? metadata.officeFormat) !== metadata.officeFormat) return { ok: false, error: "HANDOFF_ACCESS_RETURN_REJECTED" };
     let pendingUrl;
     try {
-      pendingUrl = buildContinueUrl(STAGING_ONBOARDING_ORIGIN, handoffId, metadata.extensionId, recoveryMetadataForHandoff(metadata), ready.requestedAction ?? metadata.outputAction, message.launchId, ready.requestedOfficeFormat ?? metadata.officeFormat);
+      pendingUrl = buildContinueUrl(STAGING_ONBOARDING_ORIGIN, handoffId, metadata.extensionId, recoveryMetadataForHandoff(metadata), ready.requestedAction ?? metadata.outputAction, message.launchId, ready.requestedOfficeFormat ?? metadata.officeFormat, ready.resultOnly === true);
     } catch {
       return { ok: false, error: "HANDOFF_ACCESS_RETURN_REJECTED" };
     }
@@ -1335,7 +1338,7 @@ async function handleHandoffPageReady(message, sender) {
     const stored = (await chrome.storage.local.get(key))?.[key];
     const ready = (await chrome.storage.local.get(readyKey))?.[readyKey];
     const expiresAt = Date.parse(stored?.expiresAt || "");
-    if (!stored || stored.handoffId !== message.handoffId || !sameHandoffIntent(stored, message) || !HANDOFF_PAGE_READY_FINGERPRINT.test(stored.draftFingerprint || "") || !Number.isFinite(expiresAt) || expiresAt < Date.now()) return { ok: false, error: "HANDOFF_PAGE_READY_REJECTED" };
+    if (!stored || stored.handoffId !== message.handoffId || !sameHandoffIntent(stored, message) || !HANDOFF_PAGE_READY_FINGERPRINT.test(stored.draftFingerprint || "") || !Number.isFinite(expiresAt) || (expiresAt < Date.now() && ready?.resultOnly !== true)) return { ok: false, error: "HANDOFF_PAGE_READY_REJECTED" };
     if (!ready || !samePdfIntent(stored, ready) || ready.handoffId !== message.handoffId || ready.launchId !== message.launchId || ready.tabId !== sender.tab.id) return { ok: false, error: "HANDOFF_PAGE_READY_REJECTED" };
     if (Number.isFinite(Date.parse(ready?.pageReadyAt || "")) && Number.isFinite(Date.parse(ready?.activatedAt || ""))) return { ok: true, status: "ready", extensionId: stored.extensionId, draftFingerprint: stored.draftFingerprint, expiresAt: stored.expiresAt, ...(stored.outputAction === "office" ? { officeFormat: stored.officeFormat } : {}) };
     if (ready?.activationPolicy === "cancelled") return { ok: false, error: "HANDOFF_PAGE_READY_REJECTED" };

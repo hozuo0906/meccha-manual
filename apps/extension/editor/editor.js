@@ -6,7 +6,7 @@ import { createImageEditor } from "./image-editor.js";
 import { drawScreenshot } from "./image-renderer.js";
 import { createSyntheticPerson, syntheticPersonForReplacementAnnotations } from "./personal-info-replacement.js";
 import { normalizeUploadedImage, assertImageCapacity, assertImageDimensions, dataUrlBytes, MAX_IMAGE_BYTES, ACCEPTED_IMAGE_TYPES } from "./image-import.js";
-import { buildContinueUrl, canonicalDraftJson, createHandoffAttemptId, createHandoffMetadata, findRecoverableHandoff, fingerprintDraft, handoffReadyStorageKey, handoffStorageKey, pruneExpiredHandoffs, resumeCompletedOfficeStartup, saveHandoffMetadata, validOfficeFormat, withHandoffDraftLock, withHandoffReadyLock } from "./handoff.js";
+import { buildContinueUrl, canonicalDraftJson, createHandoffAttemptId, createHandoffMetadata, findRecoverableHandoff, previousResultOnly, fingerprintDraft, HANDOFF_TTL_MINUTES, handoffReadyStorageKey, handoffStorageKey, pruneExpiredHandoffs, resumeCompletedOfficeStartup, saveHandoffMetadata, validOfficeFormat, withHandoffDraftLock, withHandoffReadyLock } from "./handoff.js";
 import { getOnboardingOrigin } from "../onboarding-config.js";
 import { draftStore } from "../storage/draft-store.js";
 import { normalizeOfficeManual } from "../export/office-export.js";
@@ -41,6 +41,7 @@ document.querySelectorAll(".privacy-note").forEach((node) => {
 const cancelOutput = document.querySelector("#cancelOutput");
 const startRegistration = document.querySelector("#startRegistration");
 const startShare = document.querySelector("#startShare");
+const defaultShareLabel = startShare.textContent;
 const activateHandoff = document.querySelector("#activateHandoff");
 const gateStatus = document.querySelector("#gateStatus");
 const exportPdf = document.querySelector("#exportPdf");
@@ -62,6 +63,7 @@ let outputInFlight = false;
 let pendingHandoffTabId = null;
 let activeHandoffAttempt = null;
 let handoffRunGeneration = 0;
+let previousResultId = null;
 // Selection and magnification are per-tab view state. A reader moving
 // through an old tab must never write the entire draft back to IndexedDB.
 const initialView = history.state?.draftId === id ? history.state : draft.editorState;
@@ -1338,6 +1340,8 @@ async function openOutput(action, officeFormat = undefined) {
     : defaultOutputNote;
   document.querySelector("#outputGateTitle").textContent = action === "export_pdf" ? "PDFに書き出す内容を確認"
     : action === "share" ? "共有する内容を確認" : action === "office" ? `${officeFormat === "docx" ? "Word" : "PowerPoint"}を書き出す準備` : "クラウドに保存する内容を確認";
+  previousResultId = null;
+  startShare.textContent = defaultShareLabel;
   startRegistration.hidden = action === "share"; startShare.hidden = action !== "share";
   if (action === "office") startRegistration.textContent = `ログインして${officeFormat === "docx" ? "Word" : "PowerPoint"}を書き出す`;
   else if (action === "export_pdf") startRegistration.textContent = "ログインしてPDFの準備へ";
@@ -1356,7 +1360,24 @@ async function openOutput(action, officeFormat = undefined) {
     return;
   }
   if (generation !== outputGateGeneration || !outputGate.open) return;
-  outputPreflight = false; gateStatus.textContent = unresolvedSteps().length ? "確認が必要な手順を選んで、画像の問題を解消してください。" : "端末の最新の内容を保存します。"; renderListOnly(); renderOutputSummary();
+  let prior;
+  try {
+    prior = await previousResultOnly(draft, action, officeFormat);
+  } catch {
+    if (generation !== outputGateGeneration || !outputGate.open) return;
+    outputPreflight = false;
+    gateStatus.textContent = "保存状況を確認できません。下書きを残したまま、画面を閉じてもう一度お試しください。";
+    startRegistration.disabled = startShare.disabled = true;
+    return;
+  }
+  if (generation !== outputGateGeneration || !outputGate.open) return;
+  if (prior) {
+    previousResultId = prior.handoffId;
+    document.querySelector("#outputGateTitle").textContent = "前回の保存結果を確認";
+    outputNote.textContent = "途中で終了した保存があります。前回の結果だけを確認します。今の手順書は送信されず、共有や書き出しも行いません。";
+    (action === "share" ? startShare : startRegistration).textContent = "前回の保存結果を確認する";
+  }
+  outputPreflight = false; gateStatus.textContent = unresolvedSteps().length ? "確認が必要な手順を選んで、画像の問題を解消してください。" : prior ? "確認後は編集画面に戻って、もう一度操作を選んでください。" : "端末の最新の内容を保存します。"; renderListOnly(); renderOutputSummary();
 }
 document.querySelector("#save").addEventListener("click", () => openOutput("save"));
 document.querySelector("#share").addEventListener("click", () => openOutput("share"));
@@ -1451,6 +1472,9 @@ async function openHandoffTab(origin, metadata, recovery, outputAction, officeFo
     throw new Error("HANDOFF_CANCELLED");
   }
   const base = latest?.handoffId === metadata.handoffId ? latest : metadata;
+  if (run.resultOnly && (!latest || latest.handoffId !== metadata.handoffId ||
+      !["finalize-pending", "completion-pending"].includes(latest.status) ||
+      !["operationId", "claimIntentId", "draftFingerprint", "outputAction", "officeFormat"].every(key => latest[key] === metadata[key]))) throw new Error("PREVIOUS_RESULT_CHANGED");
   run.handoffId = base.handoffId;
   if (!latest) await saveHandoffMetadata(base);
   run.launchId = launchId;
@@ -1467,6 +1491,7 @@ async function openHandoffTab(origin, metadata, recovery, outputAction, officeFo
       launchId,
       tabId: tab.id,
       expiresAt: base.expiresAt,
+      ...(run.resultOnly ? { resultOnly: true, checkUntil: new Date(Date.now() + HANDOFF_TTL_MINUTES * 60_000).toISOString() } : {}),
       activationPolicy: "auto",
       activationDeadlineAt: new Date(Date.now() + HANDOFF_READY_TIMEOUT_MS).toISOString(),
       pageReadyAt: null,
@@ -1479,7 +1504,7 @@ async function openHandoffTab(origin, metadata, recovery, outputAction, officeFo
     run.tabState = "navigating";
     try {
       await chrome.tabs.update(tab.id, {
-        url: buildContinueUrl(origin, base.handoffId, base.extensionId, recovery, outputAction, launchId, officeFormat),
+        url: buildContinueUrl(origin, base.handoffId, base.extensionId, recovery, outputAction, launchId, officeFormat, run.resultOnly),
         active: false
       });
       run.tabState = "prepared";
@@ -1582,7 +1607,7 @@ async function startOutput(outputAction, officeFormat = undefined) {
   outputInFlight = true;
   const previousAttempt = activeHandoffAttempt;
   cancelHandoffRun(previousAttempt);
-  const run = { runId: ++handoffRunGeneration, outputAction, officeFormat, cancelled: false, handoffId: null, launchId: null, tabId: null, tabState: "none", tabCleanupStarted: false };
+  const run = { runId: ++handoffRunGeneration, outputAction, officeFormat, resultOnly: Boolean(previousResultId), cancelled: false, handoffId: null, launchId: null, tabId: null, tabState: "none", tabCleanupStarted: false };
   activeHandoffAttempt = run;
   pendingHandoffTabId = null;
   if (activateHandoff) activateHandoff.hidden = true;
@@ -1592,6 +1617,10 @@ async function startOutput(outputAction, officeFormat = undefined) {
   if (handoffProgress) handoffProgress.hidden = false;
   if (handoffProgressText) handoffProgressText.textContent = outputAction === "share" ? "共有の準備をしています。" : outputAction === "export_pdf" ? "PDFの認証と保存先を準備しています。" : outputAction === "office" ? "Office出力の認証と保存先を準備しています。" : "ワークスペースへの保存を準備しています。";
   gateStatus.textContent = "保存先の準備画面を開いています。ログインが必要な場合は、表示された画面で続けてください。";
+  if (run.resultOnly) {
+    handoffProgressText.textContent = "前回の保存結果を確認する画面を開いています。";
+    gateStatus.textContent = "ログインが必要な場合は、前回と同じアカウントを使ってください。";
+  }
   try {
     await withHandoffDraftLock(draft.id, async () => {
       if (!await persist(undefined, { preflight: true })) throw new Error("LOCAL_SAVE_FAILED");
@@ -1599,14 +1628,20 @@ async function startOutput(outputAction, officeFormat = undefined) {
       await pruneExpiredHandoffs();
       const extensionId = chrome.runtime?.id;
       const draftFingerprint = await fingerprintDraft(draft);
-      const recovery = await findRecoverableHandoff(draft.id, draftFingerprint, undefined, outputAction, officeFormat);
+      const prior = await previousResultOnly(draft, outputAction, officeFormat, undefined, draftFingerprint);
+      if ((prior?.handoffId ?? null) !== previousResultId) throw new Error("PREVIOUS_RESULT_CHANGED");
+      const recovery = prior || await findRecoverableHandoff(draft.id, draftFingerprint, undefined, outputAction, officeFormat);
       const metadata = recovery || createHandoffMetadata(draft.id, outputAction, Date.now(), extensionId, draft.updatedAt, draftFingerprint, officeFormat);
-      const reconcilingPendingSave = recovery && ["finalize-pending", "completion-pending"].includes(recovery.status);
-      if (metadata.draftFingerprint !== draftFingerprint && !reconcilingPendingSave) throw new Error("DRAFT_CHANGED");
+      if (metadata.draftFingerprint !== draftFingerprint && !prior) throw new Error("DRAFT_CHANGED");
       run.handoffId = metadata.handoffId;
-      if (outputAction === "office") await saveOfficeIntent({ draftId: draft.id, handoffId: metadata.handoffId, officeFormat, draftFingerprint, expiresAt: metadata.expiresAt });
+      if (prior?.outputAction === "office") {
+        const intent = await readOfficeIntent();
+        if (intent?.handoffId === prior.handoffId) await clearOfficeIntent();
+      } else if (!prior && outputAction === "office") {
+        await saveOfficeIntent({ draftId: draft.id, handoffId: metadata.handoffId, officeFormat, draftFingerprint, expiresAt: metadata.expiresAt });
+      }
       if (!isActiveHandoffRun(run)) throw new Error("HANDOFF_CANCELLED");
-      const opened = await openHandoffTab(origin, metadata, recovery, outputAction, officeFormat, run);
+      const opened = await openHandoffTab(origin, metadata, recovery, prior ? prior.outputAction : outputAction, prior ? prior.officeFormat : officeFormat, run);
       if (!isActiveHandoffRun(run)) throw new Error("HANDOFF_CANCELLED");
       const ready = await waitForPageReady(opened.metadata.handoffId, opened.launchId, opened.tabId, run);
       if (!isActiveHandoffRun(run)) throw new Error("HANDOFF_CANCELLED");
@@ -1636,7 +1671,7 @@ async function startOutput(outputAction, officeFormat = undefined) {
     await cleanupProvisionalHandoffTab(run);
     if (isActiveHandoffRun(run)) {
       if (handoffProgress) handoffProgress.hidden = true;
-      gateStatus.textContent = draftConflict ? conflictMessage : ["HANDOFF_STORAGE_UNAVAILABLE", "HANDOFF_LOCK_UNAVAILABLE"].includes(error?.message)
+      gateStatus.textContent = draftConflict ? conflictMessage : error?.message === "PREVIOUS_RESULT_CHANGED" ? "前回の保存状況が変わりました。画面を閉じて、もう一度操作を選んでください。" : ["HANDOFF_STORAGE_UNAVAILABLE", "HANDOFF_LOCK_UNAVAILABLE"].includes(error?.message)
         ? "保存の準備ができませんでした。編集画面からもう一度お試しください。手順書はこの端末に残っています。"
         : "保存先を開けませんでした。元の手順書はこの端末に残っています。";
       activeHandoffAttempt = null;

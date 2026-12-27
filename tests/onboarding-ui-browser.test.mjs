@@ -43,7 +43,7 @@ test("onboarding browser retries the same operation after a 503 and rejects expi
       calls.push(payload);
       response.setHeader("content-type", "application/json; charset=utf-8");
       if (calls.length === 1) { response.writeHead(503); response.end(JSON.stringify({ code: "ONBOARDING_UNAVAILABLE" })); return; }
-      response.end(JSON.stringify({ status: "ready", workspaceId: "server-workspace", createdIdentity: true }));
+      response.end(JSON.stringify({ status: "ready", workspaceId: "11111111-1111-4111-8111-111111111111", createdIdentity: true }));
       return;
     }
     response.writeHead(404).end();
@@ -496,7 +496,7 @@ test("onboarding reconciles a completed finalize after the response is lost", { 
     if (url.pathname === "/onboarding/continue") { response.setHeader("content-type", "text/html; charset=utf-8"); response.end(renderOnboardingContinuePage({ bootstrapEnabled: true })); return; }
     if (url.pathname === "/assets/onboarding.css") { response.setHeader("content-type", "text/css; charset=utf-8"); response.end(ONBOARDING_CSS); return; }
     if (url.pathname === "/assets/onboarding.js") { response.setHeader("content-type", "application/javascript; charset=utf-8"); response.end(ONBOARDING_JS); return; }
-    if (url.pathname === "/api/onboarding/bootstrap" && request.method === "POST") { let body = ""; for await (const chunk of request) body += chunk; bootstrapOperations.push(JSON.parse(body).operationId); response.setHeader("content-type", "application/json; charset=utf-8"); response.end(JSON.stringify({ status: "ready", workspaceId: "workspace-1" })); return; }
+    if (url.pathname === "/api/onboarding/bootstrap" && request.method === "POST") { let body = ""; for await (const chunk of request) body += chunk; bootstrapOperations.push(JSON.parse(body).operationId); response.setHeader("content-type", "application/json; charset=utf-8"); response.end(JSON.stringify({ status: "ready", workspaceId: "11111111-1111-4111-8111-111111111111" })); return; }
     if (url.pathname === "/api/onboarding/claim-intents" && request.method === "POST") { let body = ""; for await (const chunk of request) body += chunk; intentOperations.push(JSON.parse(body).operationId); intentCalls += 1; response.setHeader("content-type", "application/json; charset=utf-8"); response.end(JSON.stringify({ claimIntentId: "intent-1" })); return; }
     if (url.pathname === "/api/onboarding/claims/intent-1" && request.method === "GET") { statusCalls += 1; response.setHeader("content-type", "application/json; charset=utf-8"); response.end(JSON.stringify(completed ? { status: "completed", manualId: "manual-1" } : { status: "pending" })); return; }
     if (url.pathname === "/api/onboarding/claims/intent-1" && request.method === "POST") { finalizeCalls += 1; completed = true; response.writeHead(200, { "content-type": "application/json; charset=utf-8" }); response.end(); return; }
@@ -553,7 +553,7 @@ test("onboarding retries a pending finalize without re-uploading or creating a n
     if (url.pathname === "/onboarding/continue") { response.setHeader("content-type", "text/html; charset=utf-8"); response.end(renderOnboardingContinuePage({ bootstrapEnabled: true })); return; }
     if (url.pathname === "/assets/onboarding.css") { response.setHeader("content-type", "text/css; charset=utf-8"); response.end(ONBOARDING_CSS); return; }
     if (url.pathname === "/assets/onboarding.js") { response.setHeader("content-type", "application/javascript; charset=utf-8"); response.end(ONBOARDING_JS); return; }
-    if (url.pathname === "/api/onboarding/bootstrap" && request.method === "POST") { response.setHeader("content-type", "application/json; charset=utf-8"); response.end(JSON.stringify({ status: "ready", workspaceId: "workspace-1" })); return; }
+    if (url.pathname === "/api/onboarding/bootstrap" && request.method === "POST") { response.setHeader("content-type", "application/json; charset=utf-8"); response.end(JSON.stringify({ status: "ready", workspaceId: "11111111-1111-4111-8111-111111111111" })); return; }
     if (url.pathname === "/api/onboarding/claim-intents" && request.method === "POST") { intentCalls += 1; response.setHeader("content-type", "application/json; charset=utf-8"); response.end(JSON.stringify({ claimIntentId: "intent-1" })); return; }
     if (url.pathname === "/api/onboarding/claims/intent-1" && request.method === "GET") { statusCalls += 1; response.setHeader("content-type", "application/json; charset=utf-8"); response.end(JSON.stringify(statusCalls === 1 ? { status: "pending" } : { status: "claimed", manualId: "manual-1" })); return; }
     if (url.pathname === "/api/onboarding/claims/intent-1" && request.method === "POST") { finalizeCalls += 1; finalizeSeen = true; if (finalizeCalls === 1) { response.writeHead(503, { "content-type": "application/json; charset=utf-8" }); response.end(JSON.stringify({ status: "pending" })); return; } response.setHeader("content-type", "application/json; charset=utf-8"); response.end(JSON.stringify({ status: "claimed", manualId: "manual-1" })); return; }
@@ -821,6 +821,7 @@ test("onboarding confirms summaries before new or resumed transmissions, support
   const intentId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
   const namedWorkspace = '<img src=x onerror=alert(1)> 合成保存先 & "確認"';
   let bootstrapName = namedWorkspace;
+  let changedAccount = false;
   const server = createServer(async (request, response) => {
     const path = new URL(request.url, "http://localhost").pathname;
     if (serveOnboardingBrand(path, response)) return;
@@ -831,9 +832,15 @@ test("onboarding confirms summaries before new or resumed transmissions, support
     };
     if (assets[path]) { response.writeHead(200, { "content-type": assets[path][0] }).end(assets[path][1]); return; }
     if (path.startsWith("/api/")) {
-      for await (const _chunk of request) { /* Drain synthetic request only. */ }
-      requests.push({ path, method: request.method });
-      const payload = path.endsWith("/bootstrap") ? { status: "ready", workspaceId: "workspace", workspaceName: bootstrapName } : path.endsWith("/claim-intents") ? { claimIntentId: intentId }
+      let expectedWorkspaceId;
+      if (path.endsWith("/claim-intents")) {
+        const body = [];
+        for await (const chunk of request) body.push(chunk);
+        expectedWorkspaceId = JSON.parse(Buffer.concat(body).toString()).expectedWorkspaceId;
+      } else for await (const _chunk of request) { /* Drain synthetic request only. */ }
+      requests.push({ path, method: request.method, expectedWorkspaceId });
+      if (changedAccount && path.endsWith("/claim-intents")) { response.writeHead(403).end(); return; }
+      const payload = path.endsWith("/bootstrap") ? { status: "ready", workspaceId: "11111111-1111-4111-8111-111111111111", workspaceName: bootstrapName } : path.endsWith("/claim-intents") ? { claimIntentId: intentId }
         : request.method === "GET" ? { status: "pending" } : request.method === "PUT" ? { status: "staged" } : { status: "claimed", manualId: "manual-confirmed" };
       response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(payload)); return;
     }
@@ -859,7 +866,7 @@ test("onboarding confirms summaries before new or resumed transmissions, support
           if (fixture.error) return { ok: false, error: fixture.error };
           if (fixture.invalid) return { ok: true, draft: {}, assets: [] };
           globalThis.__snapshotExpiresAt = Date.now() + 10 * 60 * 1000;
-          return { ok: true, draftFingerprint: (fixture.changedFingerprint ? "b" : "a").repeat(64), draft: { title: fixture.title ?? "<img src=x onerror=alert(1)> 合成手順書", steps: [{ screenshotId: "shot", instruction: "開く" }, { instruction: "確認する" }], ...(fixture.logo ? { branding: { hasLogo: true } } : {}) }, assets: [{ assetSlot: 0, screenshotId: "shot" }], ...(fixture.update ? { cloudRef: { workspaceId: fixture.otherWorkspace ? "other-workspace" : "workspace", manualId: "manual" } } : {}) };
+          return { ok: true, draftFingerprint: (fixture.changedFingerprint ? "b" : "a").repeat(64), draft: { title: fixture.title ?? "<img src=x onerror=alert(1)> 合成手順書", steps: [{ screenshotId: "shot", instruction: "開く" }, { instruction: "確認する" }], ...(fixture.logo ? { branding: { hasLogo: true } } : {}) }, assets: [{ assetSlot: 0, screenshotId: "shot" }], ...(fixture.update ? { cloudRef: { workspaceId: fixture.otherWorkspace ? "22222222-2222-4222-8222-222222222222" : "11111111-1111-4111-8111-111111111111", manualId: "manual" } } : {}) };
         }
         if (message.type === "handoff.asset.start") return Date.now() >= globalThis.__snapshotExpiresAt ? { ok: false, error: "DRAFT_CHANGED" } : { ok: true, totalChunks: 1, contentType: "image/png", sha256: "b".repeat(64), byteLength: 1 };
         if (message.type === "handoff.asset.chunk") return { ok: true, sequence: fixture.badChunk ? 2 : 0, chunk: "AA==" };
@@ -914,6 +921,25 @@ test("onboarding confirms summaries before new or resumed transmissions, support
       assert.equal(await page.locator("#save-workspace").isVisible(), !!fixture.update && !fixture.otherWorkspace);
       assert.equal(await page.locator("#save-workspace").textContent(), fixture.update && !fixture.otherWorkspace ? "保存先：" + namedWorkspace : "");
       await page.locator("#save-cancel").click();
+    }
+    // The identity can change after the summary is rendered. Never request
+    // the protected image or upload the body after the destination is refused.
+    await begin();
+    await page.locator("#save-summary:not([hidden])").waitFor();
+    changedAccount = true;
+    await page.locator("#save-confirm").click();
+    await page.locator("#status").filter({ hasText: "保存先を確認できません" }).waitFor();
+    assert.deepEqual(requests.map(request => request.path), ["/api/onboarding/bootstrap", "/api/onboarding/claim-intents"]);
+    assert.equal(requests[1].expectedWorkspaceId, "11111111-1111-4111-8111-111111111111");
+    assert.equal(await page.evaluate(() => globalThis.__messages.some(type => /asset|logo|finalize/.test(type))), false);
+    changedAccount = false;
+    for (const [update, otherWorkspace] of [[false, false], [true, true]]) {
+      await begin({ update });
+      await page.locator("#save-summary:not([hidden])").waitFor();
+      await page.evaluate(other => Object.assign(globalThis.__fixture, { update: true, otherWorkspace: other }), otherWorkspace);
+      await page.locator("#save-confirm").click();
+      await page.locator("#status").filter({ hasText: "保存先を確認できません" }).waitFor();
+      assert.equal(requests.length, 1, "a changed local update target blocks the intent before uploads");
     }
     await begin({}, "share");
     await page.locator("#save-summary:not([hidden])").waitFor();
