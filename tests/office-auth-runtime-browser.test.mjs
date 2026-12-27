@@ -452,6 +452,85 @@ test("actual MV3 Office claims use product-auth Google and ChatGPT sessions", { 
   }
 });
 
+test("opening and cancelling cloud save in a second tab preserves a single authenticated Office download", { timeout: 120_000 }, async () => {
+  const fixture = await createFixture("google");
+  const profile = profilePath(await mkdtemp(join(tmpdir(), "meccha-manual-office-runtime-")));
+  let context;
+  try {
+    let worker, extensionId;
+    ({ context, worker, extensionId } = await openExtension(profile));
+    const routes = { onboardingReferers: [] };
+    await installStagingRoutes(context, fixture, "google", routes);
+    const id = "office-two-editors";
+    const privacyReview = { replacementCount: 0, protectedRegionCount: 0, reviewRequired: false, reasonCodes: ["manual_image_review"], replacements: [] };
+    await putDraft(worker, {
+      id, title: "予約の確認", description: "合成テスト", updatedAt: "2026-10-03T00:00:00.000Z",
+      steps: [{ id: "step1", order: 1, instruction: "日時を確認します。", screenshotId: "image1", imageState: { status: "ready", reason: null, attempts: 1, version: 1 }, privacyReview }],
+      screenshots: [{ id: "image1", dataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", masks: [], privacyReview }]
+    });
+    const downloads = [];
+    const first = Promise.withResolvers();
+    context.on("page", (page) => page.on("download", (file) => {
+      downloads.push(file);
+      first.resolve(file);
+    }));
+    const editor = await context.newPage();
+    await editor.goto(`chrome-extension://${extensionId}/editor/editor.html#${id}`);
+    const readDraft = () => editor.evaluate(async (draftId) => (await import("../storage/draft-store.js")).draftStore.get(draftId), id);
+    await editor.locator(".header-office-actions > summary").click();
+    await editor.locator("#exportWord").click();
+    routes.newTab = context.waitForEvent("page", { timeout: 15_000 });
+    const [onboarding] = await Promise.all([routes.newTab, editor.locator("#startRegistration:enabled").click()]);
+    await onboarding.locator("#bootstrap:enabled").click();
+    await onboarding.locator('#product-auth-buttons a[href^="/api/auth/google/start"]').click();
+    await onboarding.waitForURL(STAGING_ORIGIN + "/onboarding/continue");
+    const resume = onboarding.getByRole("button", { name: "保存を再開する" });
+    if (await resume.isVisible()) await resume.click();
+    await onboarding.getByRole("button", { name: "保存先を準備する" }).click();
+    const confirm = onboarding.getByRole("button", { name: "この内容で保存する" });
+    await confirm.waitFor();
+    const intentKey = officeIntentStorageKey(id);
+    const intent = await getStorage(worker, intentKey);
+    const before = await readDraft();
+    assert.equal(intent.draftFingerprint, await fingerprintDraft(before));
+
+    const second = await context.newPage();
+    await second.goto(editor.url());
+    await second.locator("#save").click();
+    await second.locator("#startRegistration:enabled").waitFor();
+    await second.locator("#cancelOutput").click();
+    await second.locator("#outputGate").waitFor({ state: "hidden" });
+    const after = await readDraft();
+    assert.equal(after.localRevision, before.localRevision, "a cancelled preflight is not an edit");
+    assert.equal(await fingerprintDraft(after), intent.draftFingerprint);
+    assert.deepEqual(await getStorage(worker, intentKey), intent);
+    assert.equal(downloads.length, 0, "an Office file must wait for confirmation");
+
+    await onboarding.bringToFront();
+    await confirm.click();
+    const handoffKey = handoffStorageKey(intent.handoffId);
+    await waitForCompleted(worker, handoffKey);
+    const file = await Promise.race([
+      first.promise,
+      new Promise((_, reject) => setTimeout(() => reject(new Error("Neither editor received the authenticated download")), 30_000).unref())
+    ]);
+    assert.ok([editor, second].includes(file.page()));
+    assert.match(file.suggestedFilename(), /\.docx$/u);
+    assert.deepEqual([...(await readFile(await file.path())).subarray(0, 4)], [0x50, 0x4b, 0x03, 0x04]);
+    assert.equal(await getStorage(worker, intentKey), null);
+    assert.equal(fixture.database.prepare("SELECT COUNT(*) AS n FROM manuals").get().n, 1);
+    await onboarding.getByRole("button", { name: "編集画面を開く" }).click();
+    await onboarding.locator("#status").filter({ hasText: "編集画面を開きました" }).waitFor();
+    assert.equal((await getStorage(worker, handoffKey)).officeReturnReceipt, undefined);
+    assert.equal(downloads.length, 1, "the two editors and the return action must share a single download");
+    for (const page of [editor, second]) assert.equal(await page.locator("#draftConflict").isVisible(), false);
+  } finally {
+    await closeContext(context);
+    fixture.restoreFetch();
+    await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => undefined);
+  }
+});
+
 test("editor startRegistration creates the real Office handoff for both synthetic providers", { timeout: 600_000 }, async () => {
   for (const provider of ["google", "chatgpt"]) {
     const fixture = await createFixture(provider);
