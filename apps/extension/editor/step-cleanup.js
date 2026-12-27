@@ -492,12 +492,27 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
   });
   return {
     refresh() {
-      const count = proposedSteps(draft.steps, screenshotFor, imageStatus).size;
+      const skip = proposedSteps(draft.steps, screenshotFor, imageStatus);
+      const count = skip.size;
+      // Linked steps share one image review. Exclude missing and ready images.
+      const checks = new Set(), remaining = new Set();
+      if (count) {
+        for (const step of draft.steps) {
+          if (!step.screenshotId || imageStatus(step) !== "protected" || !screenshotFor(step)) continue;
+          checks.add(step.screenshotId);
+          if (!skip.has(step.id)) remaining.add(step.screenshotId);
+        }
+      }
       for (const button of [quick, compact]) {
         button.hidden = !count;
         button.disabled = isBusy();
         button.querySelector("span").textContent = (draft.steps.length - count) + "手順にまとめる";
         button.querySelector("small").textContent = "元の" + draft.steps.length + "手順は残ります";
+        if (remaining.size < checks.size) {
+          const impact = document.createElement("strong");
+          impact.textContent = "画像の確認 " + checks.size + "枚 → " + remaining.size + "枚";
+          button.querySelector("small").prepend(impact);
+        }
       }
     }
   };

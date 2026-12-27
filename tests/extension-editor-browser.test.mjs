@@ -450,6 +450,7 @@ test("guided copy uses only author-entered option names for known selection inst
     try {
       await state.focus();
       await session.send("Input.imeSetComposition", { text: "かりよやく", selectionStart: 5, selectionEnd: 5 });
+      await page.waitForFunction(() => document.activeElement?.value === "かりよやく");
       assert.equal(await state.inputValue(), "かりよやく");
       assert.doesNotMatch(await caption(1), /かりよやく/);
       await session.send("Input.insertText", { text: "仮予約" });
@@ -737,9 +738,12 @@ test("review the wording of an already checked manual before sharing without cha
     try {
       await option.focus();
       await session.send("Input.imeSetComposition", { text: "かりよやく", selectionStart: 5, selectionEnd: 5 });
+      // CDP can acknowledge the command before dispatching the composition events.
+      await page.waitForFunction(() => document.activeElement?.value === "かりよやく");
       assert.doesNotMatch(await page.locator("#writingFields .writing-preview").first().innerText(), /かりよやく/);
       assert.equal(await confirm.isDisabled(), true);
       await session.send("Input.insertText", { text: "仮予約" });
+      await page.waitForFunction(() => document.activeElement?.value === "仮予約");
     } finally { await session.detach(); }
     await page.locator("#writingFields [data-kind=target]").fill("予約<詳細>");
     await page.locator("#writingFields [data-kind=result]").fill("一覧に「確定」と表示されます。");
@@ -799,6 +803,7 @@ test("writing review preserves shortening when filling one label and restores vi
     await page.reload();
     const open = page.locator("#editWording");
     await page.locator("#quickCopy").waitFor();
+    assert.match(await page.locator("#quickCopy strong").textContent(), /5枚 → 4枚/);
     await open.click();
     assert.match(await page.locator("#writingHint").innerText(), /先に「4手順にまとめる」/);
     assert.equal(await page.locator("#writingPolite").isChecked(), false);
@@ -831,6 +836,85 @@ test("writing review preserves shortening when filling one label and restores vi
     }
   });
 });
+
+test("return from image and wording review to the chosen output without sending the draft", { timeout: 45_000 }, async () => {
+  await withLocalReader(2, async (page, id) => {
+    await page.evaluate(async (id) => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      const draft = await draftStore.get(id);
+      for (const image of draft.screenshots) image.privacyReview = { reviewRequired: true, reasonCodes: ["manual_image_review"] };
+      Object.assign(draft.steps[0], { at: 1, kind: "click", instruction: "リンクを操作する" });
+      Object.assign(draft.steps[1], { at: 2, kind: "navigation", instruction: "次のページへ移動する" });
+      await draftStore.put(draft);
+    }, id);
+    await page.reload();
+    const pageCount = page.context().pages().length;
+    const resume = page.locator("#resumeOutput");
+    const gate = page.locator("#outputGate[open]");
+    const prompt = page.locator("#writingFromOutput");
+    const assertFocus = async (selector) => page.waitForFunction((selector) => {
+      const el = document.activeElement;
+      if (!el?.matches(selector)) return false;
+      const box = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+    }, selector, { timeout: 3500 });
+    await page.locator("#share").click();
+    await page.locator("#outputIssues button").last().click();
+    await assertFocus('#step-step-2 canvas[data-preview-rendered="true"]');
+    assert.doesNotMatch(await page.locator("#status").textContent(), /閉じました/);
+    assert.equal(await resume.isVisible(), false);
+    await page.setViewportSize({ width: 320, height: 480 });
+    await page.locator("#detail [data-confirm-next]").click();
+    await assertFocus('#step-step-1 canvas[data-preview-rendered="true"]');
+    assert.equal(await resume.isVisible(), false);
+    await page.locator("#detail [data-confirm-image]").click();
+    await assertFocus("#resumeOutput");
+    assert.equal(await gate.count(), 0);
+    assert.match(await resume.textContent(), /共有内容の確認に戻る/);
+    await resume.press("Enter");
+    await gate.waitFor();
+    assert.equal(await page.locator("#outputIssues button").count(), 0);
+    await page.locator("#writingFromOutput:enabled").waitFor();
+    assert.match(await prompt.textContent(), /操作箇所.*確認点/);
+    await prompt.click();
+    await page.locator("#writingFields [data-kind=target]").fill("初回カウンセリング");
+    await page.locator("#writingFields [data-kind=result]").fill("入力内容が正しいことを確認します。");
+    await page.locator("#writingApply").click();
+    await assertFocus("#resumeOutput");
+    await resume.click();
+    await gate.waitFor();
+    assert.match(await page.locator("#outputGateTitle").textContent(), /共有/);
+    assert.equal(await prompt.isVisible(), false);
+    await page.locator("#cancelOutput").click();
+    assert.equal(await resume.isVisible(), false);
+    assert.equal(page.context().pages().length, pageCount);
+    await page.reload();
+    assert.equal(await resume.isVisible(), false);
+    assert.equal(await page.locator("#reviewProgress").evaluate((e) => e.value), 2);
+  });
+});
+
+test("the empty share dialog points to the first step before allowing a handoff", { timeout: 20_000 }, async () => {
+  await withLocalReader(1, async (page, id) => {
+    await page.evaluate(async (id) => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      const draft = await draftStore.get(id);
+      await draftStore.put({ ...draft, steps: [], screenshots: [] });
+    }, id);
+    await page.reload();
+    await page.locator("#share").click();
+    await page.locator("#outputGate[open]").waitFor();
+    assert.match(await page.locator("#outputSummary").textContent(), /手順がまだありません/);
+    await page.getByText("共有するには、最初の手順を追加してください。").waitFor();
+    assert.equal(await page.locator("#startShare").isDisabled(), true);
+    await page.locator("#outputIssues button").click();
+    await page.locator("#detail textarea").fill("予約を選びます。");
+    await page.waitForFunction(() => document.activeElement.matches("#detail textarea"));
+    await page.locator("#resumeOutput").click();
+    await page.locator("#startShare:enabled").waitFor();
+  });
+});
+
 
 test("phone single-step view crops the protected canvas and drops the close-up when navigating", { timeout: 25_000 }, async () => {
   await withLocalReader(2, async (page, draftId) => {

@@ -63,9 +63,17 @@ export function createWritingReview({ draft, screenshotFor, imageStatus, openZoo
       control.disabled = blocked();
       control.title = "操作文を整える（" + items.length + "手順）";
     }
-    const options = items.filter((item) => item.kind === "option").length;
-    optionButton.hidden = !options;
-    if (options) optionButton.textContent = "選ぶ項目名を補う（" + options + "件・任意）";
+    const prompts = items.filter((item) => item.kind);
+    const options = prompts.filter((item) => item.kind === "option").length;
+    const hasTarget = prompts.some((item) => item.kind === "target");
+    const result = prompts.some((item) => item.kind === "result");
+    optionButton.hidden = !prompts.length;
+    if (prompts.length) {
+      const subject = options
+        ? "選ぶ項目名" + options + "件" + (prompts.length > options ? "とほか" + (prompts.length - options) + "件" : "")
+        : [hasTarget && "操作箇所の名前", result && "最後の確認点"].filter(Boolean).join("と");
+      optionButton.textContent = subject + "を補う（任意）";
+    }
   }
 
   function update() {
@@ -144,7 +152,7 @@ export function createWritingReview({ draft, screenshotFor, imageStatus, openZoo
       input.setAttribute("aria-describedby", "writingHint");
       input.addEventListener("compositionstart", () => { composing.add(input); update(); });
       function read(event) {
-        if (event.isComposing) return;
+        if (event.isComposing) { composing.add(input); update(); return; }
         composing.delete(input);
         row.value = input.value.trim();
         update();
