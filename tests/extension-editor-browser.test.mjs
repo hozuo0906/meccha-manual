@@ -734,6 +734,16 @@ test("review the wording of an already checked manual before sharing without cha
     await page.keyboard.press("Escape");
     await page.locator("#readerZoom").waitFor({ state: "hidden" });
     await page.waitForFunction(() => document.activeElement?.matches("#writingFields button"));
+    // The native dialog restores the opener synchronously. A queued close
+    // event must not subsequently take focus back from the next field.
+    await view.click();
+    await page.locator("#readerZoom[open]").waitFor();
+    await option.evaluate((input) => {
+      document.getElementById("readerZoom").close();
+      input.focus();
+    });
+    await page.waitForFunction(() => !document.getElementById("zoomHeading").textContent);
+    assert.equal(await option.evaluate((input) => input === document.activeElement), true, "A late close stole the option input");
     const session = await page.context().newCDPSession(page);
     try {
       await option.focus();
@@ -3085,7 +3095,12 @@ async function withPendingSharedReplacement(run) {
 
 test("a shared image cannot be confirmed until its replacement finishes on the other step", { timeout: 25_000 }, async () => {
   await withPendingSharedReplacement(async (page, draftId) => {
+    const shape = page.locator('[data-open-tool="rectangle"]');
+    assert.equal(await shape.isDisabled(), true, "The toolbar must not offer an edit that is ignored during replacement");
+    assert.equal(await page.locator("#detail .image-edit-button").isDisabled(), true);
+    assert.equal(await page.locator("#detail .screenshot-canvas").getAttribute("aria-disabled"), "true");
     await selectStep(page, "step-2");
+    assert.equal(await shape.isEnabled(), true);
     await page.locator('#detail canvas[data-preview-rendered="true"]').waitFor();
     assert.equal(await page.locator("[data-confirm-image]").isEnabled(), true, "an unrelated image remains reviewable");
     await selectStep(page, "copy");

@@ -77,9 +77,14 @@ export function createReaderZoom() {
     canvas.width = canvas.height = 1;
     canvas.removeAttribute("style");
     get("zoomHeading").textContent = "";
-    const trigger = prior;
+    const trigger = prior?.trigger;
+    const focusAtOpen = prior?.focusAtOpen;
     prior = null;
     const scroll = trigger?.closest("#readerScroll, #writingList");
+    // Native close restores focus before dispatching the close event.
+    // Respect a field the user has already reached, including during IME.
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== trigger && active !== focusAtOpen) return;
     if (!scroll?.isConnected) return;
     if (trigger.disabled) {
       scroll.focus({ preventScroll: true });
@@ -96,7 +101,7 @@ export function createReaderZoom() {
   });
   return (source, step, screenshot, trigger, pointer) => {
     if (dialog.open || source.width < 2 || source.height < 2 || !painted.has(source)) return;
-    prior = trigger;
+    prior = { trigger, focusAtOpen: document.activeElement };
     canvas.width = source.width;
     canvas.height = source.height;
     canvas.getContext("2d").drawImage(source, 0, 0);

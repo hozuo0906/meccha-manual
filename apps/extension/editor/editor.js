@@ -789,6 +789,7 @@ function renderScreenshot(step) {
     const preview = document.createElement("div"); preview.className = "screenshot-preview";
     preview.dataset.zoomed = String(previewZoom > 1); preview.style.setProperty("--preview-zoom", `${previewZoom * 100}%`);
     const canvas = document.createElement("canvas"); canvas.className = "screenshot-canvas"; canvas.tabIndex = 0; canvas.setAttribute("role", "button"); canvas.setAttribute("aria-label", "記録した画面を読み込み中"); canvas.dataset.stepId = step.id;
+    if (pendingImages.has(step.id)) canvas.setAttribute("aria-disabled", "true");
     canvas.addEventListener("click", () => openImageEditor(step));
     canvas.addEventListener("keydown", (event) => { if (["Enter", " "].includes(event.key)) { event.preventDefault(); openImageEditor(step); } });
     preview.append(canvas); area.append(preview);
@@ -894,6 +895,12 @@ function createUploadPanel(renderedStep, screenshot) {
     const pending = new Promise((resolve) => { resolvePending = resolve; });
     // Register before the first asynchronous file read, not just before IDB.
     pendingImages.set(step.id, { promise: pending, version });
+    if (step.id === selectedStepId) {
+      updateContextTools(step);
+      const edit = detail.querySelector(".image-edit-button");
+      if (edit) edit.disabled = true;
+      detail.querySelector(".screenshot-canvas")?.setAttribute("aria-disabled", "true");
+    }
     syncImageReview(detail.querySelector(".screenshot-canvas"));
     renderListOnly(); updateImageSummary();
     const stillCurrent = () => draft.steps.find((entry) => entry.id === step.id)?.imageState?.version === version;
@@ -1017,6 +1024,7 @@ function updateContextTools(step) {
   document.querySelector("#reviewPrivacy").textContent = shownReplacements.has(step.id) ? (manualReview ? "確認案内を閉じる" : "置換箇所の表示を閉じる") : (manualReview ? "確認案内を表示" : "置換箇所を確認");
   document.querySelector("#reviewPrivacy").disabled = !screenshot;
   const actions = document.querySelector("#contextImageActions"); actions.replaceChildren(button(screenshot ? "画像を差し替える" : "画像を追加する", () => { closePanels(); const details = detail.querySelector(".image-file-actions"); details.open = true; details.querySelector("button")?.focus(); }), button("説明だけの手順にする", () => makeTextOnly(step)));
+  for (const action of actions.querySelectorAll("button")) action.disabled = pendingImages.has(step.id);
 }
 function renderStepArticle(step) {
   if (step.id !== selectedStepId) return;
