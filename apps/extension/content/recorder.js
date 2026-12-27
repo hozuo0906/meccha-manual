@@ -509,6 +509,25 @@
       if (hasMovingContent()) return null;
       const positions = new WeakMap();
       const neighbors = new Set();
+      // Keep the direct neighbors even when hidden: they can reappear.
+      // Also sample the first visible sibling across a short hidden gap
+      // without walking a whole list or displacing the original samples.
+      const beyond = new Set();
+      let remaining = 16;
+      const addNeighbor = (target, key) => {
+        const first = target[key];
+        if (!first || neighbors.size >= 32) return;
+        neighbors.add(first);
+        let node = first;
+        for (let depth = 0; node && depth < 3 && remaining && beyond.size < 8; depth += 1) {
+          remaining -= 1;
+          if (getComputedStyle(node).display !== "none") {
+            if (node !== first) beyond.add(node);
+            break;
+          }
+          node = node[key];
+        }
+      };
       const matches = document.querySelectorAll(controls);
       let count = 0;
       for (let index = 0; index < Math.min(matches.length, 400); index += 1) {
@@ -517,13 +536,12 @@
         if (!rect || !target.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))) continue;
         if (target.checkVisibility && !target.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
         positions.set(target, rect);
-        if (neighbors.size < 32) {
-          for (const node of [target.previousElementSibling, target.nextElementSibling, target.parentElement]) {
-            if (node && neighbors.size < 32) neighbors.add(node);
-          }
-        }
+        addNeighbor(target, "previousElementSibling");
+        addNeighbor(target, "nextElementSibling");
+        if (target.parentElement && neighbors.size < 32) neighbors.add(target.parentElement);
         count += 1;
       }
+      for (const node of beyond) neighbors.add(node);
       return count ? { positions, unchanged: captureAppearance(neighbors) } : null;
     };
     const samePosition = (target, scale = 1) => {

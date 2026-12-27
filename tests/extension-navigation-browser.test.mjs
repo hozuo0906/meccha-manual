@@ -264,6 +264,18 @@ async function verifyVisualScenes({ target, live, ready, record, scrollDown }) {
   assert.deepEqual(await color("#panel"), colors.adjacentChanged);
   await capture("small panel next to a stationary button changes on hover", "afterAdjacent", "adjacentChanged");
 
+  // An unrelated hidden control must not hide the visible panel immediately
+  // next to the button from the appearance check.
+  await target.evaluate(() => {
+    const spacer = document.createElement("span");
+    spacer.hidden = true;
+    document.getElementById("go").before(spacer);
+  });
+  await prepare("adjacent");
+  await target.mouse.move(219, 132);
+  assert.deepEqual(await color("#panel"), colors.adjacentChanged);
+  await capture("a hidden sibling cannot mask a change beside the button", "afterAdjacent", "adjacentChanged");
+
   const { promise, resolve } = Promise.withResolvers();
   await target.route("**/delayed.svg", async (route) => {
     await promise;
