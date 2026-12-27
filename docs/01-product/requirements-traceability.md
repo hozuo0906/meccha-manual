@@ -75,6 +75,8 @@ PR #287のOAuth主体変更P2（2026-11-08、FR-001／FR-002、NFR-001／NFR-004
 
 ## 現行MVP
 
+
+FR-014 の「PDF export API after auth+claim」は認証と保存後に限る出力契約の名称。現行の実装は確定した版を手順書・画像の API で再取得し、印刷プレビューとブラウザの印刷画面を使う。サーバーで PDF ファイルを生成・保管するエンドポイントは提供しない。
 Chrome拡張first、guest-first onboarding、PC/スマホ/タブレットresponsive captureの現行MVPは次を正とする。
 
 | 要件 | 画面/Surface | API | Data | ADR | 受入・テスト | Delivery |
@@ -92,7 +94,7 @@ Chrome拡張first、guest-first onboarding、PC/スマホ/タブレットrespons
 | FR-011 | Chrome Extension editor | local draft generator / claim | guest local draft, manual_revisions after claim | ADR-0009, ADR-0031, ADR-0032, ADR-0035, ADR-0036, ADR-0038 | MVP-AC-005, 006, 010、`tests/extension-editor-browser.test.mjs`、`tests/extension-image-annotations.test.mjs`、`tests/extension-release-blockers.test.mjs`の終了結果不明・復元優先案内、保存成功後の編集画面／下書き一覧二重障害からの再表示案内、ブランド／保存状態／reduced-motion確認 | Extension MVP / EPIC-05/06 |
 | FR-012 | Output gate / Share | `POST/GET/DELETE /api/workspaces/{workspaceId}/manuals/{manualId}/share-links` after auth+claim; explicit expiry/passcode and immutable snapshot CAS | `share_links`, `share_grants`, published `manual_revisions` | ADR-0005, ADR-0008, ADR-0028, ADR-0034 | MVP-AC-012, AC-030, AC-031, `tests/share-link-backend.test.mjs` | MVP / EPIC-08 |
 | FR-013 | Public share viewer / 20手順の位置復帰・前後移動・画像拡大 | `POST /s/api/resolve`, `POST /s/api/content`, `GET /s/api/assets/{assetId}` under narrow `/s/` prefix; visibility/pageshowで再検証、再読込は元リンクから再認証 | `share_links`, `share_grants`, private R2 proxy; opaque published step UUIDと手順indexのみ端末へ保持 | ADR-0005, ADR-0006, ADR-0008, ADR-0034 | AC-030, AC-031, `tests/share-link-backend.test.mjs`, `tests/share-viewer-browser.test.mjs`（mock API、実認可とは別） | MVP / EPIC-08 |
-| FR-014 | 出力前の確認、PDF・印刷プレビュー | 認証後の claim と確定結果の再取得、同じ版の画像を描画してブラウザの印刷画面へ | 既存の claim、手順書、画像。共有やサーバー側の PDF 保存を伴わない | ADR-0032、ADR-0033、DEC-120 | MVP-AC-007、013、019、office-auth-runtime-browser、onboarding-share-browser | MVP / EPIC-08 |
+| FR-014 | Output gate / PDF | PDF export API after auth+claim | 確定した手順書と画像を再取得、PDF 保存先は利用者が印刷画面で選ぶ | ADR-0032, ADR-0033, DEC-120 | MVP-AC-007, 013, 019、office-auth-runtime-browser、onboarding-share-browser | MVP / EPIC-08 |
 | FR-015 | Guide Me | replay APIs | - | - | AC-040 | DEFERRED / EPIC-08 |
 | FR-016 | Chrome Extension mode selector | local responsive window control | local capture mode only | ADR-0031 | MVP-AC-003, 015 | MVP / Extension MVP |
 | FR-017 | Analytics | product/share event APIs | product events / share analytics | ADR-0030 | `docs/05-api/product-events.md`, MVP-AC-017, 018 | NEXT / EPIC-11 |
