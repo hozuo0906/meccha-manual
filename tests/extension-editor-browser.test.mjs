@@ -196,7 +196,20 @@ test("visible editor commands stay in the spoken name when the header contracts 
     await name(settings, "設定");
     await name(files, "出力");
     await name("#previewManual", "読む");
-    await name("#save", "保存");
+    const save = page.locator("#save");
+    const editImage = async (expected, title, finish) => {
+      await name("#save", expected);
+      await page.locator(".image-edit-button").click();
+      await page.locator("#imageEditorDialog [data-editor-save]:enabled").waitFor();
+      assert.equal(await save.isDisabled(), true);
+      assert.match(await save.getAttribute("title"), /画像の変更/);
+      assert.equal(await save.evaluate(el => JSON.parse(getComputedStyle(el, "::after").content)), expected);
+      await page.locator("#imageEditorDialog footer " + finish).click();
+      await page.locator("#save:enabled").waitFor();
+      await name("#save", expected);
+      assert.equal(await save.getAttribute("title"), title);
+    };
+    await editImage("保存", "クラウドに保存", "[data-editor-cancel]");
     await page.locator("#previewManual").click();
     await name("#readerPrev", "前へ");
     await name("#readerNext", "次へ");
@@ -214,7 +227,9 @@ test("visible editor commands stay in the spoken name when the header contracts 
     }, id);
     await page.reload();
     await page.locator("#cloudSaveState[data-state=changed]").waitFor();
-    await name("#save", "更新");
+    await editImage("更新", "クラウドへ更新", "[data-editor-cancel]");
+    await page.setViewportSize({ width: 600, height: 740 });
+    await editImage("更新", "クラウドへ更新", "[data-editor-save]");
     await page.setViewportSize({ width: 1366, height: 768 });
     await name("#save", "クラウドへ更新");
   });

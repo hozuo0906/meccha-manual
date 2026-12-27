@@ -496,10 +496,14 @@ async function refreshCloudReference(reference) {
     if (!draft.cloudRef?.updatedAt || Date.parse(reference.updatedAt) >= Date.parse(draft.cloudRef.updatedAt)) draft.cloudRef = structuredClone(reference);
   }
   const save = document.querySelector("#save");
-  const label = draft.cloudRef ? "クラウドへ更新" : "クラウドに保存";
+  // While image editing blocks output, title explains why the action is
+  // disabled. Keep the destination and its compact caption independent.
+  const action = draft.cloudRef ? "update" : "create";
+  save.dataset.saveAction = action;
+  const label = action === "update" ? "クラウドへ更新" : "クラウドに保存";
   if (save.textContent !== label) save.replaceChildren(icon("cloud"), label);
   save.setAttribute("aria-label", label);
-  save.title = label;
+  if (!save.disabled) save.title = label;
   const version = ++cloudStateVersion;
   if (!cloudSaveState) return;
   if (!draft.cloudRef) {
@@ -852,7 +856,20 @@ async function openImageEditor(step, initialTool = "select") {
   replacementPeople.set(screenshot.id, syntheticPerson);
   const editor = createImageEditor({ dialog: imageDialog, canvas: document.querySelector("#imageEditorCanvas"), screenshot,
     inline: true, initialTool, syntheticPerson,
-    onStateChange: (state) => { for(const id of ["save","share","mobileShare","exportPdf","exportWord","exportPowerPoint"]){const action=document.getElementById(id);if(action){action.disabled=state!=="closed";action.title=state!=="closed"?"画像の変更を適用してから保存・共有・書き出しへ進めます":"";}} if(state==="closed")editorViewStates.delete(step.id);else editorViewStates.set(step.id,state);renderListOnly(); },
+    onStateChange(state) {
+      const editing = state !== "closed";
+      for (const id of ["save", "share", "mobileShare", "exportPdf", "exportWord", "exportPowerPoint"]) {
+        const action = document.getElementById(id);
+        if (!action) continue;
+        action.disabled = editing;
+        if (editing) action.title = "画像の変更を適用してから保存・共有・書き出しへ進めます";
+        else if (id === "save") action.title = action.getAttribute("aria-label");
+        else action.removeAttribute("title");
+      }
+      if (editing) editorViewStates.set(step.id, state);
+      else editorViewStates.delete(step.id);
+      renderListOnly();
+    },
     onSave: async (next) => {
       const currentStep = draft.steps.find((entry) => entry.id === step.id);
       const currentScreenshot = screenshotFor(currentStep);

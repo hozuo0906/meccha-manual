@@ -624,7 +624,7 @@ dialog::backdrop { background:#172d3666 }
   .header-actions .description-details>summary::after { content:"設定" }
   .header-actions .header-office-actions>summary::after { content:"出力" }
   .header-actions #save::after { content:"保存" }
-  .header-actions #save[title="クラウドへ更新"]::after { content:"更新" }
+  .header-actions #save[data-save-action=update]::after { content:"更新" }
   .header-actions #save .ui-icon { width:18px;height:18px }
   .save-feedback { margin-left:4px;gap:8px }
   .editor-header:has(#retrySave:not([hidden])) { display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 5px;padding-block:4px }
@@ -689,7 +689,7 @@ dialog::backdrop { background:#172d3666 }
   #cloudSaveState { padding-left:9px }
   .editor-header:has(#retrySave:not([hidden])) #cloudSaveState { display:none }
   #save { background:var(--soft);border-color:transparent }
-  #save[title="クラウドへ更新"] { background:#eaf8fb }
+  #save[data-save-action=update] { background:#eaf8fb }
   #readerPosition { font-size:12px }
 }
 @media (max-width:520px) and (min-height:540px), (max-width:415px) and (min-height:480px) {
