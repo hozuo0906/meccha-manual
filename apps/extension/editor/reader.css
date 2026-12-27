@@ -1,0 +1,126 @@
+/* Preview and rehearsal share the same painted image. Keep controls and
+   feedback outside the highlighted pixels, including while hovering. */
+#manualPreview, #readerZoom { --teal:#086762;--soft:#e6f6ef;--paper:#f3f7f8 }
+#readerPosition, #practiceCount { font-weight:650;font-variant-numeric:tabular-nums }
+#readerToc button { display:flex;align-items:center;gap:8px }
+#readerToc button span { min-width:0 }
+#readerToc button[data-practiced]::after {
+  content:"";width:7px;height:12px;flex:none;margin:0 4px 4px auto;
+  border:solid var(--teal);border-width:0 2px 2px 0;transform:rotate(45deg)
+}
+#practiceHint {
+  display:grid;grid-template-columns:minmax(0,1fr) auto auto;
+  gap:8px 16px;align-items:center;margin-bottom:14px
+}
+#practiceCount {
+  grid-column:3;grid-row:1;white-space:nowrap;color:var(--teal-dark);
+  border-radius:6px;background:var(--soft);padding:1px 8px
+}
+#practiceProgress { grid-column:1/-1;height:4px }
+#practiceProgress::-webkit-progress-value { transition:width 160ms ease-out }
+#manualPreview #readerNext[data-skip] { background:white;color:var(--muted);border-color:#789099 }
+#manualPreview #readerNext[data-skip]:hover { color:var(--teal-dark);background:var(--soft);border-color:var(--teal) }
+#manualPreview:has(#practiceDone[data-complete]:not([hidden])) #readerPractice {
+  background:var(--teal);color:white;border-color:var(--teal)
+}
+#manualPreview .reader-target:is(:hover,:focus-visible) span { background:transparent }
+#manualPreview .reader-target span::before { animation:reader-ring 160ms ease-out both }
+#manualPreview .reader-visual:has(.reader-target:focus-visible) { outline:2px solid var(--focus);outline-offset:2px }
+#manualPreview .reader-detail-action {
+  display:grid;gap:4px;justify-items:center;width:100%;padding:6px;background:#f0f9f6;
+  border:1px solid #8cbbb2;color:var(--teal-dark);font-size:13px
+}
+#manualPreview .reader-detail-action:hover { border-color:var(--teal);background:var(--soft) }
+#manualPreview .reader-detail-action canvas {
+  width:auto;max-width:100%;height:auto;max-height:118px;object-fit:contain;border-radius:5px
+}
+#readerZoom #zoomTarget { margin-left:auto;color:var(--teal-dark);background:var(--soft);white-space:nowrap }
+#readerZoom h2 { min-width:0 }
+#zoomViewport { position:relative }
+.inspect-outline {
+  position:absolute;pointer-events:none;border-radius:5px;box-shadow:0 0 0 2px white,0 0 0 5px var(--teal),0 0 0 6px white;
+  animation:inspect-in 170ms ease-out
+}
+@keyframes inspect-in {
+  from { box-shadow:0 0 0 2px white,0 0 0 9px rgb(8 103 98 / 32%),0 0 0 11px rgb(255 255 255 / 62%) }
+}
+@media (forced-colors:active) { .inspect-outline { outline:3px double Highlight;outline-offset:1px } }
+#inspectTargets {
+  display:flex;align-items:center;flex:none;margin-left:auto;
+  border-radius:10px;background:var(--paper);gap:2px
+}
+#inspectTargets .ui-icon { width:17px }
+#readerZoom #inspectTargets #zoomTarget { font-variant-numeric:tabular-nums }
+@media (max-width:520px) {
+  #readerZoom:has(#inspectTargets:not([hidden])) header { display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 5px }
+  #readerZoom:has(#inspectTargets:not([hidden])) h2 { -webkit-line-clamp:1 }
+  #inspectTargets { grid-column:1/-1;grid-row:2;justify-self:center;margin-left:0 }
+  #readerZoom:has(#inspectTargets:not([hidden])) #dismissZoom { grid-column:2;grid-row:1 }
+}
+#readerZoom footer { flex-wrap:wrap }
+#manualPreview[data-single=true] #readerSteps section { animation:reader-step 150ms ease-out }
+#readerSteps[data-direction=back] { --slide:-6px }
+@keyframes reader-step { from { transform:translateX(var(--slide,6px));opacity:.76 } }
+@keyframes reader-ring {
+  from { box-shadow:0 0 0 7px #0867627a }
+  to { box-shadow:0 0 0 0 transparent }
+}
+@media (min-width:769px) and (min-height:561px) {
+  #manualPreview[data-practice=true] #readerScroll { padding-block:12px }
+  #manualPreview[data-practice=true] .reader-paper { padding-block:16px }
+}
+@media (min-width:769px) and (max-width:1200px) and (min-height:561px) {
+  #manualPreview[data-practice=true] .reader-visual { max-height:clamp(180px,calc(100dvh - 400px),65dvh) }
+}
+@media (max-width:860px) {
+  #practiceHint { grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;font-size:13px }
+  #practiceCount { grid-column:2 }
+  #practiceHint > p:last-of-type { grid-column:1/-1 }
+}
+@media (max-width:600px) {
+  #manualPreview[data-practice=true] .reader-paper { padding:12px }
+  #manualPreview[data-practice=true] #readerSteps h3 { line-height:1.55;gap:8px }
+  #manualPreview[data-practice=true] .reader-context { margin-top:6px;line-height:1.6 }
+  #manualPreview[data-practice=true] .reader-closeup,
+  #manualPreview[data-practice=true] .reader-visual { margin-top:10px }
+  #manualPreview[data-practice=true] .reader-footer button { font-size:13px }
+  #practiceHint { margin-bottom:10px }
+  #readerZoom #zoomTarget { font-size:13px }
+}
+@media (max-width:380px) and (max-height:710px) {
+  #manualPreview[data-practice=true] #readerScroll { padding:6px 10px }
+  #manualPreview[data-practice=true] .reader-paper { padding-block:8px }
+  #manualPreview[data-practice=true] .reader-closeup,
+  #manualPreview[data-practice=true] .reader-visual { margin-top:6px }
+  #manualPreview[data-practice=true] .reader-detail-action canvas { max-height:104px }
+  #manualPreview[data-practice=true] #practiceHint { margin-bottom:6px }
+}
+@media (min-width:480px) and (max-height:560px) {
+  #manualPreview[data-practice=true] #practiceHint { margin-bottom:6px;gap:3px 8px;line-height:1.4 }
+  #manualPreview[data-practice=true] .reader-visual { margin:0 }
+  #manualPreview[data-practice=true] #readerSteps section:not([hidden]):has(.reader-visual) {
+    --picture-height:clamp(100px,calc(100dvh - 260px),300px)
+  }
+}
+@media (min-width:540px) and (max-width:860px) and (max-height:560px) {
+  #practiceHint { grid-template-columns:minmax(0,1fr) auto auto }
+  #practiceCount { grid-column:3 }
+  #practiceHint > p:last-of-type { grid-column:2 }
+}
+@media (min-width:480px) and (max-height:380px) {
+  #manualPreview[data-practice=true] .reader-paper { padding:4px 10px }
+  #manualPreview[data-practice=true] #readerSteps h3 { line-height:1.45;gap:6px }
+  #manualPreview[data-practice=true] .reader-context { line-height:1.45;margin-top:4px }
+  #manualPreview[data-practice=true] #readerSteps section:not([hidden]):has(.reader-visual) {
+    --picture-height:clamp(92px,calc(100dvh - 226px),154px)
+  }
+}
+@media (prefers-reduced-motion:reduce) {
+  #practiceProgress::-webkit-progress-value { transition:none }
+}
+@media (forced-colors:active) {
+  #manualPreview .reader-detail-action, #practiceCount { border:1px solid ButtonText }
+  #readerToc button[data-practiced]::after { border-color:Highlight }
+  #practiceProgress { appearance:auto }
+  #manualPreview .reader-target span { outline:4px double Highlight;outline-offset:2px }
+}

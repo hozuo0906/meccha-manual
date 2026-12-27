@@ -174,6 +174,195 @@ async function withLocalReader(count, run) {
   }
 }
 
+test("step finder searches the current draft without accepting IME input or saving the query", { timeout: 45_000 }, async () => {
+  await withLocalReader(20, async (page, id) => {
+    await page.evaluate(async id => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      const draft = await draftStore.get(id);
+      draft.steps[16].instruction = "予約を確認します。\nＴＳＭ で 初回ｶｳﾝｾﾘﾝｸﾞ を選びます。";
+      draft.steps[16].privacyReview = { reviewRequired: true, reasonCodes: ["manual_image_review"] };
+      draft.steps[18].instruction = "備考の <b>予約</b> を確認します。";
+      draft.steps[18].imageState = { status: "none" };
+      delete draft.steps[18].screenshotId;
+      await draftStore.put(draft);
+    }, id);
+    await page.reload();
+    const current = page.locator('#steps [aria-current="step"]');
+    const trigger = page.locator("#findSteps");
+    const dialog = page.locator("#stepFinder");
+    const input = page.locator("#stepQuery");
+    const matches = page.locator("#stepMatches [role=option]");
+    const read = () => page.evaluate(async id => JSON.stringify(await (await import("/storage/draft-store.js")).draftStore.get(id)), id);
+    const before = await read();
+    await trigger.click();
+    await input.fill("ｔsm　かうんせりんぐ");
+    assert.equal(await matches.count(), 1);
+    assert.match(await matches.innerText(), /初回ｶｳﾝｾﾘﾝｸﾞ/);
+    assert.equal(await matches.locator("mark").innerText(), "ＴＳＭ");
+    await input.fill("カウンセリング");
+    assert.equal(await matches.locator("mark").innerText(), "ｶｳﾝｾﾘﾝｸﾞ");
+    await input.dispatchEvent("compositionstart");
+    await input.dispatchEvent("keydown", { key: "Enter", isComposing: true, bubbles: true });
+    assert.equal(await dialog.isVisible(), true);
+    assert.equal(await current.getAttribute("data-step-id"), "step-1");
+    await input.dispatchEvent("compositionend");
+    await input.press("Enter");
+    assert.equal(await current.getAttribute("data-step-id"), "step-17");
+    assert.equal(await page.locator(".step-heading h3:focus").count(), 1);
+    await page.keyboard.press("Control+Shift+f");
+    await input.fill("予約");
+    assert.equal(await matches.count(), 2);
+    assert.equal(await matches.locator(".finder-copy span b").count(), 0);
+    assert.match(await matches.last().innerText(), /<b>予約<\/b>/);
+    await page.locator("#finderPending").click();
+    assert.equal(await matches.count(), 1);
+    assert.match(await matches.first().textContent(), /要確認/);
+    await input.fill("＃１９");
+    assert.equal(await matches.count(), 0);
+    assert.equal(await input.getAttribute("aria-activedescendant"), null);
+    await input.press("Enter");
+    assert.equal(await dialog.isVisible(), true);
+    await page.locator("#resetStepFinder").click();
+    assert.equal(await matches.count(), 20);
+    await input.fill("手順　１９");
+    assert.match(await matches.first().textContent(), /説明のみ/);
+    await input.press("Escape");
+    assert.equal(await current.getAttribute("data-step-id"), "step-17");
+    assert.equal(await input.inputValue(), "");
+    assert.equal(await matches.count(), 0);
+    assert.equal(await read(), before);
+    assert.equal(await page.evaluate(() => JSON.stringify(history.state).includes("かうんせりんぐ")), false);
+    await page.reload();
+    await page.locator('#steps [aria-current="step"][data-step-id="step-17"]').waitFor();
+    await page.locator(".instruction-label textarea").focus();
+    await page.keyboard.press("Control+Shift+f");
+    assert.equal(await dialog.isVisible(), false, "let the active text control own shortcuts");
+    await page.locator("#adjustImage").click();
+    await page.locator("#imageEditorDialog[open]").waitFor();
+    await page.keyboard.press("Control+Shift+f");
+    assert.equal(await dialog.isVisible(), false);
+  });
+});
+
+test("step finder keeps navigation, empty results and focus usable in short and narrow layouts", { timeout: 40_000 }, async () => {
+  await withLocalReader(20, async page => {
+    const dialog = page.locator("#stepFinder");
+    const input = page.locator("#stepQuery");
+    const open = page.locator("#findSteps");
+    const hit = el => {
+      const r = el.getBoundingClientRect();
+      const point = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      return r.height >= 44 && r.width >= 44 && el.contains(point);
+    };
+    for (const [width, height] of [[1366,768],[1024,768],[844,390],[480,320],[390,844],[320,568]]) {
+      await page.setViewportSize({ width, height });
+      if (width <= 768) await page.locator("#openNavigation").click();
+      await open.click();
+      assert.equal(await input.evaluate(hit), true);
+      await input.fill("該当なし");
+      await page.locator("#resetStepFinder").click();
+      await input.fill("#１");
+      await input.press("Enter");
+      if (width <= 768) {
+        assert.equal(await page.locator("#stepNavigation").isVisible(), false);
+        await page.locator("#openNavigation").click();
+      }
+      await open.click();
+      await input.fill("手順");
+      for (let i = 1; i < 17; i++) await input.press("ArrowDown");
+      const selected = dialog.locator('[aria-selected="true"]');
+      assert.equal(await selected.evaluate(hit), true, width + " result visible");
+      assert.equal(await input.getAttribute("aria-activedescendant"), await selected.getAttribute("id"));
+      assert.equal(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+      await input.press("Escape");
+      assert.equal(await open.evaluate(el => el === document.activeElement), true);
+      if (width <= 768) await page.keyboard.press("Escape");
+    }
+  });
+});
+
+test("the step rail retains nodes while typing and only animates adjacent moves when allowed", { timeout: 35_000 }, async () => {
+  await withLocalReader(3, async (page, id) => {
+    await page.evaluate(async id => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      const draft = await draftStore.get(id);
+      for (let order = 4; order <= 200; order++) {
+        draft.steps.push({ id: "step-" + order, order, instruction: "操作 " + order, imageState: { status: "none" } });
+      }
+      await draftStore.put(draft);
+    }, id);
+    await page.reload();
+    await page.locator('#steps [data-step-id="step-200"]').waitFor({ state: "attached" });
+    const row = page.locator('#steps [data-step-id="step-1"]');
+    const stored = await page.locator('#steps [data-step-id="step-198"]').elementHandle();
+    const field = page.locator(".instruction-label textarea");
+    await field.fill("案内の修正");
+    assert.equal(await row.locator(".step-name").textContent(), "案内の修正");
+    assert.equal(await stored.evaluate(node => node.isConnected), true, "typing did not recreate the other 199 buttons");
+    assert.equal(await page.locator('#steps button:not([tabindex="-1"])').count(), 1);
+    await row.focus();
+    await row.press("End");
+    assert.equal(await page.locator("#steps button:focus").getAttribute("data-step-id"), "step-200");
+    await page.keyboard.press("Home");
+    assert.equal(await row.evaluate(node => node === document.activeElement), true);
+    await page.evaluate(() => {
+      const animate = Element.prototype.animate;
+      window.railMotion = [];
+      Element.prototype.animate = function(frames, options) {
+        if (this.matches("#steps li")) window.railMotion.push(options.duration);
+        return animate.call(this, frames, options);
+      };
+    });
+    await row.press("Alt+ArrowDown");
+    assert.deepEqual(await page.evaluate(() => window.railMotion), []);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await row.press("Alt+ArrowUp");
+    assert.deepEqual(await page.evaluate(() => window.railMotion), [160,160]);
+    await page.emulateMedia({ reducedMotion: "reduce", forcedColors: "active" });
+    await page.waitForFunction(() => !document.querySelector("#steps").getAnimations({ subtree: true }).length);
+    assert.equal(await row.evaluate(el => el === document.activeElement && el.getAttribute("aria-current") === "step"), true);
+    await page.keyboard.press("Control+Shift+f");
+    await page.locator("#stepQuery").fill("２００");
+    await page.locator("#stepMatches [role=option]").click();
+    assert.equal(await page.locator("#steps button[aria-current=step]").getAttribute("data-step-id"), "step-200");
+    assert.equal(await page.locator("#steps button").count(), 200);
+    const lastRow = page.locator('#steps [data-step-id="step-200"]');
+    assert.equal(await lastRow.evaluate(button => {
+      const view = button.closest("ol").getBoundingClientRect(), row = button.getBoundingClientRect();
+      return row.top >= view.top && row.bottom <= view.bottom && button.tabIndex === 0;
+    }), true, "the search shortcut must release focus on the original row and reveal the destination");
+    await lastRow.press("Home");
+    await page.keyboard.press("Tab");
+    assert.equal(await lastRow.getAttribute("tabindex"), "0", "leaving the list without Enter keeps the selected row as its tab stop");
+  });
+});
+
+test("the step rail and move menu use the latest record immediately after image edits", { timeout: 35_000 }, async () => {
+  await withLocalReader(3, async (page, id) => {
+    await openImageEditor(page, "step-2");
+    await page.locator('[data-editor-tool="arrow"]').click();
+    await dragCanvas(page, page.locator("#imageEditorCanvas"), .1, .2, .65, .45);
+    await page.locator("[data-editor-save]").click();
+    await page.locator("#imageEditorDialog").waitFor({ state: "hidden" });
+    // Do not reselect the row before using its still-mounted textarea and menu.
+    const instruction = "予約を開いて担当者を確認します。";
+    await page.locator(".instruction-label textarea").fill(instruction);
+    const row = page.locator('#steps [aria-current="step"]');
+    const updated = await row.locator(".step-name").textContent();
+    await page.locator(".step-menu summary").click();
+    await page.locator(".step-controls button").filter({ hasText: "前へ移動" }).click();
+    await page.locator('#saveState[data-state="saved"]').waitFor();
+    const value = await page.evaluate(async id => (await import("/storage/draft-store.js")).draftStore.get(id), id);
+    assert.deepEqual({
+      label: updated,
+      order: value.steps.map(s => s.id),
+      first: value.steps[0].instruction,
+      position: await row.locator(".step-number").textContent(),
+      image: await row.locator(".step-indicator").getAttribute("data-state")
+    }, { label: instruction, order: ["step-2", "step-1", "step-3"], first: instruction, position: "1", image: "review" });
+  });
+});
+
 test("stale editors cannot overwrite, duplicate or export a newer mask, including during a delayed write", { timeout: 100_000 }, async () => {
   await withLocalReader(2, async (page, id) => {
     const other = async () => {
@@ -797,6 +986,63 @@ function assertOpaqueMask(pixel) {
   assert.ok([17, 24, 39].every((value, index) => Math.abs(pixel[index] - value) <= tolerance),
     "the visible crop must show the solid mask instead of the light source image");
 }
+
+test("editor inspection follows each protected target across resize without changing the manual or its review", { timeout: 40_000 }, async () => {
+  await withLocalReader(2, async (page, id) => {
+    await page.evaluate(async id => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      const draft = await draftStore.get(id);
+      const frame = { type: "rectangle", color: "#087f7a", width: .12, height: .09, strokeWidth: 3 };
+      draft.screenshots[0].annotations = [
+        { ...frame, id: "first", x: .08, y: .08 },
+        { ...frame, id: "last", x: .81, y: .79 }
+      ];
+      draft.screenshots[0].privacyReview = { reviewRequired: true, reasonCodes: ["manual_image_review"] };
+      await draftStore.put(draft);
+    }, id);
+    const read = () => page.evaluate(async id => JSON.stringify(await (await import("/storage/draft-store.js")).draftStore.get(id)), id);
+    await page.reload();
+    const original = await read();
+    const open = page.locator("[data-inspect-image]");
+    const dialog = page.locator("#readerZoom");
+    const outline = dialog.locator(".inspect-outline");
+    const aligned = position => page.waitForFunction(({ x, y }) => {
+      const rect = document.querySelector("#zoomCanvas").getBoundingClientRect();
+      const view = document.querySelector("#zoomViewport").getBoundingClientRect();
+      const box = document.querySelector(".inspect-outline").getBoundingClientRect();
+      return Math.abs(box.left - (rect.left + x * rect.width)) < 1 &&
+        Math.abs(box.top - (rect.top + y * rect.height)) < 1 &&
+        box.top >= view.top - 1 && box.bottom <= view.bottom + 1 && box.left >= view.left - 1 && box.right <= view.right + 1;
+    }, position);
+    await open.click();
+    await aligned({ x: .08, y: .08 });
+    assertOpaqueMask(await page.locator("#zoomCanvas").evaluate(canvas =>
+      [...canvas.getContext("2d").getImageData(Math.floor(.77 * canvas.width), Math.floor(.16 * canvas.height), 1, 1).data]));
+    await page.locator("#inspectNext").click();
+    await aligned({ x: .81, y: .79 });
+    assert.equal(await page.locator("#zoomTarget").innerText(), "操作箇所 2 / 2");
+    assert.equal(await outline.evaluate(el => el.getAnimations().length), 0);
+    for (const [width, height] of [[320,568],[480,320],[1024,768]]) {
+      await page.setViewportSize({ width, height });
+      await aligned({ x: .81, y: .79 });
+      assert.equal(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1), true);
+    }
+    await page.locator("#zoomFit").click();
+    assert.equal(await outline.isVisible(), false);
+    await page.locator("#inspectPrevious").press("Enter");
+    await aligned({ x: .08, y: .08 });
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.querySelector("#zoomCanvas").width === 1);
+    assert.equal(await open.evaluate(el => document.activeElement === el), true);
+    assert.equal(await read(), original);
+    assert.equal(await page.locator("[data-confirm-image]").isEnabled(), true);
+    await selectStep(page, "step-2");
+    await open.click();
+    assert.equal(await page.locator("#zoomTarget").isVisible(), false);
+    assert.equal(await page.locator("#inspectTargets").isVisible(), false);
+    assert.equal(await outline.isVisible(), false);
+  });
+});
 
 test("review the wording of an already checked manual before sharing without changing its pictures", { timeout: 35_000 }, async () => {
   await withLocalReader(7, async (page, id) => {
@@ -3003,8 +3249,21 @@ test("keyboard shape controls add, adjust, undo and persist real masks and marks
       return button === document.activeElement && rect.height >= 44 &&
         [rect.top + 1, rect.bottom - 1].every((y) => button.contains(document.elementFromPoint(rect.x + rect.width / 2, y)));
     });
-    const pixel = (selector, x, y) => page.locator(selector).evaluate((canvas, [x, y]) =>
-      [...canvas.getContext("2d").getImageData(Math.floor(x * canvas.width), Math.floor(y * canvas.height), 1, 1).data], [x, y]);
+    // Check the actual lossless PNG at intrinsic resolution. Reading a
+    // displayed canvas via getImageData can shift RGB by one in Brave.
+    const pixel = (selector, x, y) => page.locator(selector).evaluate(async (canvas, [x, y]) => {
+      const png = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+      const decoder = new ImageDecoder({ data: await png.arrayBuffer(), type: "image/png" });
+      try {
+        const { image } = await decoder.decode();
+        try {
+          const rgba = new Uint8Array(4);
+          const rect = { x: Math.floor(x * canvas.width), y: Math.floor(y * canvas.height), width: 1, height: 1 };
+          await image.copyTo(rgba, { format: "RGBA", rect });
+          return [...rgba];
+        } finally { image.close(); }
+      } finally { decoder.close(); }
+    }, [x, y]);
     const black = [17, 24, 39, 255];
     const teal = [8, 127, 122, 255];
     const canvas = "#imageEditorCanvas";
@@ -3441,15 +3700,18 @@ test("a shared image cannot be confirmed until its replacement finishes on the o
     const shape = page.locator('[data-open-tool="rectangle"]');
     assert.equal(await shape.isDisabled(), true, "The toolbar must not offer an edit that is ignored during replacement");
     assert.equal(await page.locator("#detail .image-edit-button").isDisabled(), true);
+    assert.equal(await page.locator("[data-inspect-image]").isDisabled(), true);
     assert.equal(await page.locator("#detail .screenshot-canvas").getAttribute("aria-disabled"), "true");
     await selectStep(page, "step-2");
     assert.equal(await shape.isEnabled(), true);
     await page.locator('#detail canvas[data-preview-rendered="true"]').waitFor();
     assert.equal(await page.locator("[data-confirm-image]").isEnabled(), true, "an unrelated image remains reviewable");
+    assert.equal(await page.locator("[data-inspect-image]").isEnabled(), true);
     await selectStep(page, "copy");
     await page.locator('#detail canvas[data-preview-rendered="true"]').waitFor();
     const advance = page.locator("[data-confirm-next]");
     assert.equal(await advance.isDisabled(), true);
+    assert.equal(await page.locator("[data-inspect-image]").isDisabled(), true);
     assert.equal(await page.locator("[data-confirm-image]").isDisabled(), true);
     assert.match(await page.locator("#detail .image-state-actions").textContent(), /差し替え中/);
     await advance.dispatchEvent("click");

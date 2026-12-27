@@ -7,7 +7,7 @@
   --teal-dark:#054d4a;
   --soft:#e9f8f0;
   --blue:#eaf8fb;
-  --paper:#f5f8f8;
+  --paper:#f3f7f8;
   --warning:#82520c;
   --focus:#1264bb;
   --shadow:0 12px 42px #1930391c,0 2px 8px #1930390a;
@@ -59,9 +59,14 @@ textarea:focus,input:focus { border-color:var(--teal);box-shadow:0 0 0 3px #d3ed
 .header-fields { min-width:0;flex:1;display:grid;gap:2px }
 #title { border:1px solid transparent;font-size:18px;letter-spacing:.005em;font-weight:700;min-height:34px;line-height:1.4;padding:2px 7px;text-overflow:ellipsis }
 #title:hover,#title:focus { border-color:#82999b }
-.save-feedback { display:flex;gap:10px;align-items:center;min-width:0;margin-left:8px;font-size:12px;color:var(--muted) }
+.save-feedback { display:flex;gap:12px;align-items:center;min-width:0;margin-left:8px;font-size:12.5px;color:var(--muted) }
 .save-state { display:inline-flex;align-items:center;gap:6px;font-weight:600;color:var(--teal);white-space:nowrap }
-#saveState::before { content:"";width:7px;height:7px;border-radius:50%;background:currentColor }
+#saveState::before { content:"";width:8px;height:8px;border-radius:50%;background:currentColor }
+#saveState[data-state=saved]::before { width:11px;height:7px;transform:translateY(-1px) rotate(-45deg);border:solid currentColor;border-width:0 0 2px 2px;background:none;border-radius:0 }
+#saveState[data-state=saving]::before { background:transparent;border:2px dotted currentColor;width:10px;height:10px }
+#saveState[data-state=error]::before { content:"!";color:white;background:#992b20;text-align:center;line-height:15px;width:15px;height:15px;flex:none }
+#cloudSaveState { border-left:1px solid #afc0c2;padding-left:12px }
+#cloudSaveState[data-state=changed] { color:#835209;font-weight:650 }
 .save-state[data-state=error],#retrySave { color:#992b20 }
 .save-state[data-state=saving] { color:#53656a }
 #cloudSaveState { white-space:nowrap;overflow:hidden;text-overflow:ellipsis }
@@ -69,6 +74,11 @@ textarea:focus,input:focus { border-color:var(--teal);box-shadow:0 0 0 3px #d3ed
 .header-actions>button,.header-actions summary { white-space:nowrap }
 .header-actions>button:not(.quiet) { margin-left:5px }
 #share { min-width:94px }
+#share,#mobileShare { color:var(--teal-dark);border-color:#8a9f9f }
+#previewManual:not(:disabled) { background:var(--teal);color:white;box-shadow:0 1px 2px #07372c29 }
+#previewManual:enabled:hover { background:var(--teal-dark) }
+@media (min-width:941px) { #previewManual { padding-inline:15px } }
+@media (min-width:1151px) { .header-actions>button,.header-actions>details>summary { font-size:15px } }
 #save { color:var(--teal);border-color:#6b9390 }
 .description-details,.header-office-actions,.step-menu { position:relative }
 .description-popover,.header-office-menu,.step-controls {
@@ -92,11 +102,23 @@ textarea:focus,input:focus { border-color:var(--teal);box-shadow:0 0 0 3px #d3ed
 .layout>nav { grid-column:1;border-right:1px solid var(--border) }
 .section-heading { display:flex;flex:none;align-items:center;gap:6px;min-height:66px;padding:12px 18px 8px 22px }
 .section-heading h2 { margin-right:auto;white-space:nowrap }
-#stepCount { font-size:13px;margin-left:4px;color:var(--muted);font-weight:550 }
+#stepNavigation .section-heading { padding-inline:18px 14px;gap:4px }
+#stepCount { display:inline-block;padding:1px 6px;font-size:13px;margin-left:1px;color:#385856;font-weight:650;border-radius:6px;background:#e9f2f1;font-variant-numeric:tabular-nums }
+#findSteps { color:#325a5b }
+#findSteps span { display:none }
+@media (min-width:1280px), (min-width:360px) and (max-width:768px) {
+  #findSteps { width:auto;gap:5px;padding-inline:9px }
+  #findSteps span { display:inline }
+}
+@media (min-width:769px) and (max-width:940px) {
+  #stepNavigation .section-heading { padding-inline:11px 7px;gap:2px }
+  #stepNavigation h2 { font-size:15px }
+  #stepCount { font-size:12px;padding-inline:4px }
+}
 #addStep { width:44px;height:44px;padding:0;background:var(--soft);color:var(--teal);border:none }
 #addStep:hover:enabled { background:#d1eee2 }
 .panel-close,.mobile-actions,.step-heading .inline-tools { display:none }
-.review-progress { padding:0 20px 18px }
+.review-progress { padding:0 18px 12px }
 #quickCopy { margin-top:12px;width:100%;gap:8px;font-size:14px }
 #quickCopy:not([hidden]) + #organizeSteps { margin-top:4px;background:transparent;border-color:transparent }
 #quickCopy:not([hidden]) + #organizeSteps:hover { background:var(--soft) }
@@ -197,17 +219,25 @@ textarea:focus,input:focus { border-color:var(--teal);box-shadow:0 0 0 3px #d3ed
 #zoomViewport:active { cursor:grabbing }
 #zoomCanvas { margin:auto;max-width:none;max-height:none;display:block;user-select:none }
 .review-progress>div:first-child { display:flex;align-items:center;justify-content:space-between;min-height:44px;gap:4px }
-#reviewCount { font-size:13px;font-weight:600;color:var(--muted) }
+#reviewCount { font-size:13px;font-weight:600;color:#405558 }
+.review-progress[data-complete=true] #reviewCount { color:var(--teal-dark) }
+.review-progress[data-complete=true]>div:first-child::after { content:"確認完了";font-size:12px;color:var(--teal);font-weight:700 }
+.review-progress[data-complete=true] #reviewProgress::-webkit-progress-value { background:#0d7b69 }
 #jumpReview { margin-right:-5px }
 #reviewProgress { appearance:none;display:block;width:100%;height:5px;overflow:hidden;border-radius:9px;border:0;accent-color:var(--teal);background:#e9eeee }
 #reviewProgress::-webkit-progress-bar { background:#e9eeee }
 #reviewProgress::-webkit-progress-value { background:var(--teal);border-radius:9px;transition:width .18s ease-out }
-#steps { list-style:none;padding:6px 12px;margin:0;overflow:auto;overscroll-behavior:contain;flex:1;scroll-padding:10px;scrollbar-width:thin }
+#steps { list-style:none;padding:8px 10px;margin:0;overflow:auto;overscroll-behavior:contain;flex:1;scroll-padding:10px;scrollbar-width:thin;overflow-anchor:none }
 #steps li+li { margin-top:4px }
 /* Anchor the offscreen status to its own row, inside the rail's scroll area. */
 #steps button { position:relative;display:grid;grid-template-columns:30px minmax(0,1fr) 17px;gap:10px;align-items:center;min-height:56px;width:100%;color:var(--ink);background:transparent;text-align:left;padding:10px 9px;border:1px solid transparent;font-weight:500 }
 #steps button:hover { background:#f2f7f7 }
-#steps button[aria-current=step] { background:#e5f6ef;color:#054d4a;font-weight:700;border-color:#c6e8dd }
+#steps button[aria-current=step] { background:#e5f5ef;color:#064743;font-weight:700;border-color:#abd6ca;box-shadow:inset 3px 0 var(--teal) }
+#steps button:focus-visible { outline-offset:1px }
+#steps button[aria-current=step]:hover { background:#daf1e9 }
+#steps button { transition:background-color .14s,border-color .14s,box-shadow .14s }
+.step-indicator .just-reviewed { animation:check-in .17s ease-out }
+@keyframes check-in { from { opacity:.4;transform:scale(.65) } to { opacity:1;transform:scale(1) } }
 .step-number { display:grid;place-items:center;font-weight:650;width:30px;height:30px;color:var(--muted);background:var(--paper);font-size:13px;border-radius:50% }
 [aria-current=step] .step-number { color:white;background:var(--teal) }
 .step-name { font-size:14px;line-height:1.55;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere }
@@ -218,13 +248,28 @@ textarea:focus,input:focus { border-color:var(--teal);box-shadow:0 0 0 3px #d3ed
 .nav-footer { padding:9px 13px 14px;border-top:1px solid var(--border) }
 .history-actions { display:grid;grid-template-columns:1fr 1fr;gap:4px }
 .history-actions button { font-size:13px;padding:6px;white-space:nowrap }
-.nav-footer .hint { text-align:center;font-size:12px }
+.nav-footer .hint { display:flex;justify-content:center;flex-wrap:wrap;gap:0 10px;font-size:12px }
+#stepKeys span { white-space:nowrap }
+@media (min-width:769px) and (max-width:1150px) { #stepKeys span:first-child { display:none } }
+.editor-shortcuts { display:none }
+@media (min-width:941px) and (min-height:560px) and (pointer:fine) {
+  main:not(:has(.image-editor-dialog[open])) #status:empty { display:none }
+  main:not(:has(.image-editor-dialog[open])) #status:empty + .editor-shortcuts {
+    display:flex;flex:none;align-items:center;justify-content:center;gap:26px;font-size:12px;color:var(--muted);
+    border-top:1px solid var(--border);min-height:28px;background:white
+  }
+  .editor-shortcuts kbd { font:inherit;font-weight:600;line-height:1;padding:0 3px;border:1px solid var(--border);border-radius:4px;background:var(--paper) }
+}
 #workSurface { grid-column:2;grid-row:1;overflow:auto;min-width:0;padding:14px clamp(16px,2vw,38px) 24px;scroll-padding:18px }
 #detail { max-width:1200px;margin:auto }
 .step-article { min-width:0;animation:step-in .15s ease-out }
 .step-heading { display:flex;align-items:center;gap:6px;margin-bottom:12px }
 .step-heading button,.step-menu summary { width:44px;padding:0 }
-.step-heading h3 { font-weight:700;font-size:15px;line-height:1.5;letter-spacing:.02em }
+.step-heading h3 { font-weight:700;font-size:15px;line-height:1.5;letter-spacing:.02em;border-radius:5px;white-space:nowrap }
+.step-heading>.prev-step,.step-heading>.next-step { border-radius:50% }
+.step-heading>.prev-step:enabled,.step-heading>.next-step:enabled { background:white;color:var(--teal-dark);border:1px solid #b8cbcb }
+.step-heading>.prev-step:enabled:hover,.step-heading>.next-step:enabled:hover { background:var(--soft);border-color:var(--teal) }
+@media (min-width:941px) { .step-heading h3 { font-size:16px;margin-inline:4px } }
 .step-menu { margin-left:auto }
 .step-menu summary .ui-icon { stroke-width:3.8;width:23px;height:23px }
 .step-controls { width:184px;gap:2px;padding:6px;max-height:calc(100dvh - 166px) }
@@ -249,6 +294,19 @@ textarea:focus,input:focus { border-color:var(--teal);box-shadow:0 0 0 3px #d3ed
 .image-action-row { margin:7px 0;min-height:44px }
 .image-action-row button { font-size:13px }
 .image-action-row .image-edit-button { font-size:14px;color:var(--teal);padding:7px 8px }
+.image-action-row .inspect-image {
+  gap:6px;min-width:44px;min-height:44px;padding:7px 8px;color:var(--teal-dark);font-size:14px
+}
+.image-action-row .inspect-image:disabled { color:var(--muted) }
+.image-action-row .inspect-image:hover:enabled { background:var(--soft) }
+@media (max-width:940px), (min-width:1151px) and (max-width:1250px) {
+  .image-action-row .inspect-image span { display:none }
+}
+@media (max-width:420px) {
+  .image-action-row .image-edit-button { gap:4px;padding:4px;font-size:13px }
+  .image-action-row .image-edit-button .ui-icon { display:none }
+  .image-action-row .inspect-image { padding-inline:3px }
+}
 .image-status { font-size:13px;color:var(--muted);display:flex;align-items:center;gap:6px }
 .image-status[data-state=failed],.image-status[data-state=review] { color:var(--warning) }
 .image-status[data-state=review]::before { content:"";height:7px;width:7px;border-radius:50%;background:#d79122 }
@@ -284,6 +342,12 @@ details[open].advanced-actions>summary::after,details[open].advanced-tools>summa
 .tool-section button { justify-content:flex-start }
 .tool-section .quiet { color:var(--ink);gap:11px;font-size:14px;padding:8px 4px }
 .tool-section .quiet .ui-icon { color:var(--teal) }
+.quick-tools button { background:#f3f8f7;border-color:#dbe8e6 }
+.quick-tools .ui-icon { color:#08645f }
+.quick-tools button:hover:enabled { background:var(--soft);border-color:#83bfb4 }
+#privacySummary { font-size:13.5px;line-height:1.75 }
+#privacyDetail:not([hidden]) { animation:reveal .14s ease-out }
+#contextTools .section-heading h2 { letter-spacing:.02em }
 #privacySummary { margin-top:8px }
 #privacyDetail { padding:10px 12px;border-radius:8px;background:var(--paper) }
 .replacement-list { padding-left:18px;overflow-wrap:anywhere }
@@ -578,10 +642,33 @@ dialog::backdrop { background:#172d3666 }
   #previewLogo { max-width:75px }
 }
 @media (max-width:480px) {
-  #cloudSaveState { display:none }
+  .editor-header:not(:has(#retrySave:not([hidden]))) {
+    display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto;gap:2px 5px;
+    min-height:76px;padding-block:5px
+  }
+  .editor-header .header-fields { display:contents }
+  .editor-header .header-actions { grid-area:1/2 }
+  .editor-header .save-feedback { grid-area:2/1/3/-1;gap:10px;font-size:12px }
+  #cloudSaveState { padding-left:9px }
+  .editor-header:has(#retrySave:not([hidden])) #cloudSaveState { display:none }
   #save { background:var(--soft);border-color:transparent }
   #save[title="クラウドへ更新"] { background:#eaf8fb }
   #readerPosition { font-size:12px }
+}
+@media (max-width:520px) and (min-height:540px) {
+  /* Put the title on its own line to distinguish similar manuals. */
+  .editor-header:not(:has(#retrySave:not([hidden]))) {
+    display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 4px;padding-block:5px
+  }
+  .editor-header:has(#retrySave[hidden]) .header-fields { display:contents }
+  .editor-header:has(#retrySave[hidden]) #title { grid-area:1/1/2/-1 }
+  .editor-header:has(#retrySave[hidden]) .header-actions { grid-area:2/2 }
+  .editor-header:has(#retrySave[hidden]) .save-feedback {
+    grid-area:2/1;display:grid;justify-items:start;grid-template-columns:minmax(0,1fr);gap:1px;font-size:12px
+  }
+  #cloudSaveState { border:0;padding-left:0;white-space:normal;overflow-wrap:anywhere;line-height:1.35 }
+  #saveState { white-space:normal }
+  .description-popover,.header-office-menu { top:96px;max-height:calc(100dvh - 112px) }
 }
 @media (max-width:360px) {
   .zoom-controls button:last-child { display:none }
@@ -606,8 +693,12 @@ dialog::backdrop { background:#172d3666 }
 @media (forced-colors:active) {
   #steps button[aria-current=step],#readerToc button[aria-current] { outline:2px solid Highlight;outline-offset:-2px }
   button,summary { border:1px solid ButtonText }
+  #steps button:focus-visible { outline:3px solid Highlight;outline-offset:1px }
+  #steps button[aria-current=step] .step-number { background:Highlight;color:HighlightText;forced-color-adjust:none }
 }
 #quickCopy { display:grid;grid-template-columns:auto auto;gap:2px 8px;padding:7px 6px }
+#quickCopy:enabled { color:var(--teal-dark);background:var(--soft);border-color:#72a7a0;text-align:left }
+#quickCopy:enabled:hover { background:#d1eee2;border-color:var(--teal) }
 #quickCopy .ui-icon { grid-row:1/3 }
 #quickCopy small,#quickCopyCompact small { font-size:12px;font-weight:500 }
 #quickCopy small strong,#quickCopyCompact small strong { display:block;line-height:1.55;font-weight:700 }

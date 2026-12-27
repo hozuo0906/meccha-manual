@@ -1,8 +1,11 @@
 import { createManualPreview } from "./manual-preview.js";
 import { createStepCleanup, createDraftCopy } from "./step-cleanup.js";
 import { createWritingReview } from "./writing-review.js";
-import { createReaderZoom } from "./reader-zoom.js";
+import { createReaderZoom, paintReaderImage } from "./reader-zoom.js";
+import { validPracticeRectangles } from "./reader-practice.js";
 import { icon } from "./editor-icons.js";
+import { createStepFinder } from "./step-finder.js";
+import { createStepList } from "./step-list.js";
 import { addStep, deleteStep, moveStep, updateStepInstruction } from "./draft-model.js";
 import { createImageEditor } from "./image-editor.js";
 import { drawScreenshot } from "./image-renderer.js";
@@ -166,6 +169,30 @@ const imageDialog = document.querySelector("#imageEditorDialog");
 const previewButton = document.querySelector("#previewManual");
 const stepNavigation = document.querySelector("#stepNavigation");
 const reviewButton = document.querySelector("#jumpReview");
+function listImageKind(step) {
+  const state = imageStatus(step);
+  if (state === "ready" && !screenshotFor(step)) return "unavailable";
+  return state === "protected" ? "review" : state;
+}
+const stepList = createStepList({
+  list: steps, draft, select: selectStep, reorder: reorderStep, kindOf: listImageKind,
+  labelFor: imageLabel, reveal: revealStepRow
+});
+const refreshStepFinder = createStepFinder({
+  draft, current: () => selectedStepId, kindOf: listImageKind,
+  canOpen: () => !stepNavigation.inert && !imageDialog.open && contextTools.dataset.panelOpen !== "true",
+  choose(stepId) {
+    selectStep(stepId);
+    const heading = detail.querySelector(".step-heading h3");
+    if (heading) {
+      heading.tabIndex = -1;
+      focusInEditor(heading);
+      // Closing a modal restores the previous focus before the new heading.
+      // The rail may still be showing the row that opened the keyboard search.
+      revealStepRow();
+    }
+  }
+});
 const cleanup = createStepCleanup({
   draft, screenshotFor, imageStatus,
   isBusy: () => Boolean(pendingImages.size || imageDialog.open || outputGate.open),
@@ -357,6 +384,7 @@ function updateImageSummary() {
   const progress = document.querySelector("#reviewProgress");
   progress.max = Math.max(total, 1);
   progress.value = reviewed;
+  progress.closest(".review-progress").dataset.complete = String(reviewed === total && total > 0);
   progress.closest(".review-progress").hidden = !total;
   reviewButton.hidden = unresolved.length === 0 || (unresolved.length === 1 && unresolved[0].id === selectedStepId);
   reviewButton.disabled = imageDialog.open;
@@ -373,6 +401,7 @@ function updateImageSummary() {
   draftCopy.refresh();
   writing.refresh();
   updateHistoryButtons();
+  refreshStepFinder();
   if (outputGate.open) renderOutputSummary();
 }
 function button(text, action, className = "secondary") {
@@ -395,6 +424,8 @@ function openPanel(name, trigger) {
 }
 
 function releasePreview(canvas) {
+  const zoom = document.querySelector("#readerZoom");
+  if (zoom.open && zoom.hasAttribute("data-inspecting")) zoom.close();
   previewObserver.unobserve(canvas);
   canvas.__screenshot = null;
   canvas.width = 1;
@@ -438,9 +469,14 @@ async function refreshCloudReference(reference) {
   save.title = label;
   const version = ++cloudStateVersion;
   if (!cloudSaveState) return;
-  if (!draft.cloudRef) { cloudSaveState.textContent = "クラウド未保存"; return; }
+  if (!draft.cloudRef) {
+    cloudSaveState.dataset.state = "local";
+    cloudSaveState.textContent = "クラウド未保存";
+    return;
+  }
   const saved = draft.cloudRef.savedFingerprint === await fingerprintDraft(draft);
   if (version !== cloudStateVersion) return;
+  cloudSaveState.dataset.state = saved ? "synced" : "changed";
   cloudSaveState.textContent = saved ? "クラウドに保存済み" : "クラウド未反映の変更あり";
 }
 
@@ -730,11 +766,14 @@ function hasPendingReplacement(step) {
 
 function syncImageReview(canvas) {
   const area = canvas?.closest(".screenshot-area");
-  const guidance = area?.querySelector("[data-review-guidance]");
-  if (!guidance) return;
+  if (!area) return;
   const step = draft.steps.find((entry) => entry.id === canvas.dataset.stepId);
   if (!step) return;
   const waiting = hasPendingReplacement(step);
+  const inspect = area.querySelector("[data-inspect-image]");
+  if (inspect) inspect.disabled = waiting || canvas.dataset.previewRendered !== "true" || canvas.width < 2 || canvas.height < 2;
+  const guidance = area.querySelector("[data-review-guidance]");
+  if (!guidance) return;
   const message = !waiting ? guidance.dataset.reviewGuidance : pendingImages.has(step.id)
     ? "画像を差し替え中です。保存後に新しい画像を確認してください。"
     : "同じ画像を使う別の手順で差し替え中です。完了後にこの画像を確認してください。";
@@ -746,14 +785,13 @@ function syncImageReview(canvas) {
 
 async function drawPreview(canvas, screenshot) {
   try {
-    const image = new Image(); image.src = screenshot.dataUrl; await image.decode();
+    await paintReaderImage(canvas, screenshot, () => canvas.isConnected);
     if (!canvas.isConnected) return;
-    assertImageDimensions(image.width, image.height);
-    const context = canvas.getContext("2d"); drawScreenshot(context, image, screenshot);
     const step = draft.steps.find((entry) => entry.id === canvas.dataset.stepId);
     if (step && shownReplacements.has(step.id)) {
-      context.save(); context.strokeStyle = "#1768c4"; context.lineWidth = Math.max(2, image.width / 500); context.setLineDash([8, 5]);
-      for (const region of replacementRegions(step)) context.strokeRect(region.x * image.width, region.y * image.height, region.width * image.width, region.height * image.height);
+      const context = canvas.getContext("2d");
+      context.save(); context.strokeStyle = "#1768c4"; context.lineWidth = Math.max(2, canvas.width / 500); context.setLineDash([8, 5]);
+      for (const region of replacementRegions(step)) context.strokeRect(region.x * canvas.width, region.y * canvas.height, region.width * canvas.width, region.height * canvas.height);
       context.restore();
     }
     canvas.style.visibility = "visible"; canvas.dataset.previewRendered = "true";
@@ -850,6 +888,24 @@ function renderScreenshot(step) {
   const badge = document.createElement("span"); badge.className = "image-status"; badge.dataset.state = state === "protected" ? "review" : state; badge.textContent = imageLabel(step); actionRow.append(badge);
   if (visibleImage) {
     const edit = button("画像を編集", () => openImageEditor(step), "image-edit-button quiet"); edit.prepend(icon("edit")); edit.dataset.editorTrigger = screenshot.id; edit.disabled = pendingImages.has(step.id); actionRow.append(edit);
+    const inspectLabel = validPracticeRectangles(screenshot.annotations).length ? "操作箇所を拡大" : "拡大して確認";
+    const inspect = button("", () => {
+      const current = draft.steps.find(item => item.id === selectedStepId);
+      const canvas = area.querySelector(".screenshot-canvas");
+      if (!current || current.id !== step.id || !canvas?.isConnected || canvas.dataset.previewRendered !== "true" ||
+          hasPendingReplacement(current) || screenshotFor(current)?.id !== screenshot.id || document.querySelector("dialog[open]")) return;
+      // Only enlarge the already-composited pixels of this mounted step.
+      openZoom(canvas, current, screenshot, inspect);
+    }, "inspect-image quiet");
+    inspect.dataset.inspectImage = "";
+    inspect.disabled = true;
+    inspect.title = inspectLabel;
+    inspect.setAttribute("aria-label", inspectLabel);
+    inspect.setAttribute("aria-haspopup", "dialog");
+    const caption = document.createElement("span");
+    caption.textContent = inspectLabel;
+    inspect.append(icon("magnify"), caption);
+    actionRow.append(inspect);
     const zoom = document.createElement("div"); zoom.className = "zoom-controls";
     const label = document.createElement("span"); label.textContent = `${Math.round(previewZoom * 100)}%`;
     const updateZoom = (next) => {
@@ -1108,38 +1164,10 @@ matchMedia("(max-width: 768px)").addEventListener("change", placeSuggestions);
 // Arrow keys can move focus to a row before Enter commits the selection.
 new ResizeObserver(() => revealStepRow(steps.querySelector("button:focus"))).observe(steps);
 
-function renderListOnly() {
-  const previous = document.activeElement?.closest("#steps button")?.dataset.stepId;
-  const scrollTop = steps.scrollTop;
-  steps.replaceChildren();
-  for (const step of draft.steps) {
-    const item = document.createElement("li");
-    const select = button("", () => selectStep(step.id)); select.dataset.stepId = step.id;
-    select.setAttribute("aria-controls", "workSurface"); select.setAttribute("aria-current", step.id === selectedStepId ? "step" : "false");
-    const number = document.createElement("span"); number.className = "step-number"; number.textContent = step.order;
-    const name = document.createElement("span"); name.className = "step-name"; name.textContent = step.instruction?.trim().split(/\r?\n/)[0] || "（説明なし）";
-    const state = document.createElement("span"); state.className = "step-image-status"; state.dataset.state = imageStatus(step) === "protected" ? "review" : imageStatus(step); state.textContent = imageLabel(step);
-    select.title = step.instruction || "説明なし";
-    const notice = document.createElement("span");
-    notice.className = "step-indicator";
-    notice.dataset.state = state.dataset.state;
-    notice.setAttribute("aria-hidden", "true");
-    if (["ready", "review"].includes(state.dataset.state)) notice.append(icon(state.dataset.state === "ready" ? "check" : "eye"));
-    else notice.textContent = ({ queued: "…", capturing: "…", none: "T" })[state.dataset.state] || "!";
-    state.classList.add("sr-only");
-    select.append(number, name, state, notice); item.append(select); steps.append(item);
-    select.addEventListener("keydown", (event) => {
-      if (!["ArrowUp", "ArrowDown"].includes(event.key)) return;
-      event.preventDefault();
-      if (event.altKey) { reorderStep(step, event.key === "ArrowUp" ? "up" : "down", true); return; }
-      const index = draft.steps.findIndex((entry) => entry.id === step.id) + (event.key === "ArrowUp" ? -1 : 1);
-      steps.querySelectorAll("button")[Math.max(0, Math.min(draft.steps.length - 1, index))]?.focus();
-    });
-  }
-  steps.scrollTop = scrollTop;
-  if (previous) steps.querySelector(`[data-step-id="${CSS.escape(previous)}"]`)?.focus({ preventScroll: true });
+function renderListOnly(changedId) {
+  stepList.render(selectedStepId, changedId);
   updateImageSummary();
-  revealStepRow();
+  if (!changedId) revealStepRow(steps.querySelector("button:focus"));
 }
 function selectStep(stepId) {
   if (imageDialog.open) { status.textContent = "画像の変更を適用するか、閉じてから手順を移動してください。"; return; }
@@ -1152,12 +1180,17 @@ function selectStep(stepId) {
   workSurface.closest(".layout").scrollTop = 0;
   rememberView();
 }
-async function reorderStep(step, direction, focusList = false) {
+async function reorderStep(stepId, direction, focusList = false) {
   if (imageDialog.open || stepNavigation.inert) return;
-  remember(); moveStep(draft, step.id, direction); selectedStepId = step.id; render();
-  if (focusList) steps.querySelector(`[data-step-id="${CSS.escape(step.id)}"]`)?.focus({ preventScroll: true });
-  else detail.querySelector(".step-menu summary")?.focus({ preventScroll: true });
-  await persist("手順の順序を変更して、この端末に保存しました。");
+  const moved = stepList.moveWithFeedback(stepId, direction, () => {
+    remember();
+    moveStep(draft, stepId, direction);
+    selectedStepId = stepId;
+    render();
+    if (focusList) steps.querySelector('[aria-current="step"]')?.focus({ preventScroll: true });
+    else detail.querySelector(".step-menu summary")?.focus({ preventScroll: true });
+  });
+  if (moved) await persist("手順の順序を変更して、この端末に保存しました。");
 }
 function render() {
   detail.querySelectorAll(".screenshot-canvas").forEach(releasePreview);
@@ -1202,7 +1235,7 @@ function render() {
   const next = adjacent(1, "次の手順", "next");
   const menu = document.createElement("details"); menu.className = "step-menu"; const summary = document.createElement("summary"); summary.append(icon("more")); summary.title = "並べ替え・複製・削除"; summary.setAttribute("aria-label", "手順の操作");
   const controls = document.createElement("div"); controls.className = "step-controls";
-  for (const [text, direction, disabled] of [["前へ移動", "up", step.order === 1], ["後へ移動", "down", step.order === draft.steps.length]]) { const move = button(text, () => reorderStep(step, direction)); move.disabled = disabled; controls.append(move); }
+  for (const [text, direction, disabled] of [["前へ移動", "up", step.order === 1], ["後へ移動", "down", step.order === draft.steps.length]]) { const move = button(text, () => reorderStep(step.id, direction)); move.disabled = disabled; controls.append(move); }
   const duplicate = button("複製", async () => {
     const position = draft.steps.findIndex((entry) => entry.id === step.id);
     if (position < 0 || draft.steps.length >= 200 || pendingImages.has(step.id)) return;
@@ -1248,7 +1281,7 @@ function render() {
   instruction.placeholder = "例）カレンダーで予約を選びます。";
   instruction.rows = 2;
   instruction.value = step.instruction; instruction.setAttribute("aria-description", "500文字以内");
-  const updateInstruction = (event) => { if (event.isComposing) return; remember(`instruction:${step.id}`); instruction.value = Array.from(instruction.value).slice(0, 500).join(""); updateStepInstruction(draft, step.id, instruction.value); persist(); renderListOnly(); };
+  const updateInstruction = (event) => { if (event.isComposing) return; remember(`instruction:${step.id}`); instruction.value = Array.from(instruction.value).slice(0, 500).join(""); updateStepInstruction(draft, step.id, instruction.value); persist(); renderListOnly(step.id); };
   instruction.addEventListener("input", updateInstruction); instruction.addEventListener("compositionend", updateInstruction);
   instruction.addEventListener("blur", () => { historyGroup = null; });
   label.append(instruction); article.append(label); const uploadDetails=article.querySelector(".image-file-actions");if(uploadDetails)article.append(uploadDetails); detail.append(article); updateContextTools(step); applyBranding();
@@ -1282,7 +1315,7 @@ document.addEventListener("keydown", (event) => {
   }
   if (panelTrigger && event.key === "Tab") {
     const open = document.querySelector("[data-panel-open]");
-    const buttons = [...open.querySelectorAll("button:not(:disabled), summary")].filter((node) => node.getClientRects().length);
+    const buttons = [...open.querySelectorAll('button:not(:disabled, [tabindex="-1"]), summary')].filter((node) => node.getClientRects().length);
     const start = buttons[0], end = buttons.at(-1);
     if (event.shiftKey && document.activeElement === start) { event.preventDefault(); end?.focus(); }
     if (!event.shiftKey && document.activeElement === end) { event.preventDefault(); start?.focus(); }
