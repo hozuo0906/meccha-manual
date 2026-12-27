@@ -7,6 +7,11 @@ body{background:#f2f6f7;color:#183039}main{border:1px solid #d7e2e5;border-top:4
 .save-summary{width:100%;padding:20px;border:1px solid #cde3e2;border-radius:12px;background:#f3f9f8}.save-summary h2{margin:0 0 12px;font-size:18px}.save-summary p{margin:8px 0;overflow-wrap:anywhere}.save-summary-actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:16px}[hidden]{display:none!important}
 
 .notice.warning{background:#fff8e8;border-color:#ddc48c;color:#6b4f00}.onboarding-retry{background:#fff;color:#183039;border:1px solid #789099}.onboarding-retry:hover{background:#edf4f4}
+#onboarding[data-completed] :is(.prep,.intro,.boundary,.flow,.status-label,.action-note){display:none}
+#onboarding[data-completed] .actions{padding-top:10px;gap:20px}
+#onboarding[data-completed] button{width:min(100%,340px)}
+@media(prefers-reduced-motion:no-preference){#onboarding[data-completed] .actions{animation:save-in .2s ease-out}}
+@keyframes save-in{from{opacity:.6;transform:translateY(4px)}to{opacity:1;transform:none}}
 `;
 
 export const ONBOARDING_JS = `(() => {
@@ -63,6 +68,7 @@ export const ONBOARDING_JS = `(() => {
   const fragmentRequestedOfficeFormat = requestedOfficeFormatValues.length === 0 ? fragmentOfficeFormat : requestedOfficeFormatValues.length === 1 ? requestedOfficeFormatValues[0] : null;
   history.replaceState(null, "", location.pathname + location.search);
   let hashNavigationPending = false;
+  function navigationChanged() { return hashNavigationPending || Boolean(location.hash); }
   function message(text, kind = "") { status.textContent = text; status.className = ("notice " + kind).trim(); }
   if (fragmentRequestedAction === "office" && validOfficeFormat(fragmentRequestedOfficeFormat)) {
     document.querySelector("h1")?.replaceChildren((fragmentRequestedOfficeFormat === "docx" ? "Word" : "PowerPoint") + " ファイルの作成");
@@ -271,7 +277,7 @@ export const ONBOARDING_JS = `(() => {
     return true;
   }
   function currentOperation() {
-    if (hashNavigationPending || location.hash.length > 0) return null;
+    if (navigationChanged()) return null;
     const context = hasFragment ? initializeCapturedContext() : initializeActiveContext();
     if (!context || (context.state !== "active" && context.state !== "recovery-probe" && !(context.state === "recovery" && hasRecoveryIdentity(context)))) return null;
     if (context.state === "recovery-probe") return context;
@@ -391,6 +397,7 @@ export const ONBOARDING_JS = `(() => {
     return text;
   }
   async function extensionMessage(extensionId, type, context, extra = {}) {
+    if (navigationChanged()) throw new Error("CLAIM_RESULT_INVALID");
     if (!validExtensionId(extensionId) || !context?.handoffId || !context?.operationId) throw new Error("EXTENSION_HANDOFF_REQUIRED");
     if (needsLaunch(context) && !validLaunchId(context.launchId)) throw new Error("EXTENSION_HANDOFF_REQUIRED");
     if (!globalThis.chrome?.runtime?.sendMessage) throw new Error("EXTENSION_MESSAGE_UNAVAILABLE");
@@ -481,7 +488,7 @@ export const ONBOARDING_JS = `(() => {
     return saved.state.entries.find((entry) => entry.handoffId === context.handoffId && entry.operationId === context.operationId) || null;
   }
   function ensureFinalizeWriteAllowed(context) {
-    if (context?.resultOnly) throw new Error("CLAIM_RESULT_INVALID");
+    if (navigationChanged() || context?.resultOnly) throw new Error("CLAIM_RESULT_INVALID");
     if (context?.state === "active" && operationFresh(context)) return;
     expireCapturedContext(context || {});
     throw new Error("保存準備の期限が切れました。元の下書きはこの端末に保持しています。新しい保存は開始していません。");
@@ -505,24 +512,38 @@ export const ONBOARDING_JS = `(() => {
     });
     return { title: String(prepared.draft.title || ""), description: String(prepared.draft.description || ""), steps };
   }
+  function canRedisplayReceipt(context) {
+    if (hasFragment || !context || context.resultOnly || context.claimStatus !== "completed" || !operationFresh(context)) return false;
+    if (context.outputAction === "office" || context.requestedAction === "office") {
+      if (context.outputAction !== "office" || context.requestedAction !== "office" || context.officeFormat !== context.requestedOfficeFormat ||
+          !validExtensionId(context.extensionId) || !validLaunchId(context.launchId)) return false;
+    }
+    try { confirmedClaimReference(context, context.manualId, context.cloudRef); return true; } catch { return false; }
+  }
   function showClaimSuccess(context, manualId) {
     const isOffice = (context?.requestedAction || context?.outputAction) === "office";
     const isShare = (context?.requestedAction || context?.outputAction) === "share";
+    const purpose = isOffice ? (context.officeFormat === "docx" ? "Word 出力" : "PowerPoint 出力")
+      : isShare ? "共有の準備" : context.outputAction === "export_pdf" ? "PDF 出力" : "ワークスペース";
+    root.dataset.completed = "true";
+    document.title = "保存完了 | めっちゃマニュアル";
+    root.querySelector?.(".eyebrow")?.replaceChildren(purpose);
+    root.querySelector?.("h1")?.replaceChildren("手順書を保存しました");
+    button.removeEventListener("click", bootstrap);
     if (context.outputAction === "export_pdf") {
-      message("手順書は保存済みです。一覧から内容を確認して「PDF・印刷プレビュー」を開いてください。", "success");
-      button.removeEventListener("click", bootstrap);
+      message("一覧から内容を確認して「PDF・印刷プレビュー」を開いてください。", "success");
       setButton("手順書の一覧を開く");
       button.onclick = () => { location.href = "/manuals"; };
       return true;
     }
     if (isOffice) {
-      message("手順書を保存しました。ダウンロード一覧に" + (context.officeFormat === "docx" ? "Word" : "PowerPoint") + "ファイルがない場合は「編集画面を開く」を押して、作成結果を確認してください。", "success");
-      button.removeEventListener("click", bootstrap);
+      message("ブラウザのダウンロード一覧にファイルがない場合は「編集画面を開く」を押して、作成結果を確認してください。", "success");
       setButton("編集画面を開く", false);
       button.onclick = async () => {
         button.disabled = true;
         try {
-          const reply = await chrome.runtime.sendMessage(fragmentExtensionId, { schema: claimSchema(context), type: "handoff.office-return", handoffId: context.handoffId, launchId: context.launchId, officeFormat: context.officeFormat });
+          if (navigationChanged() || !validExtensionId(extensionIdFor(context))) throw new Error("OFFICE_RETURN_REJECTED");
+          const reply = await chrome.runtime.sendMessage(extensionIdFor(context), { schema: claimSchema(context), type: "handoff.office-return", handoffId: context.handoffId, launchId: context.launchId, officeFormat: context.officeFormat });
           if (!reply?.ok) throw new Error("OFFICE_RETURN_REJECTED");
           message("編集画面を開きました。Officeファイルの作成結果を確認できます。", "success");
         } catch {
@@ -532,11 +553,18 @@ export const ONBOARDING_JS = `(() => {
       };
       return Boolean(manualId);
     }
-    message("手順書をワークスペースに保存しました。保存した手順書を開きます。", "success");
-    button.removeEventListener("click", bootstrap);
-    if (isShare) message("共有用の手順書をワークスペースに保存しました。まだ共有されていません。共有設定で公開範囲と期限を確認できます。", "success");
+    message(isShare ? "この保存操作では共有リンクを発行していません。現在の共有状況や公開範囲は共有設定で確認できます。"
+      : "保存した手順書を開いて、続きから編集できます。", "success");
     setButton(isShare ? "共有設定を開く" : "保存した手順書を開く");
-    button.onclick = () => { location.href = isShare ? "/manuals?shareManualId=" + encodeURIComponent(manualId) : "/manuals"; };
+    button.onclick = () => {
+      if (navigationChanged()) return;
+      if (isShare) { location.href = "/manuals?shareManualId=" + encodeURIComponent(manualId); return; }
+      const saved = readSaved();
+      const entry = saved.state && metadataFor(saved.state);
+      const sameSave = entry && entry.handoffId === context.handoffId && entry.operationId === context.operationId &&
+        entry.claimStatus === "completed" && entry.manualId === manualId && entry.cloudRef?.manualId === manualId;
+      location.href = sameSave ? "/manuals#saved" : "/manuals";
+    };
     return Boolean(manualId);
   }
   function confirmedPdfReference(context, manualId, ref) {
@@ -560,7 +588,7 @@ export const ONBOARDING_JS = `(() => {
     const saved = readSaved();
     const entry = saved.state && metadataFor(saved.state);
     if (!entry || entry.handoffId !== context.handoffId || entry.operationId !== context.operationId ||
-        entry.claimStatus !== "completed" || !operationFresh(entry) || hashNavigationPending || location.hash ||
+        entry.claimStatus !== "completed" || !operationFresh(entry) || navigationChanged() ||
         typeof entry.pdfImageMap !== "string" || !/^[01]{1,200}$/.test(entry.pdfImageMap)) return showClaimSuccess(context, manualId);
     confirmedPdfReference(context, manualId, entry.cloudRef);
     // Consume this short-lived marker on the next navigation only. A completed
@@ -573,6 +601,7 @@ export const ONBOARDING_JS = `(() => {
     return true;
   }
   async function completePending(context, extensionId, manualId, confirmedCloudRef = null) {
+    if (navigationChanged()) return false;
     if (typeof manualId !== "string" || !manualId) throw new Error("CLAIM_RESULT_INVALID");
     const pdf = context.outputAction === "export_pdf";
     if (pdf) confirmedCloudRef = confirmedPdfReference(context, manualId, confirmedCloudRef);
@@ -587,6 +616,7 @@ export const ONBOARDING_JS = `(() => {
     if (!completed?.ok || ((pdf || context.resultOnly) && completed.status !== "completed")) throw new Error("保存完了を拡張機能へ通知できませんでした。元の下書きは保持されています。");
     const completedSaved = saveCloudMetadata({ handoffId: context.handoffId, operationId: context.operationId, claimStatus: "completed", manualId });
     if (!completedSaved) throw new Error("CLOUD_STATE_UNAVAILABLE");
+    if (navigationChanged()) return false;
     if (context.resultOnly) return showCheckedResult();
     return pdf ? resumePdf(context, manualId) : showClaimSuccess(context, manualId);
   }
@@ -616,6 +646,7 @@ export const ONBOARDING_JS = `(() => {
       redirect: "error",
       headers: { Accept: "application/json", "X-Requested-With": "XMLHttpRequest" }
     });
+    if (navigationChanged()) return true;
     if (response.status === 401) {
       message("ログイン後に前回の保存状況を確認します。");
       setButton("ログイン画面を開いています…", true);
@@ -624,7 +655,8 @@ export const ONBOARDING_JS = `(() => {
     }
     let result = null;
     try { result = await response.json(); } catch {}
-    if (context.resultOnly && (hashNavigationPending || location.hash || metadataForContext(context)?.launchId !== context.launchId)) throw new Error("CLAIM_RESULT_INVALID");
+    if (navigationChanged()) return true;
+    if (context.resultOnly && metadataForContext(context)?.launchId !== context.launchId) throw new Error("CLAIM_RESULT_INVALID");
     if (response.status === 403 || response.status === 404) throw new Error("前回と同じアカウントでログインしてから、保存結果を確認してください。");
     if (response.ok && (result?.status === "claimed" || result?.status === "completed") && typeof result.manualId === "string") {
       const verifyReceipt = pendingReceipt || context.resultOnly || context.outputAction === "office";
@@ -695,6 +727,7 @@ export const ONBOARDING_JS = `(() => {
     message("拡張機能から手順書を受け取り、保存の準備をしています。");
     ensureFinalizeWriteAllowed(context);
     const confirmationPrepared = await extensionMessage(extensionId, "handoff.prepare", context);
+    if (navigationChanged()) return false;
     claimManualForWeb(confirmationPrepared);
     if (existing?.draftFingerprint && confirmationPrepared.draftFingerprint !== existing.draftFingerprint) throw new Error("下書きが変更されたため保存を停止しました。拡張機能からもう一度進めてください。");
     if (!await confirmSave(confirmationPrepared, context, bootstrapPayload)) return false;
@@ -704,6 +737,7 @@ export const ONBOARDING_JS = `(() => {
       throw error;
     }
     const prepared = await extensionMessage(extensionId, "handoff.prepare", context);
+    ensureFinalizeWriteAllowed(context);
     if (prepared.draftFingerprint !== confirmationPrepared.draftFingerprint) throw new Error("下書きが変更されたため保存を停止しました。拡張機能からもう一度進めてください。");
     // fingerprint一致で確認済み内容を担保し、転送には再準備したsnapshotを使う。
     const manual = claimManualForWeb(prepared);
@@ -793,6 +827,9 @@ export const ONBOARDING_JS = `(() => {
       ...(manual.branding ? { pdfLogoId: manual.branding.logoId } : {})
     } : {};
     if (!saveCloudMetadata({ handoffId: context.handoffId, operationId, claimIntentId: intent.claimIntentId, claimStatus: "finalize-pending", draftFingerprint: prepared.draftFingerprint, ...pdfLayout })) throw new Error("保存状態を端末に記録できませんでした。元の下書きは保持されています。");
+    // The pending receipt stays recoverable if the next handoff arrived
+    // while the extension was recording the result-check identity.
+    ensureFinalizeWriteAllowed(context);
     const claimUrl = "/api/onboarding/claims/" + encodeURIComponent(intent.claimIntentId);
     const claimResponse = await fetch(claimUrl, {
       method: "POST",
@@ -802,6 +839,7 @@ export const ONBOARDING_JS = `(() => {
       body: JSON.stringify({ operationId, manual, assets: staged })
     });
     let claim = null; try { claim = await claimResponse.json(); } catch {}
+    if (navigationChanged()) return false;
     if (!claimResponse.ok || (claim?.status !== "claimed" && claim?.status !== "completed") || typeof claim.manualId !== "string") {
       throw new Error(claimResponse.status === 409 ? "同じ保存操作の内容が変わったため保存を止めました。元の下書きは拡張機能に残っています。" : "手順書の保存結果を確認できませんでした。同じ操作で再試行してください。");
     }
@@ -832,7 +870,7 @@ export const ONBOARDING_JS = `(() => {
           !["finalize-pending", "completion-pending", "completed", "expired"].includes(reply.status)) throw new Error("CLAIM_RESULT_INVALID");
       if (reply.status === "expired") return showExpiredHandoff();
       const metadata = metadataForContext(context);
-      if (!metadata?.resultOnly || metadata.launchId !== context.launchId || hashNavigationPending || location.hash) throw new Error("CLAIM_RESULT_INVALID");
+      if (!metadata?.resultOnly || metadata.launchId !== context.launchId || navigationChanged()) throw new Error("CLAIM_RESULT_INVALID");
       const result = await reconcileFinalize(context, extensionId, { ...metadata, claimStatus: reply.status === "completed" ? "completion-pending" : reply.status });
       if (result === true) return;
       if (result?.status !== "pending") throw new Error("CLAIM_RESULT_INVALID");
@@ -867,10 +905,12 @@ export const ONBOARDING_JS = `(() => {
       try { await claimDraft(context, { workspaceId: existing.workspaceId || "" }); } catch (error) { message(displayError(error, "保存結果を確認できませんでした。元の下書きは保持しています。"), "error"); setButton(existing.claimStatus === "expired" ? "期限切れ（原本保持）" : "同じ操作で再試行", existing.claimStatus === "expired"); }
       return;
     }
+    if (navigationChanged()) return;
     setButton("準備中…", true); message("認証済みのWebアプリから保存先を準備しています。準備完了後に保存する内容を確認できます。");
     try {
       const response = await fetch("/api/onboarding/bootstrap", { method: "POST", credentials: "same-origin", cache: "no-store", headers: { "Content-Type": "application/json", Accept: "application/json", "X-Requested-With": "XMLHttpRequest" }, body: JSON.stringify({ operationId: id }) });
       let payload = null; try { payload = await response.json(); } catch {}
+      if (navigationChanged()) return;
       if (response.ok && payload?.status === "ready") {
         message("保存先を準備しました。保存する内容を確認します。");
         const readyContext = currentOperation();
@@ -913,6 +953,9 @@ export const ONBOARDING_JS = `(() => {
       message("今の手順書は送信しません。共有や書き出しも行いません。");
       setButton("前回の保存結果を確認する");
       button.addEventListener("click", bootstrap);
+    } else if (canRedisplayReceipt(context)) {
+      // A refresh can restore the completed screen, never the output itself.
+      showClaimSuccess(context, context.manualId);
     } else if (!hasFragment) {
       message(recovery ? "保存状況を確認するには、ボタンを押してください。元の下書きはこの端末に残っています。" : "保存を再開するには、ボタンを押してください。元の下書きはこの端末に残っています。");
       setButton(recovery ? "保存状況を確認する" : "保存を再開する");

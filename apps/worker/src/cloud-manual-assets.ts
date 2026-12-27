@@ -394,7 +394,25 @@ export const CLOUD_MANUAL_JS = `(() => {
   const sampleDetail = editorMode === "sample" ? ${JSON.stringify(MANUAL_SAMPLE_DETAIL)} : null;
   const workspaceId = root?.dataset.workspaceId || "";
   const pdfReturn = location.hash === "#export_pdf";
-  if (pdfReturn) history.replaceState(null, "", location.pathname + location.search);
+  const savedReturn = location.hash === "#saved" && !location.search && location.pathname === "/manuals";
+  if (pdfReturn || savedReturn) history.replaceState(null, "", location.pathname + location.search);
+  function savedManualId() {
+    // An explicit same-tab click can select a visible manual. The fragment
+    // carries no identity and never triggers another save or share.
+    if (!savedReturn || sampleDetail || !workspaceId) return "";
+    try {
+      const state = JSON.parse(sessionStorage.getItem("meccha-manual:onboarding-operation") || "null");
+      if (state?.version !== 2 || !Array.isArray(state.entries) || !/^[A-Za-z0-9_-]{43}$/.test(state.activeHandoffId)) return "";
+      const matches = state.entries.filter(item => item?.handoffId === state.activeHandoffId);
+      if (matches.length !== 1) return "";
+      const entry = matches[0];
+      if (entry.claimStatus !== "completed" || entry.resultOnly || (entry.requestedAction || entry.outputAction) !== "save" ||
+          !["save","share"].includes(entry.outputAction) || entry.cloudRef?.workspaceId !== workspaceId ||
+          (entry.workspaceId && entry.workspaceId !== workspaceId) || entry.manualId !== entry.cloudRef.manualId ||
+          typeof entry.manualId !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(entry.manualId)) return "";
+      return entry.manualId;
+    } catch { return ""; }
+  }
   function consumePdfReturn() {
     if (!pdfReturn) return null;
     try {
@@ -1340,12 +1358,18 @@ export const CLOUD_MANUAL_JS = `(() => {
       list.removeAttribute("aria-busy");
       manuals = Array.isArray(payload.manuals) ? payload.manuals : [];
       if (options.preserveDetail || options.preserveDetailIf?.()) { renderList(); return "preserved"; }
-      selected = openId ? manuals.find((item) => item.id === openId) || selected : selected && manuals.find((item) => item.id === selected.id) || null;
+      if (options.saved) {
+        selected = openId && manuals.find(item => item.id === openId && (item.workspaceId === undefined || item.workspaceId === workspaceId)) || null;
+      } else selected = openId ? manuals.find((item) => item.id === openId) || selected : selected && manuals.find((item) => item.id === selected.id) || null;
       renderList();
       if (selected) {
         const opened = await openManual(selected.id, options);
         if (opened === "preserved" || (options.pdf && opened === "auth-lost")) return opened;
         if (opened !== true) return false;
+      }
+      else if (options.saved) {
+        renderDetail(null);
+        setMessage("保存した手順書が見つかりません。ログイン中のアカウントと一覧を確認してください。", "error");
       }
       else if (!selected) { renderDetail(null); setMessage(manuals.length ? "続きから編集する手順書を選択してください。" : "最初の手順書を、Chrome拡張から作成できます。"); }
       return true;
@@ -1495,6 +1519,7 @@ export const CLOUD_MANUAL_JS = `(() => {
   if (sampleDetail) loadManuals();
   else if (!workspaceId) setMessage("ワークスペースを確認できません。", "error");
   else if (pdfRequest) resumeSavedPdf(pdfRequest);
+  else if (savedReturn) loadManuals(savedManualId(), { saved: true });
   else loadManuals(new URLSearchParams(location.search).get("shareManualId") || "");
 })();`;
 

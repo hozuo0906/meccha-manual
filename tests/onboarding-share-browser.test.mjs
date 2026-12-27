@@ -66,6 +66,66 @@ test("guest share claim returns to manual sharing settings without auto-issuing 
   }
 });
 
+async function verifySavedDestination(page, button, ref, messages) {
+  const { workspaceId, manualId, revisionId, updatedAt, contentVersion } = ref;
+  const manual = { id: manualId, title: "予約の確認", currentDraftRevisionId: revisionId, workspaceId };
+  const other = { ...manual, id: revisionId, title: "別の手順書" };
+  const requests = [];
+  const list = "/api/workspaces/" + workspaceId + "/manuals";
+  let present = true;
+  await page.route("https://manual.test/**", route => {
+    const request = route.request();
+    const { pathname, search } = new URL(request.url());
+    if (request.method() !== "GET" || search) { requests.push("unexpected request"); return route.abort(); }
+    const send = (body, contentType) => route.fulfill({ body, contentType });
+    if (pathname === "/manuals") return send(renderCloudManualsPage({ workspaceId }), "text/html");
+    if (pathname === "/assets/cloud-manual.js") return send(CLOUD_MANUAL_JS, "application/javascript");
+    if (pathname === "/assets/editor-tools.js") return send(EDITOR_TOOLS_JS, "application/javascript");
+    if (pathname === "/assets/cloud-manual.css") return send(CLOUD_MANUAL_CSS, "text/css");
+    if (pathname.startsWith("/s/assets/brand/") || pathname === "/favicon.ico") return route.fulfill({ status: 204 });
+    requests.push(pathname);
+    if (pathname === list) return route.fulfill({ json: { manuals: present ? [other, manual] : [other] } });
+    if (pathname === list + "/" + manualId) return route.fulfill({ json: {
+      manual, draft: { id: revisionId, title: manual.title, updatedAt, contentVersion },
+      steps: [{ id: "example", position: 1, instruction: "予約時刻を確認します。" }], permissions: { canEdit: true }
+    } });
+    return route.fulfill({ json: {} });
+  });
+  const sameTab = page.url().split("/onboarding/")[0] + "/manuals";
+  const before = messages.length;
+  await button.click();
+  await page.locator("#cloud-detail .manual-title").waitFor();
+  assert.equal(await page.locator("#cloud-detail .manual-title").count(), 1, "the clicked manual is already open");
+  assert.equal(await page.locator("#cloud-detail .manual-title").inputValue(), manual.title);
+  assert.equal(page.url(), sameTab);
+  assert.deepEqual(requests.slice(0, 2), [list, list + "/" + manualId]);
+  assert.equal(requests.some(path => path.includes(revisionId) || path === "unexpected request"), false);
+  assert.equal(messages.length, before, "opening the result cannot repeat the transfer");
+
+  for (const scenario of ["reload", "archived", "changed workspace", "incomplete"]) {
+    requests.length = 0;
+    if (scenario === "reload") await page.reload();
+    else {
+      present = scenario !== "archived";
+      await page.evaluate(({ scenario, workspaceId }) => {
+        const key = "meccha-manual:onboarding-operation";
+        const state = JSON.parse(sessionStorage.getItem(key));
+        const entry = state.entries.find(e => e.handoffId === state.activeHandoffId);
+        if (scenario === "changed workspace") entry.cloudRef.workspaceId = entry.cloudRef.revisionId;
+        if (scenario === "incomplete") { entry.cloudRef.workspaceId = workspaceId; entry.claimStatus = "completion-pending"; }
+        sessionStorage.setItem(key, JSON.stringify(state));
+      }, { scenario, workspaceId });
+      await page.goto("about:blank");
+      await page.goto(sameTab + "#saved");
+    }
+    await page.locator("#cloud-list button").first().waitFor();
+    assert.deepEqual(requests, [list], "no automatic detail for " + scenario);
+    if (scenario !== "reload") assert.match(await page.locator("#cloud-message").innerText(), /保存した手順書が見つかりません/);
+    assert.equal(page.url(), sameTab);
+    assert.equal(await page.locator(".manual-title").count(), 0);
+  }
+}
+
 test("pending saves resume the same authenticated status check, including Office in a replacement tab", { timeout: 75_000 }, async (t) => {
   const origin = "https://manual.test", destination = origin + "/onboarding/continue";
   const handoffId = "H".repeat(43), extensionId = "a".repeat(32), launchId = "L".repeat(43);
@@ -100,10 +160,11 @@ test("pending saves resume the same authenticated status check, including Office
         await page.exposeFunction("sendToExtension", (recipient, message) => {
           messages.push(message);
           if (recipient !== extensionId || message.schema !== "meccha-manual/cloud-claim-v" + protocol ||
-              message.handoffId !== handoffId || message.action !== action || message.officeFormat !== officeFormat ||
+              message.handoffId !== handoffId || (message.type !== "handoff.office-return" && message.action !== action) || message.officeFormat !== officeFormat ||
               ((officeFormat || message.type === "handoff.page-ready") && message.launchId !== launchId)) failures.push("wrong handoff");
           switch (message.type) {
             case "handoff.page-ready": return { ok: true, status: "ready", expiresAt, extensionId, draftFingerprint, officeFormat };
+            case "handoff.office-return": return { ok: true };
             case "handoff.recovery": return { ok: true, status, ...identity, expiresAt, ...(status === "completion-pending" && { manualId }) };
             case "handoff.begin": return { ok: true, status: "active", operationId, expiresAt };
             case "handoff.completed": return message.cloudRef?.manualId === manualId
@@ -172,7 +233,38 @@ test("pending saves resume the same authenticated status check, including Office
         for (const [key, value] of Object.entries(identity)) assert.equal(completions()[0][key], value);
         assert.equal(await button.innerText(), officeFormat ? "編集画面を開く" : action === "share" ? "共有設定を開く" : "保存した手順書を開く");
         assert.deepEqual(calls, Array(4 + invalid.length).fill("/api/onboarding/claims/" + claimIntentId + "?operationId=" + operationId));
+        assert.equal(await page.locator("h1").innerText(), "手順書を保存しました");
+        assert.equal(await page.locator(".prep:visible, .flow:visible, .boundary:visible, .intro:visible").count(), 0);
+        if (action === "share") {
+          await page.reload();
+          assert.match(await notice.innerText(), /この保存操作では共有リンクを発行していません/);
+          assert.doesNotMatch(await notice.innerText(), /まだ共有されていません/);
+          assert.equal(await button.innerText(), "共有設定を開く");
+          assert.equal(calls.length, 4 + invalid.length);
+        }
         assert.deepEqual(failures, []);
+        if (action === "save") {
+          if (protocol === 2) await page.reload();
+          assert.equal(await button.innerText(), "保存した手順書を開く");
+          assert.equal(calls.length, 4 + invalid.length);
+          await verifySavedDestination(page, button, cloudRef, messages);
+        }
+        if (officeFormat) {
+          if (webReceipt) {
+            await page.reload();
+            assert.equal(page.url(), destination);
+            assert.equal(await button.innerText(), "編集画面を開く");
+            assert.equal(await page.locator("h1").innerText(), "手順書を保存しました");
+            assert.equal(await page.locator(".eyebrow").innerText(), "PowerPoint 出力");
+            assert.match(await notice.innerText(), /ダウンロード一覧/);
+          }
+          const before = messages.length;
+          await button.click();
+          await notice.filter({ hasText: "編集画面を開きました" }).waitFor();
+          assert.deepEqual(failures, [], "return to the original extension after the URL has been cleared");
+          assert.deepEqual(messages.slice(before).map(message => message.type), ["handoff.office-return"]);
+          assert.equal(calls.length, 4 + invalid.length);
+        }
       } finally { await page.close(); }
     });
   } finally { await browser.close(); }
