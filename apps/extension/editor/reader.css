@@ -166,6 +166,14 @@
     grid-column:1;grid-row:3;margin:0;justify-self:start
   }
 }
+.reader-target .reader-slice {
+  position:absolute;top:-7px;height:6px;box-sizing:border-box;pointer-events:none;
+  background:#ffda69;border:1px solid #053b42;box-shadow:0 0 0 1px white;border-radius:6px;
+}
+.reader-target [data-below] .reader-slice { top:calc(100% + 1px) }
+@media (prefers-reduced-motion:no-preference) and (forced-colors:none) {
+  .reader-target .reader-slice { transition:left 160ms ease-out,right 160ms ease-out }
+}
 @media (prefers-reduced-motion:reduce) {
   #practiceProgress::-webkit-progress-value { transition:none }
 }
@@ -173,5 +181,6 @@
   #manualPreview .reader-detail-action, #manualPreview .reader-view-switch, #practiceCount { border:1px solid ButtonText }
   #readerToc button[data-practiced]::after { border-color:Highlight }
   #practiceProgress { appearance:auto }
+  .reader-target .reader-slice { background:Highlight;border-color:Canvas;forced-color-adjust:none }
   #manualPreview .reader-target span { outline:4px double Highlight;outline-offset:2px }
 }

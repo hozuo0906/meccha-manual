@@ -27,6 +27,12 @@ export function readerDetailBounds(width, height, target, { practice = false } =
     const center = Math.round(target.x * width + (markedWidth - w) / 2);
     const right = Math.min(width - w, Math.ceil((target.x + target.width) * width) + margin - w);
     const views = [{ x, name: "左側" }, { x: center, name: "中央" }, { x: right, name: "右側" }];
+    // Locate the painted slice relative to the outlined field. The shared
+    // viewer can downscale the main image independently of the detail.
+    for (const view of views) {
+      view.start = Math.max(0, (view.x - target.x * width) / markedWidth);
+      view.end = Math.min(1, (view.x + w - target.x * width) / markedWidth);
+    }
     return { x, y, w, h, views };
   }
   const w = Math.max(190, Math.ceil(target.width * width + 44));
@@ -75,12 +81,25 @@ export function placePracticeTarget(canvas, rect, label, advance) {
     };
     axis("left", "width", width, canvas.width, rect.x, rect.width);
     axis("top", "height", height, canvas.height, rect.y, rect.height);
+    // Keep the locator outside the target, even at the top of the image.
+    outline.toggleAttribute("data-below", (height - canvas.height * scale) / 2 + rect.y * canvas.height * scale < 8);
   }
   const resize = new ResizeObserver(align);
   resize.observe(canvas);
   align();
   return {
     canvas, hit,
+    showView(view) {
+      if (!view) {
+        outline.replaceChildren();
+        return;
+      }
+      const mark = outline.firstElementChild || document.createElement("i");
+      mark.className = "reader-slice";
+      mark.style.left = view.start * 100 + "%";
+      mark.style.right = (1 - view.end) * 100 + "%";
+      if (!mark.parentElement) outline.append(mark);
+    },
     remove() {
       resize.disconnect();
       hit.remove();

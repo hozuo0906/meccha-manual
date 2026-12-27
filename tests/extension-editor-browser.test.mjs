@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { resolve, sep } from "node:path";
 import test from "node:test";
-import { chromium } from "./support/test-browser.mjs";
+import { assertControlBoundary, chromium } from "./support/test-browser.mjs";
 
 const extensionRoot = resolve(fileURLToPath(new URL("../apps/extension/", import.meta.url)));
 
@@ -173,6 +173,52 @@ async function withLocalReader(count, run) {
     server.close();
   }
 }
+
+test("visible editor commands stay in the spoken name when the header contracts or the destination changes", { timeout: 30_000 }, async () => {
+  await withLocalReader(2, async (page, id) => {
+    const name = async (selector, expected) => {
+      const control = page.locator(selector);
+      await control.waitFor();
+      const text = await control.evaluate(node => {
+        const after = getComputedStyle(node, "::after").content;
+        return after.startsWith('"') ? JSON.parse(after) : node.innerText.trim();
+      });
+      assert.equal(text, expected, selector);
+      assert.ok((await control.ariaSnapshot()).includes(text), selector + " exposes " + text);
+    };
+    const settings = ".description-details > summary", files = ".header-office-actions > summary";
+    await name("#findSteps", "検索");
+    await name(settings, "設定");
+    await name(files, "書き出す");
+    await name("#previewManual", "プレビュー");
+    await name("#save", "クラウドに保存");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await name(settings, "設定");
+    await name(files, "出力");
+    await name("#previewManual", "読む");
+    await name("#save", "保存");
+    await page.locator("#previewManual").click();
+    await name("#readerPrev", "前へ");
+    await name("#readerNext", "次へ");
+    await page.locator("#readerNext").click();
+    await name("#readerPrev", "前へ");
+    await page.locator("#backToEdit").click();
+    await page.locator("#save").click();
+    await name("#cancelOutput", "閉じる");
+    await page.locator("#cancelOutput").click();
+    await page.evaluate(async key => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      const draft = await draftStore.get(key);
+      draft.cloudRef = { manualId: "manual", workspaceId: "space", revisionId: "v1", updatedAt: draft.updatedAt };
+      await draftStore.put(draft);
+    }, id);
+    await page.reload();
+    await page.locator("#cloudSaveState[data-state=changed]").waitFor();
+    await name("#save", "更新");
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await name("#save", "クラウドへ更新");
+  });
+});
 
 test("step finder searches the current draft without accepting IME input or saving the query", { timeout: 45_000 }, async () => {
   await withLocalReader(20, async (page, id) => {
@@ -508,6 +554,7 @@ test("guided copy previews the shorter manual and only rewrites selected templat
       const size = width + "×" + height;
       assert.equal(await entry.evaluate(hittable), true, size + " offers a shorter draft before image review");
       assert.match(await entry.textContent(), /元の9手順は残ります/);
+      await assertControlBoundary(entry);
       await entry.press("Enter");
       if (width === 640) {
         await page.evaluate(() => new Promise((resolve) => {
@@ -1653,6 +1700,7 @@ test("return from image and wording review to the chosen output without sending 
     await assertFocus("#resumeOutput");
     assert.equal(await gate.count(), 0);
     assert.match(await resume.textContent(), /共有内容の確認に戻る/);
+    await assertControlBoundary(resume);
     await resume.press("Enter");
     await gate.waitFor();
     assert.equal(await page.locator("#outputIssues button").count(), 0);
@@ -1906,8 +1954,12 @@ test("preview practice follows the painted rectangles across sizes, keeps masks 
     await page.locator("#readerToc button").last().click();
     await target.press("Enter");
     assert.equal(await button.getAttribute("aria-label"), "閲覧に戻る");
+    assert.match(await page.locator("#practiceNotice").innerText(), /閲覧に戻る.*中断.*編集でリセット/);
     await button.click();
     assert.equal(await button.getAttribute("aria-label"), "練習を再開");
+    for (const id of ["backToEdit", "editFromPreview"]) {
+      assert.match(await page.locator("#" + id).getAttribute("aria-description"), /最初から/);
+    }
     await page.locator("#readerToc button").first().click();
     await button.click();
     await where(3);

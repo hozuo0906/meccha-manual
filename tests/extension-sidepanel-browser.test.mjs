@@ -610,6 +610,7 @@ test("long local draft lists keep the committed Japanese search and the focused 
       panelFixture.state = { phase: null };
     });
     const search = page.locator("#draftSearch");
+    assert.ok((await search.getAttribute("aria-label")).includes(await search.getAttribute("placeholder")));
     const shown = page.locator("#drafts article:not([hidden])");
     await page.locator("#jumpDrafts").click();
     assert.equal(await page.locator("#draftSearch:focus").count(), 1);

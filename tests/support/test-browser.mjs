@@ -22,6 +22,33 @@ export const chromium = new Proxy(playwrightChromium, {
 // Test the drawn boundaries against both adjacent opaque surfaces, and
 // match the printed action with the label exposed for voice input.
 export async function assertPracticeControl(locator) {
+  const state = await locator.evaluate(node => ({
+    visible: node.innerText.replace(/\s/g, ""), label: node.getAttribute("aria-label")
+  }));
+  assert.ok(state.visible && state.label?.replace(/\s/g, "").includes(state.visible), JSON.stringify(state));
+  await assertControlBoundary(locator);
+}
+
+// Both readers use the same normalized field even when the picture is
+// downsampled. Check the moving locator against the actual painted outline.
+export async function assertPracticeSlice(target, alignment) {
+  const slice = await target.locator(".reader-slice").evaluate(el => {
+    const box = el.getBoundingClientRect(), parent = el.parentElement.getBoundingClientRect();
+    return {
+      visible: box.width > 0 && box.height > 0 && box.width < parent.width,
+      outside: box.bottom <= parent.top || box.top >= parent.bottom,
+      pointer: getComputedStyle(el).pointerEvents, duration: getComputedStyle(el).transitionDuration,
+      start: box.left - parent.left, end: parent.right - box.right
+    };
+  });
+  assert.equal(slice.duration, "0s", "reduced motion places the marker immediately");
+  assert.ok(slice.visible && slice.outside && slice.pointer === "none", JSON.stringify(slice));
+  assert.ok(slice.start >= -1 && slice.end >= -1);
+  const offset = alignment === "left" ? slice.start : alignment === "right" ? slice.end : slice.start - slice.end;
+  assert.ok(Math.abs(offset) <= 1, alignment + " slice " + JSON.stringify(slice));
+}
+
+export async function assertControlBoundary(locator) {
   const state = await locator.evaluate(node => {
     const css = getComputedStyle(node);
     let outside;
@@ -30,12 +57,11 @@ export async function assertPracticeControl(locator) {
       if (color !== "rgba(0, 0, 0, 0)") outside = color;
     }
     return {
-      visible: node.innerText.replace(/\s/g, ""), label: node.getAttribute("aria-label"),
+      label: node.id || node.getAttribute("aria-label"),
       border: css.borderTopColor, width: parseFloat(css.borderTopWidth),
       backgrounds: [css.backgroundColor, outside]
     };
   });
-  assert.ok(state.visible && state.label?.replace(/\s/g, "").includes(state.visible), JSON.stringify(state));
   assert.ok(state.width >= 1);
   const luminance = color => {
     assert.match(color, /^rgb\(\d+, \d+, \d+\)$/);

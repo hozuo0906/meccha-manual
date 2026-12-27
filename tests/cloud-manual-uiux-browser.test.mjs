@@ -66,7 +66,7 @@ test("20-step cloud editing preserves step 17 through reorder, undo, save and ke
       await page.keyboard.press("Escape");
       assert.equal(await page.getByRole("button",{name:"画像を拡大して確認",exact:true}).evaluate(node=>node===document.activeElement),true);
 
-      const share=page.getByRole("button",{name:"共有",exact:true});await share.focus();await page.keyboard.press("Enter");await page.getByLabel("パスコード（12〜128文字）").waitFor();
+      const share=page.getByRole("button",{name:"共有",exact:true});await share.focus();await page.keyboard.press("Enter");await page.getByLabel("パスコード（必須・12〜128文字）",{exact:true}).waitFor();
       assert.equal(await page.locator(".manual-share-drawer").getByRole("button",{name:"閉じる",exact:true}).evaluate(node=>document.activeElement===node),true);
       await page.keyboard.press("Tab");
       assert.equal(await page.locator(".manual-share-drawer").evaluate(node=>node.contains(document.activeElement)),true,"Tab moves into the share controls");

@@ -65,6 +65,7 @@ export const SHARE_PRACTICE_JS = `
     const active = () => dialog.open && canUse();
     function clearDetail() {
       currentDetail = null;
+      marker?.showView();
       crop.width = crop.height = 1;
       detail.hidden = true;
       if (detail.parentNode !== copy) copy.append(detail);
@@ -92,6 +93,7 @@ export const SHARE_PRACTICE_JS = `
         detail.setAttribute('aria-label', action + '、' + label);
         if (view) {
           currentDetail = { image, bounds, label, at };
+          marker?.showView(view);
           const next = bounds.views[(at + 1) % bounds.views.length].name;
           viewSwitch.textContent = next + '\\nを見る';
           viewSwitch.setAttribute('aria-label', next + 'を見る');
@@ -229,6 +231,7 @@ export const SHARE_PRACTICE_JS = `
           }
         }
       });
+      if (currentDetail) marker.showView(bounds.views[currentDetail.at]);
       marker.hit.setAttribute('aria-describedby', describedBy);
     }
     function detach() {
@@ -359,6 +362,18 @@ export const SHARE_PRACTICE_CSS = `
   box-shadow:0 0 0 2px white,0 0 0 5px #006d68,0 0 0 6px white,0 2px 11px 7px #003b3950
 }
 .practice-picture .reader-target:focus-visible {outline:3px dashed #1559b8;outline-offset:6px}
+.practice-picture .reader-slice {
+  display:none;
+  position:absolute;top:-7px;height:6px;box-sizing:border-box;pointer-events:none;
+  background:#ffda69;border:1px solid #053b42;box-shadow:0 0 0 1px white;border-radius:6px;
+}
+.practice-picture [data-below] .reader-slice {top:calc(100% + 1px)}
+@media(max-width:640px),(min-width:470px) and (max-height:500px) {
+  .practice-views + .practice-picture .reader-slice {display:block}
+}
+@media(prefers-reduced-motion:no-preference) and (forced-colors:none) {
+  .practice-picture .reader-slice {transition:left 160ms ease-out,right 160ms ease-out}
+}
 @media(prefers-reduced-motion:no-preference) {
   .practice-picture .reader-target span::before {content:"";position:absolute;inset:-5px;border-radius:inherit;animation:practice-ring 160ms ease-out both}
   @keyframes practice-ring {from{box-shadow:0 0 0 7px #0867627a}to{box-shadow:0 0 0 0 transparent}}
@@ -368,6 +383,7 @@ export const SHARE_PRACTICE_CSS = `
   .practice-picture .reader-target span {outline:4px double Highlight;outline-offset:2px}
   .shared-practice .practice-detail,.shared-practice .practice-view-switch,.practice-position,.practice-count {border:1px solid ButtonText}
   .practice-progress {appearance:auto}
+  .practice-picture .reader-slice {background:Highlight;border-color:Canvas;forced-color-adjust:none}
 }
 .practice-caption-detail,.practice-views {display:none}
 .practice-views {grid-template-columns:minmax(0,1fr) 54px;gap:6px;flex:none;min-width:0}

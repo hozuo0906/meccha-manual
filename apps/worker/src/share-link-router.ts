@@ -525,7 +525,7 @@ const SHARE_JS = `(() => {
     const label = document.createElement('span'); label.className = 'reader-spot-label';
     const crop = document.createElement('span'); crop.className = 'reader-crop'; crop.setAttribute('aria-hidden', 'true');
     const change = document.createElement('button'); change.type = 'button'; change.className = 'reader-switch-spot'; change.textContent = '次の箇所';
-    change.setAttribute('aria-label', '手順 ' + number + ' の次の操作箇所を表示');
+    change.setAttribute('aria-label', '次の箇所を表示（手順 ' + number + '）');
     change.hidden = targets.length < 2;
     spot.append(label, crop); group.append(spot, change);
     const show = () => {

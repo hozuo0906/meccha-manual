@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile, mkdir } from "node:fs/promises";
 import { createServer } from "node:http";
 import test from "node:test";
-import { chromium, assertPracticeControl } from "./support/test-browser.mjs";
+import { chromium, assertPracticeControl, assertPracticeSlice } from "./support/test-browser.mjs";
 import { launchNativeVisibilityPage, waitForNativeVisibility } from "./support/native-visibility-browser.mjs";
 import { handleShareLinkRoute } from "../apps/worker/src/share-link-router.ts";
 
@@ -199,7 +199,7 @@ test("shared highlights magnify only the painted output, follow the selected fra
     await page.waitForFunction(() => document.activeElement === document.querySelector(".reader-spot"));
     assert.match(await spot.innerText(), /2\s*\/\s*2/u);
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.locator(".reader-switch-spot").click();
+    await page.getByRole("button", { name: "次の箇所を表示（手順 1）", exact: true }).click();
     await page.setViewportSize({ width: 844, height: 390 });
     const heading = await page.locator("#share-step-1").boundingBox(), frame = await page.locator("#reader-step-1 .reader-image-frame").boundingBox();
     assert.ok(heading.x + heading.width <= frame.x && Math.abs(heading.y - frame.y) <= 4, "keep the instruction alongside the image in landscape");
@@ -336,6 +336,7 @@ test("shared practice can inspect a wide centered button without advancing and d
       assert.doesNotMatch(await prompt.innerText(), /欄/);
       assert.match(await target.getAttribute("aria-describedby"), /practice-prompt/);
       assert.match(await detail.innerText(), /左側の拡大図で進む/);
+      await assertPracticeSlice(target, "left");
       await assertPracticeControl(detail);
       await assertPracticeControl(view);
       assert.ok(await detail.evaluate(button => {
@@ -352,12 +353,14 @@ test("shared practice can inspect a wide centered button without advancing and d
       assert.equal(await view.getAttribute("aria-label"), "中央を見る");
       await view.tap();
       assert.match(await detail.innerText(), /中央の拡大/);
+      await assertPracticeSlice(target, "center");
       // Sample a solid part of the synthetic center badge, away from the text.
       const pixel = await detail.locator("canvas").evaluate(c => [...c.getContext("2d").getImageData(35, 42, 1, 1).data]);
       assert.equal(pixel[3], 255);
       assert.ok([23, 81, 129].every((expected, i) => Math.abs(pixel[i] - expected) <= 2));
       await view.press("Enter");
       assert.match(await detail.innerText(), /右側の拡大/);
+      await assertPracticeSlice(target, "right");
       await view.press("Space");
       assert.match(await detail.innerText(), /左側の拡大/);
       assert.equal(await page.locator(".practice-progress").evaluate(el => el.value), 0);
@@ -380,6 +383,7 @@ test("shared practice can inspect a wide centered button without advancing and d
     assert.equal(await detail.locator("canvas").evaluate(canvas => canvas.width), 1);
     assert.doesNotMatch(await prompt.innerText(), /枠の位置/);
     assert.equal(await view.count(), 0);
+    assert.equal(await page.locator(".reader-slice").count(), 0);
     await target.press("Enter");
     await page.locator(".practice-prev").click();
     await detail.waitFor();

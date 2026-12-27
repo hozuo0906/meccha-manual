@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { resolve, sep } from "node:path";
-import { chromium, assertPracticeControl } from "./support/test-browser.mjs";
+import { chromium, assertPracticeControl, assertPracticeSlice } from "./support/test-browser.mjs";
 
 // Real editor modules and local draft store, with a synthetic two-frame
 // exercise. Fulfill requests in memory instead of starting a remote service.
@@ -83,9 +83,14 @@ test("a wide field keeps its masked detail, label and whole location together on
       await page.setViewportSize({ width, height });
       await settle(page);
       assert.match(await hint.innerText(), /枠の位置を押す[\s\S]*選択肢は開きません/);
+      const back = page.locator("#backToEdit");
+      const shortName = await back.evaluate(node => getComputedStyle(node, "::after").content);
+      const shown = width <= 600 ? JSON.parse(shortName) : await back.innerText();
+      assert.ok(shown && (await back.ariaSnapshot()).includes(shown));
       assert.doesNotMatch(await hint.innerText(), /欄/);
       assert.match(await target.getAttribute("aria-describedby"), /practiceHint/);
       assert.match(await detail.innerText(), /左側の拡大図で進む/);
+      await assertPracticeSlice(target, "left");
       await assertPracticeControl(detail);
       await assertPracticeControl(view);
       assert.ok(await detail.evaluate(button => {
@@ -111,6 +116,7 @@ test("a wide field keeps its masked detail, label and whole location together on
     const at = x => detail.locator("canvas").evaluate((c, x) => [...c.getContext("2d").getImageData(x, 60, 1, 1).data], x);
     await view.press("Enter");
     assert.match(await detail.innerText(), /中央の拡大/);
+    await assertPracticeSlice(target, "center");
     const middle = await at(80);
     await page.setViewportSize({ width:480, height:320 });
     await settle(page);
@@ -118,6 +124,7 @@ test("a wide field keeps its masked detail, label and whole location together on
     assert.equal(await view.getAttribute("aria-label"), "右側を見る");
     await view.tap();
     assert.match(await detail.innerText(), /右側の拡大/);
+    await assertPracticeSlice(target, "right");
     const right = await at(160);
     await view.press("Space");
     assert.equal(await view.getAttribute("aria-label"), "中央を見る");
@@ -128,6 +135,18 @@ test("a wide field keeps its masked detail, label and whole location together on
     }
     await page.setViewportSize({ width:390, height:844 });
     await settle(page);
+    await page.emulateMedia({ reducedMotion:"no-preference" });
+    await settle(page);
+    const slice = target.locator(".reader-slice");
+    assert.equal(await slice.evaluate(e => getComputedStyle(e).transitionDuration), "0.16s, 0.16s");
+    await view.press("Enter");
+    await page.emulateMedia({ reducedMotion:"reduce" });
+    await settle(page);
+    await assertPracticeSlice(target, "center");
+    await view.press("Space");
+    await view.press("Space");
+    await assertPracticeSlice(target, "left");
+    assert.equal(await page.locator("#practiceProgress").evaluate(el => el.value), 0);
     await detail.locator("canvas").evaluate(canvas => {
       canvas.getContext("2d").drawImage = () => { throw new Error("synthetic detail failure"); };
     });
@@ -136,6 +155,7 @@ test("a wide field keeps its masked detail, label and whole location together on
     assert.equal(await page.locator(".reader-closeup").count(), 0, "a failed next crop must not retain the previous field");
     assert.doesNotMatch(await hint.innerText(), /枠の位置/);
     assert.equal(await view.count(), 0);
+    assert.equal(await page.locator(".reader-slice").count(), 0);
     assert.match(await hint.innerText(), /二重枠/);
     assert.match(await target.getAttribute("aria-label"), /2\s*\/\s*2/);
     await target.press("Enter");

@@ -89,6 +89,14 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
   function showProgress() {
     progress.value = pressed.size;
     count.textContent = pressed.size + " / " + progress.max + " か所";
+    const partial = pressed.size > 0 && pressed.size < progress.max;
+    get("practiceNotice").textContent = partial
+      ? "「閲覧に戻る」で中断。編集でリセット。"
+      : "実際の画面や選択肢は開きません。";
+    for (const exit of [get("backToEdit"), get("editFromPreview")]) {
+      if (partial) exit.setAttribute("aria-description", "編集に戻ると練習は最初からになります。");
+      else exit.removeAttribute("aria-description");
+    }
   }
   function markPracticed(index) {
     const marks = targetsByStep[index];
@@ -130,10 +138,11 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     const result = exercising && last;
     const label = pending ? (result ? "飛ばして結果へ" : "飛ばして次へ") : (result ? "結果を見る" : "次へ");
     next.lastChild.textContent = label;
-    next.setAttribute("aria-label", pending || result ? label : "次の手順");
+    next.setAttribute("aria-label", label);
     next.toggleAttribute("data-skip", pending);
     if (pending) next.setAttribute("aria-description", "押していない枠は結果画面から練習できます。");
-    else next.removeAttribute("aria-description");
+    else if (result) next.removeAttribute("aria-description");
+    else next.setAttribute("aria-description", "次の手順を表示");
   }
   function showTarget() {
     clearTarget();
@@ -236,6 +245,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
   // close-up from the painted, masked canvas. Only one extra canvas is live.
   function clearDetail() {
     if (detail.contains(document.activeElement)) scroll.focus({ preventScroll: true });
+    marker?.showView();
     detail.remove();
     detailImage.width = detailImage.height = 1;
     if (detailSource) {
@@ -264,6 +274,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
       detailAction.setAttribute("aria-label", action + "、手順" + (current + 1) + "の操作箇所" + targetOrder());
       detailAction.replaceChildren(detailImage, action);
       if (view) {
+        marker.showView(view);
         const next = views[(index + 1) % views.length].name;
         viewSwitch.textContent = next + "\nを見る";
         viewSwitch.setAttribute("aria-label", next + "を見る");
@@ -601,7 +612,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     const total = targetsByStep.reduce((count, items) => count + items.length, 0);
     practice.hidden = !total;
     progress.max = total || 1;
-    progress.value = 0;
+    showProgress();
     go(Math.max(0, draft.steps.findIndex((step) => step.id === selectedStepId)));
   };
 }
