@@ -181,7 +181,7 @@ test("cloud manual editor keeps local edits until one batch save and reloads ret
   let currentDescription = "説明";
   let updatedAt = "v1";
   let failNextImage = false;
-  let delayPatch = false;
+  const firstPatch = Promise.withResolvers();
   let returnUnauthorized = false;
   let detailFailure = false;
   const server = createServer(async (request, response) => {
@@ -228,7 +228,7 @@ test("cloud manual editor keeps local edits until one batch save and reloads ret
       for await (const chunk of request) body += chunk;
       const payload = JSON.parse(body);
       patches.push(payload);
-      if (delayPatch) await new Promise((resolve) => setTimeout(resolve, 250));
+      if (patches.length === 1) await firstPatch.promise;
       updatedAt = `v${patches.length + 1}`;
       currentTitle = payload.title;
       currentDescription = payload.description;
@@ -289,22 +289,23 @@ test("cloud manual editor keeps local edits until one batch save and reloads ret
     await page.locator(".cloud-step").first().getByRole("button", { name: "この手順を削除" }).click();
     assert.equal(await page.getByLabel("手順 1のタイトル").inputValue(), "更新した手順");
 
-    delayPatch = true;
-    const saveResponse = page.waitForRequest((request) => request.url().endsWith(`/api/workspaces/${workspaceId}/manuals/${manualId}/draft`) && request.method() === "PATCH");
+    const saveRequest = page.waitForRequest((request) => request.url().endsWith(`/api/workspaces/${workspaceId}/manuals/${manualId}/draft`) && request.method() === "PATCH");
     await page.getByRole("button", { name: "変更を保存" }).click();
-    const patchRequest = await saveResponse;
+    const patchRequest = await saveRequest;
     assert.equal(await page.getByRole("button", { name: "最新の内容を読み込む" }).isDisabled(), true);
     assert.equal(await page.locator("#cloud-list button").first().isDisabled(), true);
     await page.getByLabel("タイトル", { exact: true }).fill("保存中に変更したタイトル");
     await page.getByLabel("タイトル", { exact: true }).focus();
     await page.getByLabel("タイトル", { exact: true }).selectText();
-    await page.waitForResponse((response) => response.url().endsWith(`/api/workspaces/${workspaceId}/manuals/${manualId}/draft`) && response.request().method() === "PATCH");
+    // 保存中の入力が終わるまで初回応答を保留し、該当するリクエストと画面の反映を順に確認する。
+    firstPatch.resolve();
+    assert.equal((await patchRequest.response())?.status(), 200);
+    await page.waitForFunction(() => /入力が変更されました/.test(document.querySelector("#cloud-message")?.textContent || ""));
     assert.equal(JSON.parse(patchRequest.postData()).title, "保存前タイトル");
     assert.equal(await page.getByLabel("タイトル", { exact: true }).inputValue(), "保存中に変更したタイトル");
     assert.deepEqual(await page.getByLabel("タイトル", { exact: true }).evaluate((input) => ({ active: document.activeElement === input, selected: [input.selectionStart, input.selectionEnd] })), { active: true, selected: [0, "保存中に変更したタイトル".length] });
     assert.match(await page.locator("#cloud-message").textContent(), /入力が変更されました/);
 
-    delayPatch = false;
     await page.getByRole("button", { name: "変更を保存" }).click();
     await page.getByText("手順書を表示しています。").waitFor();
     assert.equal(patches.length, 2);
@@ -342,6 +343,7 @@ test("cloud manual editor keeps local edits until one batch save and reloads ret
     assert.deepEqual(await page.evaluate(() => window.__cloudManualPolicyViolations || []), []);
     assert.deepEqual(consoleErrors, []);
   } finally {
+    firstPatch.resolve();
     await context?.close();
     server.closeAllConnections?.();
     await new Promise((resolve) => server.close(resolve));
