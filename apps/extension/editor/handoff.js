@@ -7,7 +7,7 @@ const HANDOFF_KEY_PREFIX = "meccha-manual:handoff:";
 const HANDOFF_READY_KEY_PREFIX = "meccha-manual:handoff-ready:";
 const EXTENSION_ID_PATTERN = /^[a-p]{32}$/;
 const CLAIM_INTENT_ID_PATTERN = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
-const OUTPUT_ACTIONS = new Set(["save", "share", "office"]);
+const OUTPUT_ACTIONS = new Set(["save", "share", "export_pdf", "office"]);
 const OFFICE_FORMATS = new Set(["docx", "pptx"]);
 
 export function validOutputAction(value) {
@@ -126,14 +126,12 @@ export async function pruneExpiredHandoffs(storage = globalThis.chrome?.storage?
   if (!storage?.get || !storage?.remove) return;
   const entries = await storage.get(null);
   const expired = Object.entries(entries || {})
-    .filter(([key, value]) => (key.startsWith(HANDOFF_KEY_PREFIX) || key.startsWith(HANDOFF_READY_KEY_PREFIX)) && value?.status !== "completion-pending" && value?.status !== "finalize-pending" && Date.parse(value?.expiresAt || "") <= now)
+    .filter(([key, value]) => (key.startsWith(HANDOFF_KEY_PREFIX) || key.startsWith(HANDOFF_READY_KEY_PREFIX)) && value?.status !== "completion-pending" && value?.status !== "finalize-pending" && Date.parse((value?.resultOnly === true ? value.checkUntil : value?.expiresAt) || "") <= now)
     .map(([key]) => key);
   if (expired.length > 0) await storage.remove(expired);
 }
 
-export async function findRecoverableHandoff(draftId, draftFingerprint, storage = globalThis.chrome?.storage?.local, outputAction = "save", officeFormat = undefined) {
-  if (typeof draftId !== "string" || !draftId || !/^[a-f0-9]{64}$/.test(draftFingerprint || "") || !storage?.get) return null;
-  try { validateActionFormat(outputAction, officeFormat); } catch { return null; }
+async function draftHandoffs(draftId, storage) {
   const entries = await storage.get(null);
   const handoffs = Object.values(entries || {}).filter((value) =>
     validOutputAction(value?.outputAction) &&
@@ -146,14 +144,35 @@ export async function findRecoverableHandoff(draftId, draftFingerprint, storage 
     /^[A-Za-z0-9_-]{16,128}$/.test(value.operationId || "") &&
     CLAIM_INTENT_ID_PATTERN.test(value.claimIntentId || "")
   );
+  return { handoffs, pending };
+}
+
+// A version or output change cannot repurpose an in-flight write. We can
+// still ask about its result, even when it is too old to send any content.
+export async function previousResultOnly(draft, action, format, storage = globalThis.chrome?.storage?.local, fingerprint = null) {
+  if (!draft?.id || !storage?.get) return null;
+  validateActionFormat(action, format);
+  const { pending } = await draftHandoffs(draft.id, storage);
+  if (!pending.length) return null;
+  const version = fingerprint || await fingerprintDraft(draft);
+  return pending.find(item => {
+    const sameOutput = (item.outputAction === action && item.officeFormat === format) ||
+      (["save", "share"].includes(item.outputAction) && ["save", "share"].includes(action));
+    return !sameOutput || item.draftFingerprint !== version || !(Date.parse(item.expiresAt) > Date.now());
+  }) || null;
+}
+
+export async function findRecoverableHandoff(draftId, draftFingerprint, storage = globalThis.chrome?.storage?.local, outputAction = "save", officeFormat = undefined) {
+  if (typeof draftId !== "string" || !draftId || !/^[a-f0-9]{64}$/.test(draftFingerprint || "") || !storage?.get) return null;
+  try { validateActionFormat(outputAction, officeFormat); } catch { return null; }
+  const { handoffs, pending } = await draftHandoffs(draftId, storage);
   if (pending.length > 0) {
     const matchingIntent = pending.find((value) => value.draftFingerprint === draftFingerprint && value.outputAction === outputAction && (outputAction !== "office" ? value.officeFormat === undefined : value.officeFormat === officeFormat));
-    // An Office request must never adopt a pending save/share claim. That
-    // would return metadata with the wrong intent and could resume the wrong
-    // output after authentication. Existing save/share recovery keeps its
-    // historical fallback behavior.
-    if (matchingIntent || outputAction === "office") return matchingIntent || null;
-    return pending.find((value) => value.draftFingerprint === draftFingerprint) || pending[0];
+    // File exports must resume only the exact version and output the user
+    // selected. Save/share may still reconcile each other's pending writes.
+    if (matchingIntent || outputAction === "office" || outputAction === "export_pdf") return matchingIntent || null;
+    const writes = pending.filter((value) => value.outputAction === "save" || value.outputAction === "share");
+    return writes.find((value) => value.draftFingerprint === draftFingerprint) || writes[0] || null;
   }
   return handoffs.find((value) =>
     value.outputAction === outputAction &&
@@ -187,7 +206,7 @@ export async function resumeCompletedOfficeStartup(metadata, callbacks = {}) {
   return "warning";
 }
 
-export function buildContinueUrl(origin, handoffId, extensionId = globalThis.chrome?.runtime?.id, recovery = null, outputAction = "save", launchId = null, officeFormat = undefined) {
+export function buildContinueUrl(origin, handoffId, extensionId = globalThis.chrome?.runtime?.id, recovery = null, outputAction = "save", launchId = null, officeFormat = undefined, resultOnly = false) {
   if (origin !== STAGING_ONBOARDING_ORIGIN) throw new Error("ONBOARDING_ORIGIN_NOT_ALLOWED");
   if (!/^[A-Za-z0-9_-]{43}$/.test(handoffId)) throw new Error("INVALID_HANDOFF_ID");
   validateExtensionId(extensionId);
@@ -204,11 +223,18 @@ export function buildContinueUrl(origin, handoffId, extensionId = globalThis.chr
   const claimOfficeFormat = claimAction === "office" ? (validOfficeFormat(recovery?.officeFormat) ? recovery.officeFormat : officeFormat) : undefined;
   try { validateActionFormat(claimAction, claimOfficeFormat); } catch { throw new Error("INVALID_OFFICE_FORMAT"); }
   if (outputAction === "office" && (claimAction !== "office" || claimOfficeFormat !== officeFormat)) throw new Error("INVALID_OFFICE_FORMAT");
-  const actionParam = claimAction === "share" ? "&action=share" : claimAction === "office" ? `&action=office&officeFormat=${encodeURIComponent(claimOfficeFormat)}` : "";
+  if (claimAction === "export_pdf" || outputAction === "export_pdf") {
+    if (claimAction !== outputAction || !launchId || recovery?.officeFormat !== undefined ||
+        (recovery && recovery.outputAction !== "export_pdf")) throw new Error("INVALID_PDF_INTENT");
+  }
+  const actionParam = claimAction === "export_pdf" ? "&action=export_pdf"
+    : claimAction === "share" ? "&action=share" : claimAction === "office" ? `&action=office&officeFormat=${encodeURIComponent(claimOfficeFormat)}` : "";
   const requestedActionParam = outputAction !== claimAction ? `&requestedAction=${outputAction}` : "";
   const requestedOfficeFormatParam = outputAction === "office" && claimAction === "office" && officeFormat !== claimOfficeFormat ? `&requestedOfficeFormat=${encodeURIComponent(officeFormat)}` : "";
+  if (resultOnly && (!launchId || !recoveryParams || claimAction !== outputAction ||
+      claimOfficeFormat !== officeFormat || !["finalize-pending", "completion-pending"].includes(recovery?.status))) throw new Error("INVALID_RECOVERY_REQUEST");
   const launchParam = launchId ? `&launchId=${encodeURIComponent(launchId)}` : "";
-  return `${origin}/onboarding/continue#handoff=${encodeURIComponent(handoffId)}&extensionId=${encodeURIComponent(extensionId)}${actionParam}${requestedActionParam}${requestedOfficeFormatParam}${recoveryParams}${launchParam}`;
+  return `${origin}/onboarding/continue#handoff=${encodeURIComponent(handoffId)}&extensionId=${encodeURIComponent(extensionId)}&claimProtocol=2${actionParam}${requestedActionParam}${requestedOfficeFormatParam}${recoveryParams}${launchParam}${resultOnly ? "&resultOnly=1" : ""}`;
 }
 
 export async function withHandoffReadyLock(handoffId, callback, navigatorLike = globalThis.navigator) {

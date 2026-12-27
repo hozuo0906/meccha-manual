@@ -113,19 +113,25 @@ function profilePath(path) {
 
 async function openExtension(profile) {
   const context = await chromium.launchPersistentContext(profile, {
+    channel: "chromium",
     headless: true,
     ignoreHTTPSErrors: true,
     args: [`--disable-extensions-except=${extensionRoot}`, `--load-extension=${extensionRoot}`]
   });
-  const worker = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker", { timeout: 15_000 });
-  const extensionId = new URL(worker.url()).hostname;
-  assert.match(extensionId, /^[a-p]{32}$/);
-  return { context, worker, extensionId };
+  try {
+    const worker = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker", { timeout: 15_000 });
+    const extensionId = new URL(worker.url()).hostname;
+    assert.match(extensionId, /^[a-p]{32}$/);
+    return { context, worker, extensionId };
+  } catch (error) {
+    await closeContext(context);
+    throw error;
+  }
 }
 
 async function closeContext(context) {
   if (!context) return;
-  await Promise.race([Promise.resolve().then(() => context.close()).catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 5_000))]);
+  await Promise.race([Promise.resolve().then(() => context.close()).catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 5_000).unref())]);
 }
 
 async function putDraft(worker, draft) {
@@ -218,6 +224,13 @@ async function installStagingRoutes(context, fixture, provider, options = {}) {
   await context.route("**/*", async (route) => {
     const url = new URL(route.request().url());
     if (url.origin === STAGING_ORIGIN && url.pathname === "/onboarding/continue" && options.onboardingReferers) {
+      if (options.newTab) {
+        // MV3 creates an inactive about:blank tab before navigating it. A local
+        // response can arrive before Playwright attaches to that target.
+        const target = await options.newTab;
+        if (target.url() === "about:blank") await target.waitForLoadState("domcontentloaded");
+        options.newTab = null;
+      }
       options.onboardingReferers.push({ callbackCount: options.callbackCount ?? 0, referer: route.request().headers().referer ?? null });
     }
     if (url.origin === providerConfig.origin && url.pathname === providerConfig.authorizationPath) {
@@ -344,7 +357,7 @@ test("actual MV3 Office claims use product-auth Google and ChatGPT sessions", { 
         const tabId = await tabIdForPage(worker, page);
         assert.ok(Number.isInteger(tabId));
         await setStorage(worker, handoffReadyStorageKey(handoffId, launchId), { handoffId, launchId, tabId, requestedAction: "office", requestedOfficeFormat: officeFormat, expiresAt, activationPolicy: "manual", pageReadyAt: new Date().toISOString(), activatedAt: new Date().toISOString() });
-        await page.goto(`${STAGING_ORIGIN}/onboarding/continue#handoff=${handoffId}&extensionId=${extensionId}&launchId=${launchId}&action=office&officeFormat=${officeFormat}`, { waitUntil: "domcontentloaded" });
+        await page.goto(`${STAGING_ORIGIN}/onboarding/continue#handoff=${handoffId}&extensionId=${extensionId}&claimProtocol=2&launchId=${launchId}&action=office&officeFormat=${officeFormat}`, { waitUntil: "domcontentloaded" });
         await page.waitForFunction(() => location.hash === "");
         await page.waitForFunction(() => {
           try {
@@ -371,7 +384,7 @@ test("actual MV3 Office claims use product-auth Google and ChatGPT sessions", { 
         await watchOfficeReturnReceipt(worker, handoffId);
         const wrongFormat = officeFormat === "docx" ? "pptx" : "docx";
         const wrongFormatReply = await sendExternalMessage(page, extensionId, {
-          schema: "meccha-manual/cloud-claim-v1",
+          schema: "meccha-manual/cloud-claim-v2",
           type: "handoff.office-return",
           handoffId,
           launchId,
@@ -379,13 +392,20 @@ test("actual MV3 Office claims use product-auth Google and ChatGPT sessions", { 
         });
         assert.deepEqual(wrongFormatReply, { ok: false, error: "OFFICE_RETURN_REJECTED" }, "a return for another Office format must be rejected");
         const wrongLaunchReply = await sendExternalMessage(page, extensionId, {
-          schema: "meccha-manual/cloud-claim-v1",
+          schema: "meccha-manual/cloud-claim-v2",
           type: "handoff.office-return",
           handoffId,
           launchId: "Z".repeat(43),
           officeFormat
         });
         assert.deepEqual(wrongLaunchReply, { ok: false, error: "OFFICE_RETURN_REJECTED" }, "a return for another launch must be rejected");
+        const currentIntent = await getStorage(worker, officeIntentStorageKey(draft.id));
+        await setStorage(worker, officeIntentStorageKey(draft.id), { ...currentIntent, launchId: "X".repeat(43) });
+        const staleOfficeTab = await sendExternalMessage(page, extensionId, {
+          schema: "meccha-manual/cloud-claim-v2", type: "handoff.office-return", handoffId, launchId, officeFormat
+        });
+        assert.deepEqual(staleOfficeTab, { ok: false, error: "OFFICE_RETURN_REJECTED" }, "a valid old tab cannot spend a newer launch's intent");
+        await setStorage(worker, officeIntentStorageKey(draft.id), currentIntent);
         assert.deepEqual(await worker.evaluate(() => globalThis.__officeReturnReceiptEvents || []), [], "rejected returns must not issue an Office receipt");
         assert.equal((await getStorage(worker, handoffStorageKey(handoffId)))?.officeReturnReceipt, undefined, "rejected returns must not persist an Office receipt");
         let resolveDownload;
@@ -402,7 +422,7 @@ test("actual MV3 Office claims use product-auth Google and ChatGPT sessions", { 
           assert.match(editorPage.url(), new RegExp(`^chrome-extension://${extensionId}/editor/editor\\.html#${draft.id}$`));
           const download = await Promise.race([
             downloadPromise,
-            new Promise((_, reject) => setTimeout(() => reject(new Error("Office download did not start")), 30_000))
+            new Promise((_, reject) => setTimeout(() => reject(new Error("Office download did not start")), 30_000).unref())
           ]);
           const filePath = await download.path();
           assert.ok(filePath, "Office download must expose a file path");
@@ -416,7 +436,7 @@ test("actual MV3 Office claims use product-auth Google and ChatGPT sessions", { 
           let duplicateDownloads = 0;
           editorPage.on("download", () => { duplicateDownloads += 1; });
           const duplicateReply = await editorPage.evaluate(async ({ hid, lid, format, fingerprint }) => chrome.runtime.sendMessage({
-            schema: "meccha-manual/cloud-claim-v1",
+            schema: "meccha-manual/cloud-claim-v2",
             type: "handoff.office-return-consume",
             handoffId: hid,
             launchId: lid,
@@ -439,6 +459,279 @@ test("actual MV3 Office claims use product-auth Google and ChatGPT sessions", { 
   }
 });
 
+test("opening and cancelling cloud save in a second tab preserves a single authenticated Office download", { timeout: 120_000 }, async () => {
+  const fixture = await createFixture("google");
+  const profile = profilePath(await mkdtemp(join(tmpdir(), "meccha-manual-office-runtime-")));
+  let context;
+  try {
+    let worker, extensionId;
+    ({ context, worker, extensionId } = await openExtension(profile));
+    const routes = { onboardingReferers: [] };
+    await installStagingRoutes(context, fixture, "google", routes);
+    const id = "office-two-editors";
+    const privacyReview = { replacementCount: 0, protectedRegionCount: 0, reviewRequired: false, reasonCodes: ["manual_image_review"], replacements: [] };
+    await putDraft(worker, {
+      id, title: "予約の確認", description: "合成テスト", updatedAt: "2026-10-03T00:00:00.000Z",
+      steps: [{ id: "step1", order: 1, instruction: "日時を確認します。", screenshotId: "image1", imageState: { status: "ready", reason: null, attempts: 1, version: 1 }, privacyReview }],
+      screenshots: [{ id: "image1", dataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", masks: [], privacyReview }]
+    });
+    const downloads = [];
+    const first = Promise.withResolvers();
+    context.on("page", (page) => page.on("download", (file) => {
+      downloads.push(file);
+      first.resolve(file);
+    }));
+    const editor = await context.newPage();
+    await editor.goto(`chrome-extension://${extensionId}/editor/editor.html#${id}`);
+    const readDraft = () => editor.evaluate(async (draftId) => (await import("../storage/draft-store.js")).draftStore.get(draftId), id);
+    await editor.locator(".header-office-actions > summary").click();
+    await editor.locator("#exportWord").click();
+    routes.newTab = context.waitForEvent("page", { timeout: 15_000 });
+    const [onboarding] = await Promise.all([routes.newTab, editor.locator("#startRegistration:enabled").click()]);
+    await onboarding.locator("#bootstrap:enabled").click();
+    await onboarding.locator('#product-auth-buttons a[href^="/api/auth/google/start"]').click();
+    await onboarding.waitForURL(STAGING_ORIGIN + "/onboarding/continue");
+    const resume = onboarding.getByRole("button", { name: "保存を再開する" });
+    if (await resume.isVisible()) await resume.click();
+    await onboarding.getByRole("button", { name: "保存先を準備する" }).click();
+    const confirm = onboarding.getByRole("button", { name: "この内容で保存する" });
+    await confirm.waitFor();
+    const intentKey = officeIntentStorageKey(id);
+    const intent = await getStorage(worker, intentKey);
+    const before = await readDraft();
+    assert.equal(intent.draftFingerprint, await fingerprintDraft(before));
+
+    const second = await context.newPage();
+    await second.goto(editor.url());
+    await second.locator("#save").click();
+    await second.locator("#startRegistration:enabled").waitFor();
+    await second.locator("#cancelOutput").click();
+    await second.locator("#outputGate").waitFor({ state: "hidden" });
+    const after = await readDraft();
+    assert.equal(after.localRevision, before.localRevision, "a cancelled preflight is not an edit");
+    assert.equal(await fingerprintDraft(after), intent.draftFingerprint);
+    assert.deepEqual(await getStorage(worker, intentKey), intent);
+    assert.equal(downloads.length, 0, "an Office file must wait for confirmation");
+
+    await onboarding.bringToFront();
+    await confirm.click();
+    const handoffKey = handoffStorageKey(intent.handoffId);
+    await waitForCompleted(worker, handoffKey);
+    const file = await Promise.race([
+      first.promise,
+      new Promise((_, reject) => setTimeout(() => reject(new Error("Neither editor received the authenticated download")), 30_000).unref())
+    ]);
+    assert.ok([editor, second].includes(file.page()));
+    assert.match(file.suggestedFilename(), /\.docx$/u);
+    assert.deepEqual([...(await readFile(await file.path())).subarray(0, 4)], [0x50, 0x4b, 0x03, 0x04]);
+    assert.equal(await getStorage(worker, intentKey), null);
+    assert.equal(fixture.database.prepare("SELECT COUNT(*) AS n FROM manuals").get().n, 1);
+    await onboarding.getByRole("button", { name: "編集画面を開く" }).click();
+    await onboarding.locator("#status").filter({ hasText: "編集画面を開きました" }).waitFor();
+    assert.equal((await getStorage(worker, handoffKey)).officeReturnReceipt, undefined);
+    assert.equal(downloads.length, 1, "the two editors and the return action must share a single download");
+    for (const page of [editor, second]) assert.equal(await page.locator("#draftConflict").isVisible(), false);
+  } finally {
+    await closeContext(context);
+    fixture.restoreFetch();
+    await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => undefined);
+  }
+});
+
+test("cancelling a timed-out Office tab cannot consume a second launch of the same handoff", { timeout: 120_000 }, async () => {
+  const fixture = await createFixture("google");
+  const profile = profilePath(await mkdtemp(join(tmpdir(), "meccha-manual-office-runtime-")));
+  let context;
+  try {
+    let worker, extensionId;
+    ({ context, worker, extensionId } = await openExtension(profile));
+    const routes = { onboardingReferers: [] };
+    await installStagingRoutes(context, fixture, "google", routes);
+    // Only the first page fails to signal readiness. Let the extension's
+    // actual timeout elapse instead of editing its timers or stored records.
+    await context.route(STAGING_ORIGIN + "/assets/onboarding.js*", route => route.abort("timedout"), { times: 1 });
+    const id = "office-retry-after-timeout";
+    await putDraft(worker, {
+      id, title: "予約の確認", description: "合成テスト", updatedAt: "2026-10-03T00:00:00.000Z",
+      steps: [{ id: "step1", order: 1, instruction: "日時を確認します。", imageState: { status: "none", reason: null, attempts: 0, version: 1 } }],
+      screenshots: []
+    });
+    const downloads = [];
+    const firstFile = Promise.withResolvers();
+    context.on("page", page => page.on("download", file => { downloads.push(file); firstFile.resolve(file); }));
+    async function launchWord() {
+      const editor = await context.newPage();
+      await editor.goto(`chrome-extension://${extensionId}/editor/editor.html#${id}`);
+      await editor.locator(".header-office-actions > summary").click();
+      await editor.locator("#exportWord").click();
+      routes.newTab = context.waitForEvent("page", { timeout: 15_000 });
+      const [onboarding] = await Promise.all([routes.newTab, editor.locator("#startRegistration:enabled").click()]);
+      return { editor, onboarding };
+    }
+    const intentKey = officeIntentStorageKey(id);
+    const old = await launchWord();
+    await old.editor.locator("#activateHandoff:visible").waitFor({ timeout: 20_000 });
+    const original = await getStorage(worker, intentKey);
+    const previousLaunch = new URLSearchParams(new URL(old.onboarding.url()).hash.slice(1)).get("launchId");
+    const previousKey = handoffReadyStorageKey(original.handoffId, previousLaunch);
+    assert.equal((await getStorage(worker, previousKey)).activationPolicy, "manual");
+    const current = await launchWord();
+    const page = current.onboarding;
+    await page.locator("#bootstrap:enabled").click();
+    await page.locator('#product-auth-buttons a[href^="/api/auth/google/start"]').click();
+    await page.waitForURL(STAGING_ORIGIN + "/onboarding/continue");
+    const resume = page.getByRole("button", { name: "保存を再開する" });
+    if (await resume.isVisible()) await resume.click();
+    await page.getByRole("button", { name: "保存先を準備する" }).click();
+    const confirm = page.getByRole("button", { name: "この内容で保存する" });
+    await confirm.waitFor();
+    const activeIntent = await getStorage(worker, intentKey);
+    const currentLaunch = await page.evaluate(() => JSON.parse(sessionStorage.getItem("meccha-manual:onboarding-operation")).entries[0].launchId);
+    assert.equal(activeIntent.handoffId, original.handoffId, "a retry reuses the same unexpired handoff");
+    assert.notEqual(currentLaunch, previousLaunch);
+    assert.equal(original.launchId, previousLaunch);
+    assert.equal(activeIntent.launchId, currentLaunch);
+    assert.equal((await getStorage(worker, handoffReadyStorageKey(original.handoffId, currentLaunch))).activationPolicy, "auto");
+    assert.equal((await getStorage(worker, previousKey)).activationPolicy, "cancelled");
+    const oldPrepare = await sendExternalMessage(old.onboarding, extensionId, {
+      schema: "meccha-manual/cloud-claim-v2", type: "handoff.prepare", handoffId: original.handoffId,
+      action: "office", officeFormat: "docx", launchId: previousLaunch
+    });
+    assert.equal(oldPrepare?.ok, false, "the superseded tab cannot prepare a second transfer");
+
+    await old.editor.bringToFront();
+    await old.editor.locator("#cancelOutput").click();
+    await old.editor.locator("#outputGate").waitFor({ state: "hidden" });
+    // Wait behind the asynchronous cancellation in the same draft lock.
+    await old.editor.evaluate(async draftId => (await import("./handoff.js")).withHandoffDraftLock(draftId, () => true), id);
+    const afterCancellation = await getStorage(worker, intentKey);
+    assert.equal(downloads.length, 0, "the new launch is still awaiting confirmation");
+    await page.bringToFront();
+    await confirm.click();
+    await waitForCompleted(worker, handoffStorageKey(original.handoffId));
+    assert.equal(fixture.database.prepare("SELECT COUNT(*) AS n FROM manuals").get().n, 1);
+    assert.deepEqual(afterCancellation, activeIntent, "the older cancellation must leave the current launch's Office intent intact");
+    const file = await Promise.race([
+      firstFile.promise,
+      new Promise((_, reject) => setTimeout(() => reject(new Error("No download for the confirmed retry")), 30_000).unref())
+    ]);
+    assert.match(file.suggestedFilename(), /\.docx$/u);
+    assert.equal(await file.failure(), null);
+    assert.equal(await getStorage(worker, intentKey), null);
+    await page.getByRole("button", { name: "編集画面を開く" }).click();
+    await page.locator("#status").filter({ hasText: "編集画面を開きました" }).waitFor();
+    assert.equal(downloads.length, 1, "the retry and its return action download only once");
+  } finally {
+    await closeContext(context);
+    fixture.restoreFetch();
+    await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => undefined);
+  }
+});
+
+test("PDF resumes the confirmed revision after product login without sharing or printing automatically", { timeout: 120_000 }, async () => {
+  const fixture = await createFixture("google");
+  const profile = profilePath(await mkdtemp(join(tmpdir(), "meccha-manual-office-runtime-")));
+  let context;
+  try {
+    let worker, extensionId;
+    ({ context, worker, extensionId } = await openExtension(profile));
+    const routes = { onboardingReferers: [] };
+    await installStagingRoutes(context, fixture, "google", routes);
+    const requests = [];
+    context.on("request", (request) => {
+      const url = new URL(request.url());
+      if (url.origin === STAGING_ORIGIN) requests.push({ path: url.pathname, method: request.method() });
+    });
+    await context.addInitScript(() => { window.print = () => { window.testPrintCount = (window.testPrintCount || 0) + 1; }; });
+    const id = "pdf-authenticated";
+    const privacyReview = { replacementCount: 0, protectedRegionCount: 0, reviewRequired: true, reasonCodes: ["manual_image_review"], replacements: [] };
+    const dataUrl = await worker.evaluate(async () => {
+      const surface = new OffscreenCanvas(160, 90);
+      const ctx = surface.getContext("2d");
+      ctx.fillStyle = "#ed2154"; ctx.fillRect(0, 0, surface.width, surface.height);
+      const bytes = new Uint8Array(await (await surface.convertToBlob()).arrayBuffer());
+      return "data:image/png;base64," + btoa(String.fromCharCode(...bytes));
+    });
+    const mask = { x: 0.25, y: 0.25, width: 0.5, height: 0.5 };
+    await putDraft(worker, {
+      id, title: "予約の状態を確認する", description: "合成の予約画面", updatedAt: "2026-10-03T00:00:00.000Z",
+      steps: [{ id: "s1", order: 1, instruction: "予約の状態を確認します。", screenshotId: "i1",
+        imageState: { status: "protected", reason: null, attempts: 1, version: 1 }, privacyReview }],
+      screenshots: [{ id: "i1", dataUrl, masks: [mask], privacyReview }]
+    });
+    const editor = await context.newPage();
+    await editor.goto(`chrome-extension://${extensionId}/editor/editor.html#${id}`);
+    const readDraft = () => editor.evaluate(async (draftId) => (await import("../storage/draft-store.js")).draftStore.get(draftId), id);
+    const selectPdf = async () => {
+      const menu = editor.locator(".header-office-actions");
+      if (!await menu.evaluate((node) => node.open)) await menu.locator("summary").click();
+      await editor.locator("#exportPdf").click();
+      await editor.locator("#outputGate[open]").waitFor();
+      assert.match(await editor.locator("#outputGateTitle").innerText(), /PDF/u);
+    };
+    await selectPdf();
+    await editor.locator("#outputIssues button").waitFor();
+    assert.equal(await editor.locator("#startRegistration").isDisabled(), true);
+    await editor.locator("#cancelOutput").click();
+    await editor.locator("#exportPdf:focus").waitFor();
+    await editor.locator(".header-office-actions summary").click();
+    await editor.locator("[data-confirm-image]:enabled").click();
+    await editor.locator("#reviewCount").filter({ hasText: "1 / 1" }).waitFor();
+    assert.deepEqual(requests, [], "previewing and cancelling must stay local");
+    await selectPdf();
+    routes.newTab = context.waitForEvent("page", { timeout: 15_000 });
+    const [web] = await Promise.all([routes.newTab, editor.locator("#startRegistration:enabled").click()]);
+    web.setDefaultTimeout(15_000);
+    await web.locator("#bootstrap:enabled").click();
+    const login = web.locator('#product-auth-buttons a[href^="/api/auth/google/start"]');
+    await login.waitFor();
+    assert.equal(fixture.env.MANUAL_ASSETS.objects.size, 0);
+    assert.equal(requests.some(({ path }) => path.startsWith("/api/") && /\/(?:claim[-s]|assets|manuals)/u.test(path)), false, "no guest payload before authentication");
+    await login.click();
+    await web.waitForURL(STAGING_ORIGIN + "/onboarding/continue");
+    const resume = web.getByRole("button", { name: "保存を再開する" });
+    if (await resume.isVisible()) await resume.click();
+    await web.getByRole("button", { name: "保存先を準備する" }).click();
+    const confirm = web.getByRole("button", { name: "この内容で保存する" });
+    await confirm.waitFor();
+    assert.match(await web.locator("#save-purpose").innerText(), /PDF/u);
+    assert.equal(fixture.env.MANUAL_ASSETS.objects.size, 0, "no upload until the user confirms the saved content");
+    await confirm.click();
+    await web.waitForURL(STAGING_ORIGIN + "/manuals");
+    const preview = web.locator(".manual-print-preview[data-print-ready=true]");
+    await preview.waitFor();
+    assert.match(await preview.innerText(), /予約の状態を確認します。/u);
+    assert.equal(await web.evaluate(() => window.testPrintCount ?? 0), 0);
+    const pixels = await preview.locator(".manual-print-step img").evaluate(async (img) => {
+      await img.decode();
+      const canvas = new OffscreenCanvas(img.naturalWidth, img.naturalHeight);
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(img, 0, 0);
+      return [ctx.getImageData(80, 45, 1, 1).data[0], ctx.getImageData(10, 10, 1, 1).data[0]];
+    });
+    assert.ok(pixels[0] < 55 && pixels[1] > 190, "the actual decoded preview must preserve the redaction and surrounding image");
+    const pdf = await web.pdf({ format: "A4", printBackground: true });
+    assert.equal(pdf.subarray(0, 5).toString(), "%PDF-");
+    const retained = await readDraft();
+    assert.equal(retained.screenshots[0].dataUrl, dataUrl);
+    assert.deepEqual(retained.screenshots[0].masks, [mask]);
+    assert.equal(await getStorage(worker, officeIntentStorageKey(id)), null);
+    assert.equal(fixture.database.prepare("SELECT COUNT(*) AS n FROM manuals").get().n, 1);
+    assert.equal(fixture.database.prepare("SELECT status FROM claim_intents").get().status, "completed");
+    assert.equal(requests.some(({ path, method }) => method !== "GET" && path.startsWith("/api/") && path.includes("/share")), false);
+    assert.equal(fixture.database.prepare("SELECT COUNT(*) AS n FROM share_links").get().n, 0);
+    await preview.getByRole("button", { name: "PDF / 印刷" }).click();
+    await web.waitForFunction(() => window.testPrintCount === 1);
+    await web.reload({ waitUntil: "networkidle" });
+    assert.equal(await web.locator(".manual-print-preview").count(), 0);
+    assert.equal(await web.evaluate(() => window.testPrintCount ?? 0), 0);
+  } finally {
+    await closeContext(context);
+    fixture.restoreFetch();
+    await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => undefined);
+  }
+});
+
 test("editor startRegistration creates the real Office handoff for both synthetic providers", { timeout: 600_000 }, async () => {
   for (const provider of ["google", "chatgpt"]) {
     const fixture = await createFixture(provider);
@@ -449,7 +742,8 @@ test("editor startRegistration creates the real Office handoff for both syntheti
         try {
           ({ context } = await openExtension(profile));
           const onboardingReferers = [];
-          await installStagingRoutes(context, fixture, provider, { cancelFirst: true, onboardingReferers });
+          const routes = { cancelFirst: true, onboardingReferers };
+          await installStagingRoutes(context, fixture, provider, routes);
           const worker = context.serviceWorkers()[0];
           const extensionId = new URL(worker.url()).hostname;
           const draftId = `office-generated-${provider}-${officeFormat}`;
@@ -468,17 +762,10 @@ test("editor startRegistration creates the real Office handoff for both syntheti
           await editor.locator("#outputGate").waitFor({ state: "visible", timeout: 10_000 });
           await editor.locator("#startRegistration:not([disabled])").waitFor({ timeout: 15_000 });
 
-          const stagingPagePromise = (async () => {
-            const deadline = Date.now() + 30_000;
-            while (Date.now() < deadline) {
-              const page = context.pages().find((candidate) => candidate.url().startsWith(`${STAGING_ORIGIN}/onboarding/continue`));
-              if (page) return page;
-              await new Promise((resolve) => setTimeout(resolve, 100));
-            }
-            throw new Error(`generated staging page did not open for ${provider}/${officeFormat}`);
-          })();
-          const registrationClick = editor.locator("#startRegistration").click();
-          const stagingPage = await stagingPagePromise;
+          const newTab = context.waitForEvent("page", { timeout: 15_000 });
+          routes.newTab = newTab;
+          const [stagingPage] = await Promise.all([newTab, editor.locator("#startRegistration").click()]);
+          await stagingPage.waitForURL((url) => url.origin === STAGING_ORIGIN && url.pathname === "/onboarding/continue", { waitUntil: "commit", timeout: 30_000 });
           await stagingPage.waitForSelector("#bootstrap", { timeout: 20_000 });
           const intent = await (async () => {
             const deadline = Date.now() + 10_000;
@@ -577,7 +864,6 @@ test("editor startRegistration creates the real Office handoff for both syntheti
             await bootstrapButton.click();
           }
           await stagingPage.getByRole("button", { name: "この内容で保存する" }).click();
-          await registrationClick;
           await waitForCompleted(worker, handoffStorageKey(handoffId));
           const completed = await getStorage(worker, handoffStorageKey(handoffId));
           assert.equal(completed.outputAction, "office");
@@ -590,7 +876,7 @@ test("editor startRegistration creates the real Office handoff for both syntheti
 
           const download = await Promise.race([
             downloadPromise,
-            new Promise((_, reject) => setTimeout(() => reject(new Error("Office download did not start while the editor remained open")), 30_000))
+            new Promise((_, reject) => setTimeout(() => reject(new Error("Office download did not start while the editor remained open")), 30_000).unref())
           ]);
           const downloadedPath = await download.path();
           assert.ok(downloadedPath);
@@ -598,8 +884,8 @@ test("editor startRegistration creates the real Office handoff for both syntheti
           assert.match(await download.suggestedFilename(), new RegExp(`\\.${officeFormat}$`));
 
           const wrongFormat = officeFormat === "docx" ? "pptx" : "docx";
-          assert.deepEqual(await sendExternalMessage(stagingPage, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.office-return", handoffId, launchId, officeFormat: wrongFormat }), { ok: false, error: "OFFICE_RETURN_REJECTED" });
-          assert.deepEqual(await sendExternalMessage(stagingPage, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.office-return", handoffId, launchId: "Z".repeat(43), officeFormat }), { ok: false, error: "OFFICE_RETURN_REJECTED" });
+          assert.deepEqual(await sendExternalMessage(stagingPage, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.office-return", handoffId, launchId, officeFormat: wrongFormat }), { ok: false, error: "OFFICE_RETURN_REJECTED" });
+          assert.deepEqual(await sendExternalMessage(stagingPage, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.office-return", handoffId, launchId: "Z".repeat(43), officeFormat }), { ok: false, error: "OFFICE_RETURN_REJECTED" });
           assert.equal((await getStorage(worker, handoffStorageKey(handoffId))).officeReturnReceipt, undefined);
           assert.equal(await getStorage(worker, officeIntentStorageKey(draftId)), null);
           assert.equal((await getStorage(worker, handoffStorageKey(handoffId))).officeReturnReceipt, undefined);

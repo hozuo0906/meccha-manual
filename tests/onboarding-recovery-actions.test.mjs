@@ -16,7 +16,7 @@ function memoryIndexedDb(drafts) {
     } }; request.onsuccess?.();
   }); return request; } };
 }
-async function runRecovery({ requestedAction, changed = false, serverStatus = "completed", withBranding = false, confirmationWaitMs = 0 }) {
+async function runRecovery({ requestedAction, changed = false, serverStatus = "completed", withBranding = false, confirmationWaitMs = 0, navigateAt }) {
   const originalNow = Date.now;
   const previous = { chrome: globalThis.chrome, indexedDB: globalThis.indexedDB, OffscreenCanvas: globalThis.OffscreenCanvas, createImageBitmap: globalThis.createImageBitmap };
   const storage = new Map();
@@ -52,13 +52,18 @@ async function runRecovery({ requestedAction, changed = false, serverStatus = "c
     const button = { textContent: "", listeners: new Map(), addEventListener(type, callback) { this.listeners.set(type, callback); }, removeEventListener(type) { this.listeners.delete(type); } };
     const status = { textContent: "", className: "", focus() {} };
     const summaryNodes = new Map();
-    const location = { hash: url.hash, pathname: url.pathname, search: url.search, href: url.href };
+    const location = { hash: url.hash, pathname: url.pathname, search: url.search, origin: url.origin, href: url.href, assign(target) { this.href = target; } };
     const context = {
       document: { querySelector(selector) { return selector === "#onboarding" ? { dataset: { bootstrapEnabled: "true" } } : selector === "#status" ? status : selector.startsWith("#save-") ? (summaryNodes.get(selector) || (summaryNodes.set(selector, { focus() {} }), summaryNodes.get(selector))) : button; } },
       window: { addEventListener() {} }, location,
       history: { replaceState() { location.hash = ""; } },
       sessionStorage: { getItem(key) { return session.get(key) ?? null; }, setItem(key, value) { session.set(key, value); } },
-      chrome: { runtime: { async sendMessage(_id, message) { messages.push(structuredClone(message)); return handleExternalCloudClaimMessage(message, { url: ORIGIN + "/onboarding/continue" }); } } },
+      chrome: { runtime: { async sendMessage(_id, message) {
+        messages.push(structuredClone(message));
+        const result = await handleExternalCloudClaimMessage(message, { url: ORIGIN + "/onboarding/continue" });
+        if (navigateAt === "before-post" && message.type === "handoff.finalize-pending") location.hash = "#handoff=" + "N".repeat(43);
+        return result;
+      } } },
       async fetch(path, options) {
         requests.push({ path, method: options.method, ...(options.method === "POST" ? { body: JSON.parse(options.body) } : {}) });
         if (withBranding && options.method === "PUT" && path === `/api/onboarding/claim-intents/${pending.claimIntentId}/branding/logo`) {
@@ -68,10 +73,25 @@ async function runRecovery({ requestedAction, changed = false, serverStatus = "c
           return Response.json({ status: "ready", logoId: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee" });
         }
         if (options.method === "GET" && path === `/api/onboarding/claims/${pending.claimIntentId}?operationId=${pending.operationId}`) {
+          if (serverStatus === "moved-401") {
+            location.hash = "#handoff=" + "N".repeat(43);
+            return Response.json({}, { status: 401 });
+          }
+          if (serverStatus === "moved-completed") {
+            return { ok: true, status: 200, async json() {
+              location.hash = "#handoff=" + "N".repeat(43);
+              return { status: "completed", manualId: cloudRef.manualId, cloudRef };
+            } };
+          }
           if (serverStatus === "forbidden") return Response.json({ error: "CLAIM_INTENT_NOT_FOUND" }, { status: 404 });
           return Response.json(serverStatus === "completed" ? { status: "completed", manualId: cloudRef.manualId, cloudRef } : { status: serverStatus, claimIntentId: pending.claimIntentId, operationId: pending.operationId, workspaceId: cloudRef.workspaceId, expiresAt: pending.expiresAt });
         }
-        if (options.method === "POST" && path === `/api/onboarding/claims/${pending.claimIntentId}` && serverStatus === "pending" && !changed) return Response.json({ status: "claimed", manualId: cloudRef.manualId, cloudRef });
+        if (options.method === "POST" && path === `/api/onboarding/claims/${pending.claimIntentId}` && serverStatus === "pending" && !changed) {
+          return { ok: true, status: 200, async json() {
+            if (navigateAt === "after-post") location.hash = "#handoff=" + "N".repeat(43);
+            return { status: "claimed", manualId: cloudRef.manualId, cloudRef };
+          } };
+        }
         throw new Error("Unexpected cloud write: " + path);
       },
       crypto, URL, URLSearchParams, Date, TextEncoder, TextDecoder, Uint8Array, Blob, btoa, atob
@@ -100,6 +120,14 @@ async function runRecovery({ requestedAction, changed = false, serverStatus = "c
     assert.equal(requests.filter((request) => request.path === "/api/onboarding/bootstrap").length, 0);
     assert.equal(drafts.get(original.id).title, current.title);
     assert.equal(drafts.get(original.id).selectedStepId, "step-17");
+    if (navigateAt || serverStatus.startsWith("moved-")) {
+      assert.equal(location.href, url.href, "a previous 401 must not overwrite navigation");
+      assert.equal(session.has("meccha-manual:product-login-return"), false);
+      assert.equal(messages.some(message => message.type === "handoff.completed"), false, "do not finish the previous handoff");
+      assert.equal(storage.get(handoffStorageKey(pending.handoffId)).status, "finalize-pending");
+      assert.equal(drafts.get(original.id).cloudRef, undefined);
+      return requests;
+    }
     if (serverStatus === "expired") {
       assert.equal(storage.get(handoffStorageKey(pending.handoffId)).status, "expired");
       assert.equal(drafts.get(original.id).cloudRef, undefined);
@@ -126,7 +154,7 @@ async function runRecovery({ requestedAction, changed = false, serverStatus = "c
       assert.equal(drafts.get(original.id).cloudRef.manualId, cloudRef.manualId);
       assert.equal(button.textContent, requestedAction === "share" ? "共有設定を開く" : "保存した手順書を開く");
       button.onclick();
-      assert.equal(location.href, requestedAction === "share" ? `/manuals?shareManualId=${cloudRef.manualId}` : "/manuals");
+      assert.equal(location.href, requestedAction === "share" ? `/manuals?shareManualId=${cloudRef.manualId}` : "/manuals#saved");
     } else {
       assert.equal(requests.length, 1, "changed local data never overwrites the old pending snapshot");
       assert.equal(storage.get(handoffStorageKey(pending.handoffId)).status, "finalize-pending");
@@ -172,6 +200,20 @@ test("confirmation after the real 10-minute snapshot TTL refreshes the logo snap
   assert.deepEqual(requests.map(row => row.method), ["GET", "PUT", "POST"]);
   assert.equal(requests.at(-1).body.manual.branding.logoId, "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee");
 });
+
+for (const navigateAt of ["before-post", "after-post"]) {
+  test(`opening another operation leaves the previous save recoverable: ${navigateAt}`, async () => {
+    const requests = await runRecovery({ requestedAction: "save", serverStatus: "pending", navigateAt });
+    assert.deepEqual(requests.map(row => row.method), navigateAt === "before-post" ? ["GET"] : ["GET", "POST"]);
+  });
+}
+
+for (const serverStatus of ["moved-401", "moved-completed"]) {
+  test(`a different handoff is already opening when a previous status arrives: ${serverStatus}`, async () => {
+    const requests = await runRecovery({ requestedAction: "save", serverStatus });
+    assert.deepEqual(requests.map(row => row.method), ["GET"]);
+  });
+}
 
 for (const requestedAction of ["save", "share"]) for (const changed of [false, true]) {
   test(`server-confirmed expiry releases ${requestedAction} recovery with changed local content=${changed}`, async () => {

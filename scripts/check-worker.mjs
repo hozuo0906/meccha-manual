@@ -79,7 +79,12 @@ const requiredAppSnippets = [
   "サービスを読み込めません",
   "ワークスペースを作成",
   "id=\"manual-nav-button\"",
-  "aria-disabled=\"true\"><span>操作を記録</span><span class=\"nav-status\">準備中</span>"
+  'aria-haspopup="dialog" aria-controls="recording-guide"',
+  '<dialog id="recording-guide" aria-labelledby="recording-guide-title"',
+  "brave://extensions",
+  "chrome://extensions",
+  "記録を開始",
+  "終了して編集"
 ];
 
 const forbiddenSnippets = [

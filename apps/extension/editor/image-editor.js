@@ -9,13 +9,55 @@ import {
   resizeAnnotation
 } from "./image-annotations.js";
 import { drawScreenshot } from "./image-renderer.js";
+import { createShapeControls } from "./shape-controls.js";
 import { createPersonalInfoValue, createSyntheticPerson, isSyntheticPersonalInfoValue, syntheticPersonForReplacementAnnotations, syntheticPersonIndex, SYNTHETIC_PEOPLE, PERSONAL_INFO_TYPES } from "./personal-info-replacement.js";
 
-const TOOL_LABELS = { select: "選択", text: "文字", rectangle: "四角", ellipse: "丸", arrow: "矢印", mask: "黒塗り", crop: "切り抜き", replacement: "個人情報置換" };
+const TOOL_LABELS = { select: "選択", text: "文字", rectangle: "四角形", ellipse: "円", arrow: "矢印", mask: "黒塗り", crop: "切り抜き", replacement: "個人情報置換" };
 const REPLACEMENT_LABELS = { name: "氏名", kana: "カナ", phone: "電話", email: "メール", postal: "郵便", address: "住所" };
 const MIN_DRAG_SIZE = 0.01;
 const HANDLE_SIZE = 0.045;
 const clamp = (value, min = 0, max = 1) => Math.max(min, Math.min(max, value));
+const CENTERED_SHAPES = {
+  mask: { x: 0.36, y: 0.44, width: 0.28, height: 0.12 },
+  rectangle: { x: 0.34, y: 0.38, width: 0.32, height: 0.24 },
+  ellipse: { x: 0.34, y: 0.38, width: 0.32, height: 0.24 },
+  arrow: { x1: 0.34, y1: 0.62, x2: 0.66, y2: 0.38 }
+};
+
+function resizeShape(item, dx, dy) {
+  if (item.type === "arrow") {
+    // Move the tip directly, including for horizontal and reversed arrows.
+    let x2 = clamp(item.x2 + dx), y2 = clamp(item.y2 + dy);
+    if (Math.hypot(item.x1 - x2, item.y1 - y2) < 0.001) {
+      x2 = clamp(x2 + dx); y2 = clamp(y2 + dy);
+      if (Math.hypot(item.x1 - x2, item.y1 - y2) < 0.001) return item;
+    }
+    return { ...item, x2, y2 };
+  }
+  return {
+    ...item,
+    width: dx ? Math.min(1 - item.x, Math.max(0.001, item.width + dx)) : item.width,
+    height: dy ? Math.min(1 - item.y, Math.max(0.001, item.height + dy)) : item.height
+  };
+}
+
+// Preserve a plain, fully contained highlight so the reader can zoom in
+// on it. Blackouts, replacements, partial marks and mixed layers always
+// follow the flattened crop path. No out-of-crop data survives in the bitmap.
+export function cropHighlights(annotations, masks, source, crop) {
+  if (masks.length || !annotations.length || annotations.some((item) => item.type !== "rectangle")) return null;
+  const result = [];
+  for (const item of annotations) {
+    const x = item.x * source.width - crop.left;
+    const y = item.y * source.height - crop.top;
+    const width = item.width * source.width;
+    const height = item.height * source.height;
+    const inset = item.strokeWidth / 2;
+    if (x < inset || y < inset || x + width + inset > crop.width || y + height + inset > crop.height) return null;
+    result.push({ ...item, x: x / crop.width, y: y / crop.height, width: width / crop.width, height: height / crop.height });
+  }
+  return cloneAnnotations(result);
+}
 
 function pointerPoint(event, canvas) {
   const rect = canvas.getBoundingClientRect();
@@ -104,6 +146,10 @@ export function createImageEditor({ dialog, canvas, screenshot, onSave, onCancel
   replacementKeyboardHelp.textContent = "範囲を追加後、選択した範囲を矢印キーで移動できます。元の画像の文字は表示せず、選んだ種別の架空値を表示します。";
   replacementKeyboardHelp.textContent += "画像に焼き込まれた架空人物は自動判定できないため、見えている氏名・カナに合う架空人物を選んでください。";
   replacementAddButton.setAttribute("aria-describedby", replacementKeyboardHelp.id);
+  const toolGroup = dialog.querySelector(".tool-group");
+  const shapes = toolGroup && createShapeControls(toolGroup, {
+    signal, onAdd: addCenteredShape, onAdjust: (key, resize) => adjustSelected(key, resize, 0.02)
+  });
   const errorPanel = document.createElement("div"); errorPanel.className = "image-editor-error"; errorPanel.hidden = true;
   const errorText = document.createElement("p"); errorText.textContent = "画像を表示できませんでした。元の画像は保持しています。";
   const retryImage = document.createElement("button"); retryImage.type = "button"; retryImage.textContent = "画像をもう一度読み込む"; retryImage.dataset.editorRetry = "true";
@@ -131,9 +177,17 @@ export function createImageEditor({ dialog, canvas, screenshot, onSave, onCancel
   let crop = null;
   const undo = [], redo = [];
   let editGroup = null;
-  const historyValue = () => structuredClone({ working, crop });
+  const historyValue = () => structuredClone({ working, crop, selected: selectedShape() ? selected : null });
   function remember(group = null) { if (!group || editGroup !== group) { undo.push(historyValue()); if (undo.length > 60) undo.shift(); } editGroup = group; redo.length = 0; }
-  function restoreHistory(from, to) { if (!from.length || state !== "editing") return; to.push(historyValue()); const value = from.pop(); working = value.working; crop = value.crop; selected = null; editGroup = null; refreshSelection(); redraw(); }
+  function restoreHistory(from, to) {
+    if (!from.length || state !== "editing") return;
+    to.push(historyValue());
+    const value = from.pop();
+    working = value.working; crop = value.crop; selected = null; editGroup = null;
+    if (value.selected && colorHexInput?.getAttribute("aria-invalid") !== "true") selectItem(value.selected.kind, value.selected.id);
+    refreshSelection();
+    if (redraw()) setStatus(from === undo ? "元に戻しました。" : "やり直しました。");
+  }
   function closeEditor(reason) { dialog.close(reason); onClose?.(reason); }
 
   function setStatus(message) { if (!disposed && status) status.textContent = message; }
@@ -141,6 +195,8 @@ export function createImageEditor({ dialog, canvas, screenshot, onSave, onCancel
   function isBusy() { return state === "loading" || state === "saving" || state === "error"; }
   function setControlsDisabled(disabled) {
     toolButtons.forEach((button) => { button.disabled = disabled; });
+    shapes?.setDisabled(disabled);
+    replacementAddButton.disabled = disabled;
     if (textInput) textInput.disabled = disabled;
     if (fontSizeInput) fontSizeInput.disabled = disabled;
     if (replacementTypeInput) replacementTypeInput.disabled = disabled;
@@ -168,6 +224,10 @@ export function createImageEditor({ dialog, canvas, screenshot, onSave, onCancel
     if (!selectionValue) return null;
     const list = selectionValue.kind === "annotation" ? working.annotations : working.masks;
     return list.find((item) => item.id === selectionValue.id) || null;
+  }
+  function selectedShape() {
+    const type = selected?.kind === "mask" ? "mask" : itemFor()?.type;
+    return CENTERED_SHAPES[type] ? type : null;
   }
   function previewItem() {
     if (!drag) return null;
@@ -229,10 +289,46 @@ export function createImageEditor({ dialog, canvas, screenshot, onSave, onCancel
     catch { showImageError(); setStatus("画像の編集内容を確認できません。キャンセルすると元の画像へ戻れます。"); return false; }
   }
 
-  function selectTool(next) {
-    if (disposed || isBusy()) return;
+  function revealToolButton() {
+    const active = document.activeElement;
+    if (disposed || (active !== replacementAddButton && !shapes?.panel.contains(active))) return;
+    const tools = active.closest(".image-editor-tools");
+    if (!tools) return;
+    // Some narrow layouts scroll the workspace instead of the tools. Leave the page and canvas alone.
+    const pane = getComputedStyle(tools).overflowY === "visible" ? tools.closest(".image-editor-workspace") : tools;
+    if (!pane) return;
+    const bounds = pane.getBoundingClientRect();
+    const button = active.getBoundingClientRect();
+    const clearance = 6; // Include the focus ring and its offset.
+    if (active !== replacementAddButton) {
+      const panel = shapes.panel.getBoundingClientRect();
+      const group = active.closest('[role="group"]')?.getBoundingClientRect();
+      const available = bounds.height - clearance * 2;
+      const region = panel.height <= available ? panel : group?.height <= available ? group : null;
+      if (region) {
+        if (region.top < bounds.top + clearance) pane.scrollTop += region.top - bounds.top - clearance;
+        else if (region.bottom > bounds.bottom - clearance) pane.scrollTop += region.bottom - bounds.bottom + clearance;
+        return;
+      }
+    }
+    if (button.top < bounds.top + clearance || button.bottom > bounds.bottom - clearance) {
+      pane.scrollTop += (button.top + button.bottom - bounds.top - bounds.bottom) / 2;
+    }
+  }
+  function focusToolButton(button) {
+    button.focus({ preventScroll: true });
+    revealToolButton();
+  }
+  function focusReplacementButton() {
+    replacementAddButton.focus({ preventScroll: true });
+    revealToolButton();
+  }
+  function selectTool(next, showAdd = false) {
+    if (disposed || isBusy() || drag) return;
+    if (next !== "select" && next !== selectedShape() && (CENTERED_SHAPES[next] || selectedShape())) selected = null;
     editGroup = null; tool = next; toolButtons.forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.editorTool === next))); setStatus(`${TOOL_LABELS[next]}を選択中`); refreshSelection();
-    if (next === "replacement") replacementAddButton.focus({ preventScroll: true });
+    if (next === "replacement") focusReplacementButton();
+    if (showAdd && CENTERED_SHAPES[next] && shapes) focusToolButton(shapes.add);
   }
   function selectItem(kind, id) {
     selected = { kind, id }; const item = itemFor();
@@ -245,6 +341,14 @@ export function createImageEditor({ dialog, canvas, screenshot, onSave, onCancel
   }
   function refreshSelection() {
     const current = itemFor();
+    const shape = selectedShape();
+    const adding = CENTERED_SHAPES[tool] && (!shape || shape === tool);
+    const focusedControl = shapes?.panel.contains(document.activeElement) && document.activeElement;
+    shapes?.update({
+      addLabel: adding ? TOOL_LABELS[tool] : null,
+      selectedLabel: TOOL_LABELS[shape],
+      mask: (shape || tool) === "mask", arrow: (shape || tool) === "arrow"
+    });
     if (colorHexInput && !current) { colorHexInput.value = "#087f7a"; colorHexInput.removeAttribute("aria-invalid"); }
     if (propertyGroup) propertyGroup.hidden = (!current || selected?.kind !== "annotation") && tool !== "replacement";
     dialog.querySelectorAll("[data-text-property]").forEach((node) => { node.hidden = current?.type !== "text"; });
@@ -258,12 +362,23 @@ export function createImageEditor({ dialog, canvas, screenshot, onSave, onCancel
     const entries = [...working.annotations.map((item, index) => ({ ...item, kind: "annotation", label: `${TOOL_LABELS[item.type]}${item.type === "replacement" ? `（${REPLACEMENT_LABELS[item.category] || "個人情報"}）` : ""} ${index + 1}` })), ...working.masks.map((item, index) => ({ ...item, kind: "mask", label: `黒塗り ${index + 1}` }))];
     entries.forEach((entry) => {
       const row = document.createElement("div"); const choose = document.createElement("button"); choose.type = "button"; choose.textContent = entry.label; choose.setAttribute("aria-pressed", String(selected?.id === entry.id));
-      choose.addEventListener("click", () => { if (isBusy()) return; selectItem(entry.kind, entry.id); refreshSelection(); redraw(); }, { signal });
+      choose.addEventListener("click", (event) => {
+        if (isBusy() || drag) return;
+        selectItem(entry.kind, entry.id);
+        if (selectedShape() && tool !== "select") selectTool("select");
+        else refreshSelection();
+        if (redraw() && event.detail === 0 && selectedShape() && shapes) focusToolButton(shapes.firstMove);
+      }, { signal });
       const remove = document.createElement("button"); remove.type = "button"; remove.textContent = "削除"; remove.setAttribute("aria-label", `${entry.label}を削除`); remove.title = `${entry.label}を削除`; remove.dataset.editorDelete = entry.id;
       remove.addEventListener("click", () => { if (isBusy()) return; remember(); if (entry.kind === "annotation") working.annotations = working.annotations.filter((item) => item.id !== entry.id); else working.masks = working.masks.filter((item) => item.id !== entry.id); if (selected?.id === entry.id) selected = null; refreshSelection(); redraw(); }, { signal });
       row.append(choose, remove); selection.append(row);
     });
     setControlsDisabled(isBusy());
+    if (focusedControl && focusedControl.closest("[hidden]")) {
+      if (!shapes.add.hidden) focusToolButton(shapes.add);
+      else if (shape) focusToolButton(shapes.firstMove);
+      else canvas.focus({ preventScroll: true });
+    }
   }
   function createTextAt(point) {
     if (working.annotations.length >= MAX_ANNOTATIONS) { setStatus(`追加できる文字や図形は${MAX_ANNOTATIONS}件までです。`); return; }
@@ -282,8 +397,58 @@ export function createImageEditor({ dialog, canvas, screenshot, onSave, onCancel
     if (isBusy() || tool !== "replacement") return;
     remember("replacement:add");
     createReplacementAt({ x: 0.36, y: 0.42 }, { x: 0.36, y: 0.42, width: 0.28, height: 0.12 });
-    replacementAddButton.focus({ preventScroll: true });
     setStatus("置換範囲を追加しました。矢印キーで移動し、適用または取消を選べます。");
+    focusReplacementButton();
+  }
+  function addCenteredShape(event) {
+    const geometry = CENTERED_SHAPES[tool];
+    if (!geometry || state !== "editing" || disposed || drag) return;
+    const kind = tool === "mask" ? "mask" : "annotation";
+    const list = kind === "mask" ? working.masks : working.annotations;
+    const existing = list.find((item) => (kind === "mask" || item.type === tool)
+      && Object.entries(geometry).every(([key, value]) => Math.abs(item[key] - value) < 1e-8));
+    if (existing) {
+      selectItem(kind, existing.id);
+      refreshSelection();
+      if (redraw()) setStatus(`中央の${TOOL_LABELS[tool]}を移動してください。`);
+      return;
+    }
+    if (kind === "annotation" && list.length >= MAX_ANNOTATIONS) {
+      setStatus(`追加できる文字や図形は${MAX_ANNOTATIONS}件までです。`);
+      return;
+    }
+    const item = kind === "mask"
+      ? { id: crypto.randomUUID(), ...geometry }
+      : normalizeAnnotation({ type: tool, ...geometry });
+    if (!item) return;
+    remember();
+    list.push(item);
+    selectItem(kind, item.id);
+    refreshSelection();
+    if (redraw()) {
+      setStatus(`${TOOL_LABELS[tool]}を中央に追加しました。`);
+      // Leave the pointer over Add so a second click cannot land on an adjustment.
+      if (!event?.detail) revealToolButton();
+    }
+  }
+  function adjustSelected(key, resize, distance, repeat = false) {
+    const item = itemFor();
+    if (!item || state !== "editing" || disposed || drag) return;
+    const dx = key === "ArrowLeft" ? -distance : key === "ArrowRight" ? distance : 0;
+    const dy = key === "ArrowUp" ? -distance : key === "ArrowDown" ? distance : 0;
+    const resizing = resize && selectedShape();
+    const next = resizing ? resizeShape(item, dx, dy) : moveAnnotation(item, dx, dy);
+    if (Object.keys(next).every((field) => item[field] === next[field])) return;
+    // A held arrow key is one undoable gesture. Separate presses remain independent.
+    if (!repeat) editGroup = null;
+    remember(`${resizing ? "resize" : "move"}:${item.id}:${key}`);
+    Object.assign(item, next);
+    if (!redraw() || !selectedShape()) return;
+    const percent = (value) => `${Math.round(value * 1000) / 10}%`;
+    const bounds = boundsFor(selected.kind, item);
+    if (!resizing) setStatus(`左 ${percent(bounds.x)}、上 ${percent(bounds.y)}`);
+    else if (item.type === "arrow") setStatus(`先端 左 ${percent(item.x2)}、上 ${percent(item.y2)}`);
+    else setStatus(`幅 ${percent(bounds.width)}、高さ ${percent(bounds.height)}`);
   }
   function findTarget(point) {
     const mask = [...working.masks].reverse().find((candidate) => point.x >= candidate.x && point.x <= candidate.x + candidate.width && point.y >= candidate.y && point.y <= candidate.y + candidate.height);
@@ -346,14 +511,22 @@ export function createImageEditor({ dialog, canvas, screenshot, onSave, onCancel
   }
   function handleKeydown(event) {
     if (event.key === "Escape" && inline) { event.preventDefault(); if (state !== "saving") cancel(); return; }
-    if (state !== "editing") return;
+    if (state !== "editing" || event.isComposing || drag) return;
+    if (event.key === "Enter" && event.repeat && (event.target === shapes?.add || event.target.dataset?.editorTool)) {
+      event.preventDefault(); return;
+    }
     if (event.key === "Enter" && tool === "replacement" && !selected && !event.target.closest("input, textarea, select, button")) { event.preventDefault(); addKeyboardReplacement(); return; }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") { event.preventDefault(); event.stopPropagation(); restoreHistory(event.shiftKey ? redo : undo, event.shiftKey ? undo : redo); return; }
-    if (event.target.closest("input, textarea, select")) return;
+    if (event.ctrlKey || event.metaKey || event.altKey || event.target.closest("input, textarea, select")) return;
+    if (event.target === canvas && event.key === "Enter" && CENTERED_SHAPES[tool]) {
+      event.preventDefault();
+      if (!event.repeat) addCenteredShape();
+      return;
+    }
     if (event.key === "Delete" && selected) { remember(); if (selected.kind === "annotation") working.annotations = working.annotations.filter((item) => item.id !== selected.id); else working.masks = working.masks.filter((item) => item.id !== selected.id); selected = null; refreshSelection(); redraw(); return; }
     if (!selected || !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) return;
-    event.preventDefault(); remember(); const deltaX = event.key === "ArrowLeft" ? -0.005 : event.key === "ArrowRight" ? 0.005 : 0; const deltaY = event.key === "ArrowUp" ? -0.005 : event.key === "ArrowDown" ? 0.005 : 0;
-    if (selected.kind === "annotation") working.annotations = working.annotations.map((item) => item.id === selected.id ? moveAnnotation(item, deltaX, deltaY) : item); else working.masks = working.masks.map((item) => item.id === selected.id ? { ...item, x: clamp(item.x + deltaX, 0, 1 - item.width), y: clamp(item.y + deltaY, 0, 1 - item.height) } : item); redraw();
+    event.preventDefault();
+    adjustSelected(event.key, event.shiftKey, 0.005, event.repeat);
   }
   async function save() {
     if (disposed || state !== "editing" || !image) return;
@@ -364,14 +537,16 @@ export function createImageEditor({ dialog, canvas, screenshot, onSave, onCancel
       const masks = copyMasks(working.masks);
       let output = { annotations, masks };
       if (crop) {
-        const full = document.createElement("canvas"); drawScreenshot(full.getContext("2d"), image, output);
         const clipped = document.createElement("canvas");
         const left = Math.floor(crop.x * image.width), top = Math.floor(crop.y * image.height);
         clipped.width = Math.max(1, Math.floor(crop.width * image.width)); clipped.height = Math.max(1, Math.floor(crop.height * image.height));
+        const highlights = cropHighlights(annotations, masks, image, { left, top, width: clipped.width, height: clipped.height });
+        const full = document.createElement("canvas");
+        drawScreenshot(full.getContext("2d"), image, highlights ? { annotations: [], masks: [] } : output);
         clipped.getContext("2d").drawImage(full, left, top, clipped.width, clipped.height, 0, 0, clipped.width, clipped.height);
         const dataUrl = clipped.toDataURL("image/png");
         if (Math.floor(dataUrl.slice(dataUrl.indexOf(",") + 1).length * 3 / 4) > 10 * 1024 * 1024) throw new RangeError("IMAGE_OUTPUT_TOO_LARGE");
-        output = { annotations: [], masks: [], dataUrl, ...(screenshot.privacyReview ? { privacyReview: cropReviewRegions(screenshot.privacyReview, crop) } : {}) };
+        output = { annotations: highlights || [], masks: [], dataUrl, ...(screenshot.privacyReview ? { privacyReview: cropReviewRegions(screenshot.privacyReview, crop) } : {}) };
       }
       const focusTarget = await onSave(output); if (focusTarget === false) throw new Error("save failed");
       state = "closed"; onStateChange?.("closed"); closeEditor("save"); (focusTarget || restoreFocus)?.focus?.();
@@ -379,17 +554,22 @@ export function createImageEditor({ dialog, canvas, screenshot, onSave, onCancel
   }
   function cancel() { if (disposed || state === "saving") return; generation += 1; drag = null; state = "closed"; onStateChange?.("closed"); onCancel?.(); closeEditor("cancel"); restoreFocus?.focus?.(); }
 
-  toolButtons.forEach((button) => button.addEventListener("click", () => selectTool(button.dataset.editorTool), { signal }));
+  toolButtons.forEach((button) => button.addEventListener("click", (event) => {
+    selectTool(button.dataset.editorTool, event.detail === 0 || event.pointerType === "touch");
+  }, { signal }));
   function applyColor(value) { const item = itemFor(); if (isBusy() || !item || selected?.kind !== "annotation" || !/^#[\da-f]{6}$/i.test(value)) return; remember(`color:${item.id}`); item.color = value.toLowerCase(); if(colorInput)colorInput.value=item.color; redraw(); }
   colorInput?.addEventListener("input", () => { applyColor(colorInput.value); if(colorHexInput){colorHexInput.value=colorInput.value;colorHexInput.removeAttribute("aria-invalid");} }, { signal });
   colorHexInput?.addEventListener("input", () => { const valid=/^#[\da-f]{6}$/i.test(colorHexInput.value);colorHexInput.setAttribute("aria-invalid",String(!valid));if(valid)applyColor(colorHexInput.value);else setStatus("色は # と6桁のカラーコードで入力してください。最後に確認できた色を保持しています。"); }, { signal });
   textInput?.addEventListener("input", handleTextInput, { signal }); textInput?.addEventListener("compositionend", handleTextInput, { signal }); fontSizeInput?.addEventListener("input", handleFontSizeInput, { signal }); replacementTypeInput?.addEventListener("change", handleReplacementTypeInput, { signal }); replacementPersonInput?.addEventListener("change", handleReplacementPersonInput, { signal });
   replacementAddButton.addEventListener("click", addKeyboardReplacement, { signal });
+  dialog.ownerDocument?.defaultView?.addEventListener("resize", revealToolButton, { signal });
   canvas.addEventListener("pointerdown", handlePointerDown, { signal }); canvas.addEventListener("pointermove", handlePointerMove, { signal }); canvas.addEventListener("pointerup", handlePointerUp, { signal }); canvas.addEventListener("pointercancel", handlePointerCancel, { signal });
   dialog.addEventListener("keydown", handleKeydown, { signal }); saveButton?.addEventListener("click", save, { signal }); cancelButtons.forEach((button) => button.addEventListener("click", cancel, { signal }));
   dialog.querySelector("form")?.addEventListener("submit", (event) => event.preventDefault(), { signal });
   dialog.addEventListener("focusin", (event) => {
     if (state === "loading" && loadingFocusTarget && event.target !== loadingFocusTarget) focusMovedDuringLoad = true;
+    // A pointer focuses the button before click. Scrolling under the pointer can cancel that click.
+    if (state === "editing" && shapes?.panel.contains(event.target) && event.target.matches(":focus-visible")) revealToolButton();
   }, { signal });
   dialog.addEventListener("cancel", (event) => { event.preventDefault(); if (state !== "saving") cancel(); }, { signal });
 
@@ -415,7 +595,10 @@ export function createImageEditor({ dialog, canvas, screenshot, onSave, onCancel
         // Validate source data before the first draw; invalid data must not reveal the raw image.
         drawScreenshot(canvas.getContext("2d"), image, { annotations: previewAnnotations(working.annotations), masks: working.masks });
         state = "editing"; onStateChange?.("editing"); setControlsDisabled(false); selectTool(initialTool); refreshSelection(); if (!redraw()) return false;
-        if (!focusMovedDuringLoad && document.activeElement === loadingFocusTarget) dialog.querySelector('[data-editor-tool="select"]')?.focus?.({ preventScroll: true });
+        if (!focusMovedDuringLoad && document.activeElement === loadingFocusTarget) {
+          if (CENTERED_SHAPES[tool] && shapes) focusToolButton(shapes.add);
+          else dialog.querySelector('[data-editor-tool="select"]')?.focus?.({ preventScroll: true });
+        }
         loadingFocusTarget = null; setStatus("画像を編集できます。"); return true;
       } catch {
         if (disposed || currentGeneration !== generation) return false; image = null; showImageError(); canvas.width = 1; canvas.height = 1; if (!dialog.contains(document.activeElement) || document.activeElement === document.body) loadingFocusTarget?.focus?.({ preventScroll: true }); loadingFocusTarget = null; setStatus("画像を表示できませんでした。元の画像は変更されていません。キャンセルできます。"); return false;

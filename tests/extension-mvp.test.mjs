@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
 import { mergeCaptureEvents } from "../apps/extension/background/event-merge.js";
+import { cleanDraft } from "../apps/extension/background/cloud-claim.js";
 import { nextRecoveryJournal } from "../apps/extension/background/recovery-journal.js";
 import { recoverWindowSession } from "../apps/extension/background/session-recovery.js";
-import { isSensitiveInput, normalizeCaptureEvent, safeControlName, safeTargetLabel } from "../apps/extension/capture/privacy.js";
+import { isSensitiveInput, normalizeCaptureEvent, safeControlName, safeTargetLabel, selectionInstruction } from "../apps/extension/capture/privacy.js";
 import { addMask, addStep, deleteStep, moveStep, removeMask, updateStepInstruction } from "../apps/extension/editor/draft-model.js";
+import { proposeInstruction, proposedSteps, selectionField } from "../apps/extension/editor/step-cleanup.js";
 import { VIEWPORTS, targetOuterBounds } from "../apps/extension/responsive/viewports.js";
 import { applyResponsiveViewport, originalWindowSnapshot, restoreOriginalWindow } from "../apps/extension/responsive/window-lifecycle.js";
 
@@ -51,6 +53,57 @@ test("responsive correction is bounded and fails closed when clamped", async () 
   assert.equal(updates, 3);
 });
 
+test("phone portrait allows only a stable browser minimum width at the correct height", async () => {
+  const resize = async ({ widths = [451, 451, 451], height = 844, clamped = true, viewport = VIEWPORTS.smartphonePortrait } = {}) => {
+    let current = { id: 1, width: 1350, height: 930, state: "normal" };
+    let attempt = -1;
+    const windowsApi = {
+      get: async () => current,
+      update: async (_id, bounds) => {
+        attempt += 1;
+        current = { ...current, ...bounds, width: clamped ? widths[attempt] + 436 : bounds.width };
+      }
+    };
+    const measure = async () => attempt < 0
+      ? { innerWidth: 914, innerHeight: 840 } : { innerWidth: widths[attempt], innerHeight: height };
+    return applyResponsiveViewport({ windowId: 1, tabId: 3, viewport, windowsApi, measure });
+  };
+  assert.deepEqual(await resize(), { actual: { innerWidth: 451, innerHeight: 844 }, attempts: 3 });
+  assert.equal((await resize({ widths: [451, 451, 390] })).actual.innerWidth, 390);
+  for (const options of [
+    { widths: [481, 481, 481] }, { widths: [451, 462, 451] }, { widths: [375, 375, 375] },
+    { height: 780 }, { clamped: false }, { viewport: VIEWPORTS.tabletPortrait }
+  ]) await assert.rejects(resize(options), /RESPONSIVE_VIEWPORT_UNAVAILABLE/);
+});
+
+test("a late side panel height correction must settle without a fourth window resize", async () => {
+  const run = async (overrides = {}) => {
+    const sizes = [[1180,813], [788,844], [402,836], [402,844], overrides.inner ?? [402,844]];
+    let reads = 0, writes = 0;
+    let current = { id: 1, width: 1180, height: 900, state: "normal" };
+    const windowsApi = {
+      get: async () => reads === 5 ? { ...current, ...overrides.outer } : current,
+      async update(id, bounds) {
+        assert.equal(id, 1);
+        assert.ok(++writes <= 3);
+        current = { ...current, ...bounds, width: Math.max(788, bounds.width) };
+      }
+    };
+    const measure = async () => {
+      const [innerWidth, innerHeight] = sizes[reads++];
+      return { innerWidth, innerHeight };
+    };
+    const result = await applyResponsiveViewport({ windowId: 1, tabId: 3, viewport: VIEWPORTS.smartphonePortrait, windowsApi, measure });
+    assert.equal(reads, 5);
+    assert.equal(writes, 3);
+    return result;
+  };
+  assert.deepEqual(await run(), { attempts: 3, actual: { innerWidth: 402, innerHeight: 844 } });
+  for (const changed of [{ inner: [402,836] }, { inner: [403,844] }, { outer: { width: 800 } }, { outer: { height: 953 } }, { outer: { state: "maximized" } }]) {
+    await assert.rejects(run(changed), /RESPONSIVE_VIEWPORT_UNAVAILABLE/);
+  }
+});
+
 test("restore returns to normal, restores bounds, then restores non-normal state", async () => {
   const calls = [];
   const windowsApi = { get: async () => ({ state: "fullscreen" }), update: async (_id, value) => { calls.push(value); } };
@@ -77,6 +130,64 @@ test("input values and dynamic input metadata never enter normalized events", ()
   const event = normalizeCaptureEvent({ kind: "input", at: 1, eventId: "frame:1", target: { tagName: "input", ariaLabel: "秘密の値", associatedLabel: "秘密の値", placeholder: "秘密の値", value: "秘密の値" } });
   assert.deepEqual(event, { kind: "input", at: 1, label: "入力欄", eventId: "frame:1" });
   assert.equal(JSON.stringify(event).includes("秘密の値"), false);
+});
+
+test("only exact visible native-select labels become local purposes and survive recovery", () => {
+  const labels = [
+    ["状態", "state"], ["ステータス", "status"], ["カテゴリ", "category"], ["カテゴリー", "categoryLong"],
+    ["種類", "type"], ["並び順", "sortOrder"], ["表示件数", "pageSize"]
+  ];
+  for (const [label, purpose] of labels) {
+    for (const suffix of ["", " 必須", " 任意"]) {
+      const target = { tagName: "select", privateValueContext: false, id: "filter-select",
+        associatedLabel: label + suffix, value: "SYNTHETIC-VALUE", option: "SYNTHETIC-OPTION" };
+      const raw = { kind: "input", eventId: "fixture:1", at: 1, target, selectionPurpose: "wrong" };
+      const event = normalizeCaptureEvent(raw);
+      assert.deepEqual(event, { kind: "input", eventId: "fixture:1", at: 1, label: "選択欄", selectionPurpose: purpose });
+      assert.equal(selectionInstruction(event.selectionPurpose), `「${label}」で項目を選びます。`);
+      const journal = nextRecoveryJournal(null, { sessionId: "fixture", events: [raw] });
+      const restored = nextRecoveryJournal(journal, { sessionId: "fixture", events: [event] });
+      assert.deepEqual(mergeCaptureEvents({ events: [] }, restored.events).events, [event]);
+    }
+  }
+});
+
+test("select purposes never accept private, ambiguous, value-derived or arbitrary metadata", () => {
+  const base = { tagName: "select", privateValueContext: false, id: "fixture", associatedLabel: "状態" };
+  const normalize = (changes) => normalizeCaptureEvent({ kind: "input", at: 1, label: "選択欄",
+    selectionPurpose: "status", target: { ...base, ...changes } });
+  for (const associatedLabel of [" 状態", "状態 ", "状態必須", "状態  必須", "状態\n必須", "状態 任意 必須",
+    "状態（任意）", "状\u200b態", "ｽﾃｰﾀｽ", "状態：顧客名", "予約種別", "種類 任意\u0000", "constructor", ["状態"], null]) {
+    assert.deepEqual(normalize({ associatedLabel }), { kind: "input", at: 1, label: "選択欄" });
+  }
+  for (const change of [
+    { privateValueContext: true }, { privateValueContext: undefined }, { id: "" }, { role: "combobox" },
+    { ariaLabel: "状態" }, { associatedLabel: undefined, value: "状態", title: "状態", visibleText: "状態" },
+    { tagName: "input", type: "checkbox" }, { tagName: "div", role: "combobox" }
+  ]) assert.deepEqual(normalize(change), { kind: "input", at: 1, label: "選択欄" });
+  for (const change of [{ name: "access_token" }, { id: "secret" }, { autocomplete: "cc-number" },
+    { type: "password" }, { ariaLabel: "暗証番号" }, { associatedLabel: "状態 認証コード" }]) {
+    const event = normalize(change);
+    assert.deepEqual(event, { kind: "input", at: 1, label: "保護された入力欄" });
+    assert.deepEqual(normalizeCaptureEvent(event), event);
+  }
+  for (const purpose of ["状態", "unknown", "__proto__", "toString", "state\n", ["state"], null]) {
+    const event = normalizeCaptureEvent({ kind: "input", at: 1, label: "選択欄", selectionPurpose: purpose });
+    assert.deepEqual(event, { kind: "input", at: 1, label: "選択欄" });
+    assert.equal(selectionInstruction(purpose), "選択欄から項目を選ぶ");
+  }
+  assert.equal(normalizeCaptureEvent({ kind: "input", label: "入力欄", selectionPurpose: "state" }).selectionPurpose, undefined);
+  assert.equal(normalizeCaptureEvent({ kind: "input", label: "選択欄", selectionPurpose: "state", value: "extra" }).selectionPurpose, undefined);
+  assert.equal(normalizeCaptureEvent({ kind: "click", target: base, selectionPurpose: "state" }).selectionPurpose, undefined);
+});
+
+test("cloud metadata keeps the fixed instruction but never the local select classification", () => {
+  const event = normalizeCaptureEvent({ kind: "input", at: 1, eventId: "fixture:1", target: {
+    tagName: "select", id: "status", privateValueContext: false, associatedLabel: "ステータス 必須"
+  } });
+  const step = { id: "first", order: 1, instruction: selectionInstruction(event.selectionPurpose) };
+  const metadata = cleanDraft({ title: "手順書", description: "", steps: [{ ...step, ...event }], screenshots: [] });
+  assert.deepEqual(metadata.steps, [{ id: "first", order: 1, instruction: "「ステータス」で項目を選びます。" }]);
 });
 
 test("associated labels participate in sensitive classification", () => {
@@ -308,6 +419,66 @@ test("persisted instructions distinguish caption provenance from semantic fallba
   assert.match(source, /const semanticLabels = new Set\(/);
   assert.match(source, /semanticLabels\.has\(event\.label\)/);
   assert.match(source, /event\.labelSource === "caption"/);
+});
+
+test("recorded fallback actions use only known templates and retain the omitted direction in either style", () => {
+  const link = { kind: "click", instruction: "リンクを操作する", target: { value: "値は使わない" } };
+  assert.equal(proposeInstruction(link, { scroll: "下" }), "対象のリンクを開きます。\n見つからない場合は下にスクロールしてください。");
+  assert.equal(proposeInstruction(link, { scroll: "下", polite: false }), "リンクを操作する\n見つからない場合は下にスクロールする");
+  assert.equal(proposeInstruction(link, { scroll: "不明" }), "対象のリンクを開きます。");
+  for (const label of ["ボタン", "メニュー", "入力欄", "選択欄", "ファイル選択", "保護された入力欄", "操作対象"]) {
+    const step = { kind: "click", instruction: label + "を操作する" };
+    assert.match(proposeInstruction(step), /ます。$/u);
+    assert.equal(proposeInstruction(step, { polite: false }), step.instruction);
+  }
+  const click = { kind: "click", instruction: "【登録】をクリック" };
+  const navigation = { kind: "navigation", instruction: "次のページへ移動する" };
+  assert.equal(proposeInstruction(navigation, { previous: click }), "「登録」をクリックした後の画面を確認します。");
+  assert.equal(proposeInstruction(navigation), "切り替わった画面を確認します。");
+  assert.equal(proposeInstruction({ ...navigation, instruction: "「登録完了」を確認します。" }), undefined);
+  for (const instruction of ["リンクを操作する ", "独自リンクを操作する", "リンクを操作する\n追記", "【登録】をクリック\n社内用"]) {
+    assert.equal(proposeInstruction({ kind: "click", instruction }, { scroll: "下" }), undefined);
+  }
+});
+
+test("only author-supplied option names complete selection templates, even on an already shortened draft", () => {
+  const step = { kind: "input", instruction: selectionInstruction("state"), value: "推測しない", label: "推測しない" };
+  const note = "\n見つからない場合は右にスクロールしてください。";
+  const copy = { ...step, instruction: proposeInstruction(step, { scroll: "右" }) };
+  assert.equal(copy.instruction, "「状態」で項目を選びます。" + note);
+  assert.equal(selectionField(copy), "「状態」");
+  assert.equal(proposeInstruction(copy, { optionName: " 仮予約 ", scroll: "下" }), "「状態」で「仮予約」を選びます。" + note);
+  assert.equal(proposeInstruction(copy, { optionName: "　 " }), copy.instruction);
+  const generic = { ...step, instruction: "選択欄で該当する項目を選びます。\n見つからない場合は上にスクロールする" };
+  assert.equal(selectionField(generic), "選択欄");
+  assert.equal(proposeInstruction(generic, { optionName: "確定", polite: false }), "選択欄で「確定」を選ぶ\n見つからない場合は上にスクロールする");
+  for (const instruction of [
+    "「状態」で「確認中」を選びます。", "「独自」で項目を選びます。", "保護された入力欄に入力する",
+    step.instruction + "\n担当者へ連絡", copy.instruction + "\n補足", copy.instruction + " ", step.instruction + "\n"
+  ]) {
+    const custom = { ...step, instruction };
+    assert.equal(selectionField(custom), undefined);
+    assert.equal(proposeInstruction(custom, { optionName: "確定", scroll: "左" }), undefined);
+  }
+  assert.equal(selectionField({ ...step, kind: "click" }), undefined);
+});
+
+test("shortening keeps reviewed or edited scroll screens and scrolls before non-template instructions", () => {
+  const scroll = { id: "s", at: 10, kind: "scroll", instruction: "画面を下へスクロールする", screenshotId: "s1", imageState: { version: 1 } };
+  const link = { id: "l", at: 20, kind: "click", instruction: "リンクを操作する", screenshotId: "s2" };
+  const omitted = (next = link, screen = {}, status = "protected", prev = scroll) =>
+    [...proposedSteps([prev, next], (step) => step === prev ? screen : {}, (step) => step === prev ? status : "ready")];
+  assert.deepEqual(omitted(), ["s"]);
+  assert.deepEqual(omitted(link, {}, "ready"), []);
+  assert.deepEqual(omitted(link, {}, "protected", { ...scroll, imageState: { version: 2 } }), []);
+  for (const screen of [{ masks: [{}] }, { annotations: [{}] }, { privacyReview: { replacementCount: 1 } }, { privacyReview: { protectedRegionCount: 1 } }]) {
+    assert.deepEqual(omitted(link, screen), []);
+  }
+  assert.deepEqual(omitted({ ...link, instruction: "リンクを操作する\n担当者の追記" }), []);
+  assert.deepEqual(omitted({ ...link, kind: "input", instruction: "「独自の欄」で項目を選びます。" }), []);
+  assert.deepEqual(omitted({ ...link, kind: "input", instruction: "「状態」で項目を選びます。\n見つからない場合は上にスクロールしてください。" }), []);
+  assert.deepEqual(omitted({ ...link, kind: "input", instruction: selectionInstruction("status") }), ["s"]);
+  assert.deepEqual(proposedSteps([scroll], () => ({}), () => "protected"), new Set());
 });
 
 test("draft model can add, edit, delete, reorder steps and manage normalized masks", () => {

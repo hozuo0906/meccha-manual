@@ -111,6 +111,127 @@ function browserRequest(route) {
   });
 }
 
+test("ゲストと両サイドバーから記録方法を確認でき、案内だけでは通信や記録を開始しない", { timeout: 35_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const origin = "https://recording-guide.example.invalid";
+    const page = await browser.newPage({ viewport: { width: 1280, height: 820 }, reducedMotion: "reduce" });
+    page.setDefaultTimeout(5_000);
+    const errors = [];
+    const requests = [];
+    const workspace = { id: "11111111-1111-4111-8111-111111111111", name: "テスト", slug: "test-team", status: "active", created_at: "2026-08-10T00:00:00Z" };
+    let signedIn = false;
+    let password = false;
+    let providerGate;
+    page.on("pageerror", (error) => errors.push(error.message));
+    page.on("download", () => errors.push("unexpected download"));
+    await page.route("**/*", async (route) => {
+      const { origin: requestOrigin, pathname } = new URL(route.request().url());
+      requests.push(pathname);
+      if (requestOrigin !== origin || route.request().method() !== "GET") {
+        errors.push("unexpected request " + pathname);
+        return route.abort();
+      }
+      if (pathname === "/api/session") return route.fulfill(signedIn
+        ? { json: { user: { id: "fixture", email: "guest@example.invalid" }, workspaces: [workspace] } }
+        : { status: 401, json: { code: "SESSION_REQUIRED" } });
+      if (pathname === "/api/auth/providers") {
+        if (providerGate) await providerGate;
+        return route.fulfill({ json: { providers: { google: true }, password } });
+      }
+      if (pathname === "/api/workspaces/" + workspace.id + "/members") return route.fulfill({ json: { workspaceId: workspace.id, currentUserRole: "editor", members: [] } });
+      if (pathname === "/api/workspaces/" + workspace.id + "/manuals") return route.fulfill({ json: { manuals: [] } });
+      const response = await worker.fetch(browserRequest(route), {}, {});
+      return route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: Buffer.from(await response.arrayBuffer()) });
+    });
+    const trigger = page.getByRole("button", { name: "操作を記録するには" });
+    const dialog = page.getByRole("dialog", { name: "操作を記録するには" });
+    const body = dialog.getByRole("region", { name: "記録の手順" });
+    const close = dialog.getByRole("button", { name: "閉じる" });
+    const shot = async (name) => {
+      const folder = process.env.MECCHA_RECORDING_GUIDE_SCREENSHOTS;
+      if (folder) await page.screenshot({ path: folder + "/" + name + ".png" });
+    };
+    const focused = (element) => element.evaluate((node) => node === document.activeElement);
+    async function checkGuide(name, reducedMotion) {
+      assert.equal(await trigger.count(), 1);
+      assert.ok(await trigger.evaluate((button) => button.getBoundingClientRect().height >= 44));
+      await trigger.focus();
+      await shot(name);
+      const before = requests.length;
+      await page.keyboard.press("Enter");
+      await dialog.waitFor();
+      assert.ok(await focused(close));
+      assert.equal(await dialog.locator("ol > li").count(), 3);
+      assert.equal(await dialog.locator("a, [download]").count(), 0);
+      assert.deepEqual(await dialog.locator("dd code").allTextContents(), ["brave://extensions", "chrome://extensions"]);
+      assert.match(await dialog.textContent(), /ログインせず[\s\S]*manifest\.json[\s\S]*記録を開始[\s\S]*終了して編集[\s\S]*未加工[\s\S]*黒塗り[\s\S]*書き出し[\s\S]*ログイン/);
+      assert.ok(await body.evaluate((node) => node.scrollTop === 0 && node.scrollWidth <= node.clientWidth));
+      assert.ok(await dialog.evaluate((node) => {
+        const rect = node.getBoundingClientRect();
+        return rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight;
+      }));
+      assert.equal(await dialog.evaluate((node) => getComputedStyle(node).animationName), reducedMotion ? "none" : "guide-open");
+      await shot(name + "-guide");
+      await page.keyboard.press("Tab");
+      assert.ok(await focused(body));
+      await page.keyboard.press("End");
+      await page.waitForFunction(() => {
+        const panel = document.querySelector(".recording-guide-body");
+        return panel.scrollHeight - panel.scrollTop - panel.clientHeight < 2;
+      });
+      assert.ok(await close.evaluate((button) => button.getBoundingClientRect().top >= 0));
+      await page.keyboard.press("Escape");
+      assert.ok(await focused(trigger));
+      assert.equal(requests.length, before, "reading the guide must be local");
+    }
+    await page.goto(origin);
+    await page.locator("#product-auth-buttons a").waitFor();
+    await checkGuide("guest-desktop", true);
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.reload();
+    await page.locator("#product-auth-buttons a").waitFor();
+    assert.ok(await trigger.evaluate((button) => button.getBoundingClientRect().top >= 0 && button.getBoundingClientRect().bottom <= innerHeight));
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await checkGuide("guest-mobile", true);
+    await trigger.click();
+    assert.equal(await body.evaluate((node) => node.scrollTop), 0);
+    await close.click();
+    assert.ok(await focused(trigger));
+    assert.equal(await page.getByRole("link", { name: "サンプルを見る" }).getAttribute("href"), "/manuals/sample");
+    password = true;
+    await page.setViewportSize({ width: 320, height: 480 });
+    await page.reload();
+    await page.locator("#email").waitFor();
+    await shot("guest-password");
+    assert.equal(await page.evaluate(() => scrollY), 0, "a password field must not scroll past the guest entry");
+    await page.keyboard.press("Tab");
+    assert.ok(await focused(page.locator(".skip-link")));
+    await page.keyboard.press("Tab");
+    assert.ok(await focused(trigger));
+    let releaseProviders;
+    providerGate = new Promise((resolve) => { releaseProviders = resolve; });
+    await page.reload();
+    await trigger.focus();
+    releaseProviders();
+    await page.locator("#email").waitFor();
+    assert.ok(await focused(trigger), "a late login response must respect the chosen keyboard target");
+    signedIn = true;
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.reload();
+    await page.locator("#workspace-heading").waitFor();
+    await checkGuide("workspace-mobile", true);
+    await page.setViewportSize({ width: 1280, height: 820 });
+    await page.locator("#manual-nav-button").click();
+    await page.locator("#manuals-create-button").waitFor();
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await checkGuide("manuals-desktop", false);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+});
+
 async function seedProductBrowserSession(fixture, { expired, applicationId = "browser-product-user" }) {
   const token = expired ? "expired-product-browser-token" : "active-product-browser-token";
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));

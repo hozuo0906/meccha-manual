@@ -104,7 +104,7 @@ function externalPageHtml(extensionId = null) {
     if (!handoffId || !launchId) return;
     sent = true;
     try {
-      await chrome.runtime.sendMessage(id, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.page-ready", handoffId, launchId, action });
+      await chrome.runtime.sendMessage(id, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.page-ready", handoffId, launchId, action });
     } catch {
       sent = false;
     }
@@ -154,7 +154,7 @@ async function createRealStagingPage(context, url = STAGING_URL, { bootstrapEnab
       return;
     }
     if (requestUrl.pathname === "/api/onboarding/bootstrap") {
-      await route.fulfill({ status: 200, contentType: "application/json; charset=utf-8", body: JSON.stringify({ status: "ready", workspaceId: "runtime-workspace" }) });
+      await route.fulfill({ status: 200, contentType: "application/json; charset=utf-8", body: JSON.stringify({ status: "ready", workspaceId: "11111111-1111-4111-8111-111111111111" }) });
       return;
     }
     if (requestUrl.pathname === "/api/onboarding/claim-intents") {
@@ -524,8 +524,8 @@ test("MV3 cloud claim survives worker restart and TTL recovery while preserving 
 
     const secondTab = await createStagingPage(context);
     const beginResults = await Promise.all([
-      sendExternal(page, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.begin", handoffId, action: "save" }),
-      sendExternal(secondTab, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.begin", handoffId, action: "save" })
+      sendExternal(page, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.begin", handoffId, action: "save" }),
+      sendExternal(secondTab, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.begin", handoffId, action: "save" })
     ]);
     assert.equal(beginResults[0].ok, true);
     assert.deepEqual(beginResults[1], beginResults[0], "same handoff tabs must receive one durable operation identity");
@@ -534,7 +534,7 @@ test("MV3 cloud claim survives worker restart and TTL recovery while preserving 
     assert.equal(begunMetadata.expiresAt, originalExpiresAt, "begin must preserve the original TTL");
     const sameContentDraft = { ...draft, updatedAt: "2026-09-23T00:01:00.000Z" };
     await putDraft(worker, sameContentDraft);
-    const prepared = await sendExternal(page, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.prepare", handoffId, action: "save" });
+    const prepared = await sendExternal(page, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.prepare", handoffId, action: "save" });
     assert.equal(prepared.ok, true);
     assert.equal(prepared.status, "ready");
     assert.equal(prepared.draftFingerprint, draftFingerprint);
@@ -545,23 +545,23 @@ test("MV3 cloud claim survives worker restart and TTL recovery while preserving 
     assert.deepEqual(await getDraft(worker, draft.id), sameContentDraft, "prepare must retain the local original");
     assert.equal((await readMetadata(worker, storageKey)).draftUpdatedAt, updatedAt, "prepare must retain the handoff timestamp while allowing unchanged content");
 
-    const started = await sendExternal(page, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.asset.start", handoffId, action: "save", assetSlot: 0 });
+    const started = await sendExternal(page, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.asset.start", handoffId, action: "save", assetSlot: 0 });
     assert.equal(started.ok, true, JSON.stringify(started));
     assert.equal(started.contentType, "image/png");
     assert.ok(started.totalChunks >= 2, "synthetic noisy PNG must exercise chunking");
     assert.match(started.sha256, /^[a-f0-9]{64}$/);
 
-    const outOfOrder = await sendExternal(page, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.asset.chunk", handoffId, action: "save", assetSlot: 0, sequence: 1 });
+    const outOfOrder = await sendExternal(page, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.asset.chunk", handoffId, action: "save", assetSlot: 0, sequence: 1 });
     assert.deepEqual(outOfOrder, { ok: false, error: "CHUNK_SEQUENCE_INVALID" });
     const chunkPages = [page, secondTab];
-    const concurrentFirstChunks = await Promise.all(chunkPages.map((chunkPage) => sendExternal(chunkPage, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.asset.chunk", handoffId, action: "save", assetSlot: 0, sequence: 0 })));
+    const concurrentFirstChunks = await Promise.all(chunkPages.map((chunkPage) => sendExternal(chunkPage, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.asset.chunk", handoffId, action: "save", assetSlot: 0, sequence: 0 })));
     assert.equal(concurrentFirstChunks.filter((result) => result.ok).length, 1, "parallel tabs must consume one sequence exactly once");
     assert.deepEqual(concurrentFirstChunks.filter((result) => !result.ok), [{ ok: false, error: "CHUNK_SEQUENCE_INVALID" }]);
     const winningChunkPage = chunkPages[concurrentFirstChunks.findIndex((result) => result.ok)];
     const chunks = [];
     chunks.push(concurrentFirstChunks.find((result) => result.ok).chunk);
     for (let sequence = 1; sequence < started.totalChunks; sequence += 1) {
-      const result = await sendExternal(winningChunkPage, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.asset.chunk", handoffId, action: "save", assetSlot: 0, sequence });
+      const result = await sendExternal(winningChunkPage, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.asset.chunk", handoffId, action: "save", assetSlot: 0, sequence });
       assert.equal(result.ok, true);
       assert.equal(result.sequence, sequence);
       assert.equal(result.done, sequence === started.totalChunks - 1);
@@ -584,11 +584,11 @@ test("MV3 cloud claim survives worker restart and TTL recovery while preserving 
     const textPixels = await decodePixelRegion(page, encoded, 192, 192, 80, 70);
     assert.notDeepEqual(textPixels, sourceTextPixels, "masked export burns text annotations into the image");
 
-    const secondStarted = await sendExternal(page, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.asset.start", handoffId, action: "save", assetSlot: 1 });
+    const secondStarted = await sendExternal(page, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.asset.start", handoffId, action: "save", assetSlot: 1 });
     assert.equal(secondStarted.ok, true);
     const secondChunks = [];
     for (let sequence = 0; sequence < secondStarted.totalChunks; sequence += 1) {
-      const result = await sendExternal(page, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.asset.chunk", handoffId, action: "save", assetSlot: 1, sequence });
+      const result = await sendExternal(page, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.asset.chunk", handoffId, action: "save", assetSlot: 1, sequence });
       assert.equal(result.ok, true);
       secondChunks.push(result.chunk);
     }
@@ -615,7 +615,7 @@ test("MV3 cloud claim survives worker restart and TTL recovery while preserving 
     }, null, 2), "utf8");
 
     const parallelStarts = await Promise.all(Array.from({ length: 220 }, () => sendExternal(page, extensionId, {
-      schema: "meccha-manual/cloud-claim-v1",
+      schema: "meccha-manual/cloud-claim-v2",
       type: "handoff.asset.start",
       handoffId,
       action: "save",
@@ -625,10 +625,10 @@ test("MV3 cloud claim survives worker restart and TTL recovery while preserving 
     assert.equal(new Set(parallelStarts.map((result) => result.byteLength)).size, 1);
     const clearStart = parallelStarts[parallelStarts.length - 1];
     for (let sequence = 0; sequence < clearStart.totalChunks; sequence += 1) {
-      const result = await sendExternal(page, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.asset.chunk", handoffId, action: "save", assetSlot: 0, sequence });
+      const result = await sendExternal(page, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.asset.chunk", handoffId, action: "save", assetSlot: 0, sequence });
       assert.equal(result.ok, true);
     }
-    const afterClear = await sendExternal(page, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.asset.start", handoffId, action: "save", assetSlot: 0 });
+    const afterClear = await sendExternal(page, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.asset.start", handoffId, action: "save", assetSlot: 0 });
     assert.equal(afterClear.ok, true, "clearing a transfer must restore capacity for the next start");
 
     identities = [
@@ -636,7 +636,7 @@ test("MV3 cloud claim survives worker restart and TTL recovery while preserving 
       { operationId: "P".repeat(43), claimIntentId: "11111111-1111-4111-8111-111111111111" }
     ];
     const finalizePendingResults = await Promise.all(identities.map(({ operationId, claimIntentId }) => sendExternal(page, extensionId, {
-      schema: "meccha-manual/cloud-claim-v1",
+      schema: "meccha-manual/cloud-claim-v2",
       type: "handoff.finalize-pending",
       handoffId,
       action: "save",
@@ -657,7 +657,7 @@ test("MV3 cloud claim survives worker restart and TTL recovery while preserving 
     assert.equal(storedFinalizePending.draftFingerprint, draftFingerprint);
 
     const rejectedFinalize = await sendExternal(page, extensionId, {
-      schema: "meccha-manual/cloud-claim-v1",
+      schema: "meccha-manual/cloud-claim-v2",
       type: "handoff.finalize-pending",
       handoffId,
       action: "save",
@@ -669,7 +669,7 @@ test("MV3 cloud claim survives worker restart and TTL recovery while preserving 
     assert.deepEqual(await readMetadata(worker, storageKey), storedFinalizePending, "mismatched finalize must not overwrite canonical identity");
 
     const wrongOperation = await sendExternal(page, extensionId, {
-      schema: "meccha-manual/cloud-claim-v1",
+      schema: "meccha-manual/cloud-claim-v2",
       type: "handoff.completed",
       handoffId,
       action: "save",
@@ -680,7 +680,7 @@ test("MV3 cloud claim survives worker restart and TTL recovery while preserving 
     });
     assert.deepEqual(wrongOperation, { ok: false, error: "RECOVERY_MISMATCH" });
     const wrongClaimIntent = await sendExternal(page, extensionId, {
-      schema: "meccha-manual/cloud-claim-v1",
+      schema: "meccha-manual/cloud-claim-v2",
       type: "handoff.completed",
       handoffId,
       action: "save",
@@ -695,7 +695,7 @@ test("MV3 cloud claim survives worker restart and TTL recovery while preserving 
     const legacyMetadata = { ...metadata };
     delete legacyMetadata.draftFingerprint;
     await setMetadata(worker, storageKey, legacyMetadata);
-    const missingFingerprint = await sendExternal(page, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.prepare", handoffId, action: "save" });
+    const missingFingerprint = await sendExternal(page, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.prepare", handoffId, action: "save" });
     assert.deepEqual(missingFingerprint, { ok: false, error: "DRAFT_FINGERPRINT_REQUIRED" });
     await setMetadata(worker, storageKey, metadata);
     const extensionPage = await context.newPage();
@@ -703,20 +703,20 @@ test("MV3 cloud claim survives worker restart and TTL recovery while preserving 
     const wrongSender = await extensionPage.evaluate(async ({ message }) => {
       const module = await import(chrome.runtime.getURL("background/cloud-claim.js"));
       return module.handleExternalCloudClaimMessage(message, { url: "https://evil.example.test/onboarding/continue" });
-    }, { message: { schema: "meccha-manual/cloud-claim-v1", type: "handoff.prepare", handoffId, action: "save" } });
+    }, { message: { schema: "meccha-manual/cloud-claim-v2", type: "handoff.prepare", handoffId, action: "save" } });
     assert.deepEqual(wrongSender, { ok: false, error: "HANDOFF_REQUEST_REJECTED" });
     const wrongRecoverySender = await extensionPage.evaluate(async ({ message }) => {
       const module = await import(chrome.runtime.getURL("background/cloud-claim.js"));
       return module.handleExternalCloudClaimMessage(message, { url: "https://evil.example.test/onboarding/continue" });
-    }, { message: { schema: "meccha-manual/cloud-claim-v1", type: "handoff.recovery", handoffId, action: "save" } });
+    }, { message: { schema: "meccha-manual/cloud-claim-v2", type: "handoff.recovery", handoffId, action: "save" } });
     assert.deepEqual(wrongRecoverySender, { ok: false, error: "HANDOFF_REQUEST_REJECTED" });
     await extensionPage.close();
     const wrongOriginPage = await createSyntheticPage(context, WRONG_ORIGIN_URL);
-    const wrongOriginExternal = await sendExternal(wrongOriginPage, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.prepare", handoffId, action: "save" });
+    const wrongOriginExternal = await sendExternal(wrongOriginPage, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.prepare", handoffId, action: "save" });
     assert.equal(wrongOriginExternal.ok, false);
     assert.equal(wrongOriginExternal.error, "RUNTIME_ERROR");
     assert.equal(typeof wrongOriginExternal.detail, "string");
-    const retryStarted = await sendExternal(page, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.asset.start", handoffId, action: "save", assetSlot: 0 });
+    const retryStarted = await sendExternal(page, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.asset.start", handoffId, action: "save", assetSlot: 0 });
     assert.equal(retryStarted.ok, true, "asset retry is allowed before the handoff expires");
     const expiredAt = new Date(Date.now() - 1).toISOString();
     await setMetadata(worker, storageKey, {
@@ -727,21 +727,21 @@ test("MV3 cloud claim survives worker restart and TTL recovery while preserving 
       expiresAt: expiredAt,
       finalizePendingAt: new Date(Date.now() - 30_000).toISOString()
     });
-    const expired = await sendExternal(page, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.prepare", handoffId, action: "save" });
+    const expired = await sendExternal(page, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.prepare", handoffId, action: "save" });
     assert.deepEqual(expired, { ok: false, error: "HANDOFF_EXPIRED_OR_UNKNOWN" });
-    const expiredAsset = await sendExternal(page, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.asset.start", handoffId, action: "save", assetSlot: 0 });
+    const expiredAsset = await sendExternal(page, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.asset.start", handoffId, action: "save", assetSlot: 0 });
     assert.deepEqual(expiredAsset, { ok: false, error: "HANDOFF_EXPIRED_OR_UNKNOWN" });
-    const expiredAssetChunk = await sendExternal(page, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.asset.chunk", handoffId, action: "save", assetSlot: 0, sequence: 0 });
+    const expiredAssetChunk = await sendExternal(page, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.asset.chunk", handoffId, action: "save", assetSlot: 0, sequence: 0 });
     assert.deepEqual(expiredAssetChunk, { ok: false, error: "HANDOFF_EXPIRED_OR_UNKNOWN" });
 
     await closeContext(context);
     ({ context, worker, extensionId } = await openExtensionContext(userDataDir));
     const restartedPage = await createStagingPage(context);
-    const restartedExpiredPrepare = await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.prepare", handoffId, action: "save" });
+    const restartedExpiredPrepare = await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.prepare", handoffId, action: "save" });
     assert.deepEqual(restartedExpiredPrepare, { ok: false, error: "HANDOFF_EXPIRED_OR_UNKNOWN" });
-    const restartedExpiredAsset = await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.asset.start", handoffId, action: "save", assetSlot: 0 });
+    const restartedExpiredAsset = await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.asset.start", handoffId, action: "save", assetSlot: 0 });
     assert.deepEqual(restartedExpiredAsset, { ok: false, error: "HANDOFF_EXPIRED_OR_UNKNOWN" });
-    const recovered = await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.recovery", handoffId, action: "save" });
+    const recovered = await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.recovery", handoffId, action: "save" });
     assert.deepEqual(recovered, {
       ok: true,
       status: "finalize-pending",
@@ -753,7 +753,7 @@ test("MV3 cloud claim survives worker restart and TTL recovery while preserving 
 
     const changedDraft = { ...draft, title: "同一ms更新" };
     await putDraft(worker, changedDraft);
-    const changedCompletion = await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.completed", cloudRef: RETAINED_CLOUD_REF, handoffId, action: "save", manualId: RETAINED_MANUAL_ID, operationId, claimIntentId, draftFingerprint });
+    const changedCompletion = await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.completed", cloudRef: RETAINED_CLOUD_REF, handoffId, action: "save", manualId: RETAINED_MANUAL_ID, operationId, claimIntentId, draftFingerprint });
     assert.deepEqual(changedCompletion, { ok: true, status: "completed" });
     assert.equal((await getDraft(worker, draft.id)).title, changedDraft.title, "CAS mismatch must retain the changed local draft");
     assert.equal((await readMetadata(worker, storageKey)).status, "completed", "the confirmed claim must be durably completed after a CAS mismatch");
@@ -761,7 +761,7 @@ test("MV3 cloud claim survives worker restart and TTL recovery while preserving 
     const resumedDraft = { ...changedDraft, title: "同一ms再編集" };
     await putDraft(worker, resumedDraft);
     await setMetadata(worker, storageKey, { ...(await readMetadata(worker, storageKey)), status: "completion-pending", completedManualId: RETAINED_MANUAL_ID });
-    const resumedCompletion = await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.completed", cloudRef: RETAINED_CLOUD_REF, handoffId, action: "save", manualId: RETAINED_MANUAL_ID, operationId, claimIntentId, draftFingerprint });
+    const resumedCompletion = await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.completed", cloudRef: RETAINED_CLOUD_REF, handoffId, action: "save", manualId: RETAINED_MANUAL_ID, operationId, claimIntentId, draftFingerprint });
     assert.deepEqual(resumedCompletion, { ok: true, status: "completed" }, "completion-pending retry must complete after retaining an edited draft");
     assert.equal((await getDraft(worker, draft.id)).title, resumedDraft.title, "completion-pending CAS mismatch must retain the edited draft");
 
@@ -779,19 +779,19 @@ test("MV3 cloud claim survives worker restart and TTL recovery while preserving 
           expiresAt: new Date(Date.now() + 60_000).toISOString()
         }
     });
-    const nextBegin = await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.begin", handoffId: nextHandoffId, action: "save" });
+    const nextBegin = await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.begin", handoffId: nextHandoffId, action: "save" });
     assert.equal(nextBegin.ok, true, "a changed draft must be available for a new handoff after the prior claim completes");
-    const nextPrepared = await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.prepare", handoffId: nextHandoffId, action: "save" });
+    const nextPrepared = await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.prepare", handoffId: nextHandoffId, action: "save" });
     assert.equal(nextPrepared.ok, true);
     const nextClaimIntentId = "33333333-3333-4333-8333-333333333333";
-    const nextFinalize = await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.finalize-pending", cloudRef: RETAINED_CLOUD_REF, handoffId: nextHandoffId, action: "save", operationId: nextBegin.operationId, claimIntentId: nextClaimIntentId, draftFingerprint: nextDraftFingerprint });
+    const nextFinalize = await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.finalize-pending", cloudRef: RETAINED_CLOUD_REF, handoffId: nextHandoffId, action: "save", operationId: nextBegin.operationId, claimIntentId: nextClaimIntentId, draftFingerprint: nextDraftFingerprint });
     assert.deepEqual(nextFinalize, { ok: true, status: "finalize-pending" });
     await failNextStorageSet(worker);
-    const storageFailed = await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.completed", cloudRef: RETAINED_CLOUD_REF, handoffId: nextHandoffId, action: "save", manualId: RETAINED_MANUAL_ID, operationId: nextBegin.operationId, claimIntentId: nextClaimIntentId, draftFingerprint: nextDraftFingerprint });
+    const storageFailed = await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.completed", cloudRef: RETAINED_CLOUD_REF, handoffId: nextHandoffId, action: "save", manualId: RETAINED_MANUAL_ID, operationId: nextBegin.operationId, claimIntentId: nextClaimIntentId, draftFingerprint: nextDraftFingerprint });
     assert.deepEqual(storageFailed, { ok: false, error: "HANDOFF_FAILED" }, "metadata storage failure must remain a technical failure");
     assert.equal((await readMetadata(worker, nextStorageKey)).status, "finalize-pending");
     assert.equal((await getDraft(worker, draft.id)).title, resumedDraft.title, "metadata storage failure must not delete the local draft");
-    const nextCompleted = await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.completed", cloudRef: RETAINED_CLOUD_REF, handoffId: nextHandoffId, action: "save", manualId: RETAINED_MANUAL_ID, operationId: nextBegin.operationId, claimIntentId: nextClaimIntentId, draftFingerprint: nextDraftFingerprint });
+    const nextCompleted = await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.completed", cloudRef: RETAINED_CLOUD_REF, handoffId: nextHandoffId, action: "save", manualId: RETAINED_MANUAL_ID, operationId: nextBegin.operationId, claimIntentId: nextClaimIntentId, draftFingerprint: nextDraftFingerprint });
     assert.deepEqual(nextCompleted, { ok: true, status: "completed" });
     assert.equal((await getDraft(worker, draft.id)).cloudRef.manualId, RETAINED_MANUAL_ID, "completed saves retain the draft and original manual identity");
 
@@ -804,16 +804,16 @@ test("MV3 cloud claim survives worker restart and TTL recovery while preserving 
       key: finalSetStorageKey,
       value: { handoffId: finalSetHandoffId, draftId: draft.id, outputAction: "save", draftUpdatedAt: finalSetDraft.updatedAt, draftFingerprint: finalSetDraftFingerprint, expiresAt: new Date(Date.now() + 60_000).toISOString() }
     });
-    const finalSetBegin = await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.begin", handoffId: finalSetHandoffId, action: "save" });
+    const finalSetBegin = await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.begin", handoffId: finalSetHandoffId, action: "save" });
     const finalSetClaimIntentId = "55555555-5555-4555-8555-555555555555";
-    const finalSetFinalize = await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.finalize-pending", cloudRef: RETAINED_CLOUD_REF, handoffId: finalSetHandoffId, action: "save", operationId: finalSetBegin.operationId, claimIntentId: finalSetClaimIntentId, draftFingerprint: finalSetDraftFingerprint });
+    const finalSetFinalize = await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.finalize-pending", cloudRef: RETAINED_CLOUD_REF, handoffId: finalSetHandoffId, action: "save", operationId: finalSetBegin.operationId, claimIntentId: finalSetClaimIntentId, draftFingerprint: finalSetDraftFingerprint });
     assert.deepEqual(finalSetFinalize, { ok: true, status: "finalize-pending" });
     await failStorageSetOnCall(worker, 3);
-    const finalSetFailed = await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.completed", cloudRef: RETAINED_CLOUD_REF, handoffId: finalSetHandoffId, action: "save", manualId: RETAINED_MANUAL_ID, operationId: finalSetBegin.operationId, claimIntentId: finalSetClaimIntentId, draftFingerprint: finalSetDraftFingerprint });
+    const finalSetFailed = await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.completed", cloudRef: RETAINED_CLOUD_REF, handoffId: finalSetHandoffId, action: "save", manualId: RETAINED_MANUAL_ID, operationId: finalSetBegin.operationId, claimIntentId: finalSetClaimIntentId, draftFingerprint: finalSetDraftFingerprint });
     assert.deepEqual(finalSetFailed, { ok: false, error: "HANDOFF_FAILED" }, "final completed metadata failure must remain retryable");
     assert.equal((await readMetadata(worker, finalSetStorageKey)).status, "completion-pending");
     assert.equal((await getDraft(worker, draft.id)).title, finalSetDraft.title, "completed metadata failure preserves local content");
-    const finalSetRecovered = await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.completed", cloudRef: RETAINED_CLOUD_REF, handoffId: finalSetHandoffId, action: "save", manualId: RETAINED_MANUAL_ID, operationId: finalSetBegin.operationId, claimIntentId: finalSetClaimIntentId, draftFingerprint: finalSetDraftFingerprint });
+    const finalSetRecovered = await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.completed", cloudRef: RETAINED_CLOUD_REF, handoffId: finalSetHandoffId, action: "save", manualId: RETAINED_MANUAL_ID, operationId: finalSetBegin.operationId, claimIntentId: finalSetClaimIntentId, draftFingerprint: finalSetDraftFingerprint });
     assert.deepEqual(finalSetRecovered, { ok: true, status: "completed" }, "completion-pending retry must preserve the original local draft");
     assert.equal((await readMetadata(worker, finalSetStorageKey)).status, "completed");
 
@@ -826,20 +826,20 @@ test("MV3 cloud claim survives worker restart and TTL recovery while preserving 
       key: idbStorageKey,
       value: { handoffId: idbHandoffId, draftId: draft.id, outputAction: "save", draftUpdatedAt: idbDraft.updatedAt, draftFingerprint: idbDraftFingerprint, expiresAt: new Date(Date.now() + 60_000).toISOString() }
     });
-    const idbBegin = await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.begin", handoffId: idbHandoffId, action: "save" });
+    const idbBegin = await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.begin", handoffId: idbHandoffId, action: "save" });
     const idbClaimIntentId = "44444444-4444-4444-8444-444444444444";
-    const idbFinalize = await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.finalize-pending", cloudRef: RETAINED_CLOUD_REF, handoffId: idbHandoffId, action: "save", operationId: idbBegin.operationId, claimIntentId: idbClaimIntentId, draftFingerprint: idbDraftFingerprint });
+    const idbFinalize = await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.finalize-pending", cloudRef: RETAINED_CLOUD_REF, handoffId: idbHandoffId, action: "save", operationId: idbBegin.operationId, claimIntentId: idbClaimIntentId, draftFingerprint: idbDraftFingerprint });
     assert.deepEqual(idbFinalize, { ok: true, status: "finalize-pending" });
     await failNextDraftDeleteTransaction(worker);
-    const idbFailed = await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.completed", cloudRef: RETAINED_CLOUD_REF, handoffId: idbHandoffId, action: "save", manualId: RETAINED_MANUAL_ID, operationId: idbBegin.operationId, claimIntentId: idbClaimIntentId, draftFingerprint: idbDraftFingerprint });
+    const idbFailed = await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.completed", cloudRef: RETAINED_CLOUD_REF, handoffId: idbHandoffId, action: "save", manualId: RETAINED_MANUAL_ID, operationId: idbBegin.operationId, claimIntentId: idbClaimIntentId, draftFingerprint: idbDraftFingerprint });
     assert.deepEqual(idbFailed, { ok: false, error: "HANDOFF_FAILED" }, "an IndexedDB technical abort must not be classified as a changed draft");
     assert.equal((await readMetadata(worker, idbStorageKey)).status, "completion-pending");
     assert.equal((await getDraft(worker, draft.id)).title, idbDraft.title);
     await restoreDraftDeleteTransaction(worker);
-    const idbCompleted = await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.completed", cloudRef: RETAINED_CLOUD_REF, handoffId: idbHandoffId, action: "save", manualId: RETAINED_MANUAL_ID, operationId: idbBegin.operationId, claimIntentId: idbClaimIntentId, draftFingerprint: idbDraftFingerprint });
+    const idbCompleted = await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.completed", cloudRef: RETAINED_CLOUD_REF, handoffId: idbHandoffId, action: "save", manualId: RETAINED_MANUAL_ID, operationId: idbBegin.operationId, claimIntentId: idbClaimIntentId, draftFingerprint: idbDraftFingerprint });
     assert.deepEqual(idbCompleted, { ok: true, status: "completed" });
     assert.equal((await getDraft(worker, draft.id)).cloudRef.manualId, RETAINED_MANUAL_ID);
-    assert.deepEqual(await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.recovery", handoffId, action: "save" }), {
+    assert.deepEqual(await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.recovery", handoffId, action: "save" }), {
       ok: true,
       status: "completed",
       operationId,
@@ -848,9 +848,9 @@ test("MV3 cloud claim survives worker restart and TTL recovery while preserving 
       manualId: RETAINED_MANUAL_ID,
       expiresAt: expiredAt
     });
-    assert.deepEqual(await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.completed", cloudRef: RETAINED_CLOUD_REF, handoffId, action: "save", manualId: RETAINED_MANUAL_ID, operationId, claimIntentId, draftFingerprint }), { ok: true, status: "completed" });
-    assert.deepEqual(await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.completed", handoffId, action: "save", manualId: "manual-other", operationId, claimIntentId, draftFingerprint }), { ok: false, error: "COMPLETION_MISMATCH" });
-    assert.deepEqual(await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.completed", handoffId, action: "save", manualId: "different-manual", operationId, claimIntentId, draftFingerprint }), { ok: false, error: "COMPLETION_MISMATCH" });
+    assert.deepEqual(await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.completed", cloudRef: RETAINED_CLOUD_REF, handoffId, action: "save", manualId: RETAINED_MANUAL_ID, operationId, claimIntentId, draftFingerprint }), { ok: true, status: "completed" });
+    assert.deepEqual(await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.completed", handoffId, action: "save", manualId: "manual-other", operationId, claimIntentId, draftFingerprint }), { ok: false, error: "COMPLETION_MISMATCH" });
+    assert.deepEqual(await sendExternal(restartedPage, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.completed", handoffId, action: "save", manualId: "different-manual", operationId, claimIntentId, draftFingerprint }), { ok: false, error: "COMPLETION_MISMATCH" });
   } finally {
     await closeContext(context);
     await rm(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => undefined);
@@ -916,12 +916,68 @@ test("two MV3 editor tabs converge on one fresh handoff and operation", { timeou
     assert.equal(readyRecords.every((value) => typeof value.activatedAt === "string"), true, "each editor must activate its prepared tab");
     assert.deepEqual(new Set(readyRecords.map((value) => value.activationPolicy)), new Set(editorOutcomes.map(({ manual }) => manual ? "manual" : "auto")), "ready records must preserve the observed activation paths");
     openedRegistrationPages = await Promise.all([createStagingPage(context), createStagingPage(context)]);
-    const beginResults = await Promise.all(openedRegistrationPages.map((page) => sendExternal(page, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.begin", handoffId: handoffs[0].handoffId, action: "save" })));
+    const beginResults = await Promise.all(openedRegistrationPages.map((page) => sendExternal(page, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.begin", handoffId: handoffs[0].handoffId, action: "save" })));
     assert.deepEqual(beginResults[1], beginResults[0], "same canonical handoff must return one operation");
-    const prepared = await sendExternal(openedRegistrationPages[0], extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.prepare", handoffId: handoffs[0].handoffId, action: "save" });
+    const prepared = await sendExternal(openedRegistrationPages[0], extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.prepare", handoffId: handoffs[0].handoffId, action: "save" });
     assert.equal(prepared.ok, true);
-    const started = await sendExternal(openedRegistrationPages[0], extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.asset.start", handoffId: handoffs[0].handoffId, action: "save", assetSlot: 0 });
+    const started = await sendExternal(openedRegistrationPages[0], extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.asset.start", handoffId: handoffs[0].handoffId, action: "save", assetSlot: 0 });
     assert.equal(started.ok, true, "canonical handoff must reach asset start");
+  } finally {
+    await closeContext(context);
+    await rm(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => undefined);
+  }
+});
+
+test("MV3 refuses an outdated save screen before activation or transfer, and keeps the local draft", { timeout: 45_000 }, async () => {
+  const userDataDir = assertRuntimeProfilePath(await mkdtemp(join(tmpdir(), "meccha-manual-extension-runtime-")));
+  let context;
+  try {
+    const opened = await openExtensionContext(userDataDir);
+    context = opened.context;
+    const { worker, extensionId } = opened;
+    const requests = [];
+    await context.route(`${STAGING_ORIGIN}/**`, async (route) => {
+      requests.push(route.request().method() + " " + new URL(route.request().url()).pathname);
+      await route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body:
+        '<main id="onboarding"><p id="status"></p><button id="bootstrap">保存先を準備する</button></main>' });
+    });
+    const draft = {
+      id: "guest-older-site", title: "検証用の下書き", description: "", updatedAt: "2026-09-26T00:00:00.000Z",
+      steps: [{ id: "step-1", order: 1, instruction: "確認する", imageState: { status: "none" } }], screenshots: []
+    };
+    await putDraft(worker, draft);
+    const editor = await context.newPage();
+    await editor.goto(`chrome-extension://${extensionId}/editor/editor.html#${draft.id}`);
+    await editor.locator("#save").click();
+    await editor.locator("#startRegistration").click();
+    await editor.waitForFunction(() => document.querySelector("#gateStatus")?.textContent.includes("保存先の画面が古い"));
+    assert.equal(await editor.locator("#activateHandoff").isVisible(), false);
+    const older = context.pages().find((page) => page.url().startsWith(STAGING_ORIGIN));
+    assert.ok(older);
+    await older.locator("#bootstrap:disabled").waitFor();
+    assert.match(await older.locator("#status").textContent(), /送信を止めました/);
+    const params = new URLSearchParams(new URL(older.url()).hash.slice(1));
+    assert.equal(params.get("claimProtocol"), "2");
+    const handoffId = params.get("handoff"), launchId = params.get("launchId");
+    const ready = await readMetadata(worker, handoffReadyStorageKey(handoffId, launchId));
+    assert.equal(ready.activationPolicy, "cancelled");
+    assert.equal(ready.activatedAt, null);
+    const before = await readMetadata(worker, handoffStorageKey(handoffId));
+    const legacy = { schema: "meccha-manual/cloud-claim-v1", action: "save", handoffId };
+    assert.deepEqual(await sendExternal(older, extensionId, { ...legacy, type: "handoff.page-ready", launchId }),
+      { ok: false, error: "HANDOFF_PAGE_READY_REJECTED" });
+    for (const [type, fields] of [
+      ["handoff.begin"], ["handoff.prepare"], ["handoff.asset.start", { assetSlot: 0 }],
+      ["handoff.asset.chunk", { assetSlot: 0, sequence: 0 }], ["handoff.logo.start"],
+      ["handoff.logo.chunk", { sequence: 0 }], ["handoff.recovery"], ["handoff.finalize-pending"],
+      ["handoff.expired"], ["handoff.completed", { manualId: RETAINED_MANUAL_ID }]
+    ]) {
+      assert.deepEqual(await sendExternal(older, extensionId, { ...legacy, type, ...fields }),
+        { ok: false, error: "HANDOFF_REQUEST_REJECTED" }, type);
+    }
+    assert.deepEqual(await readMetadata(worker, handoffStorageKey(handoffId)), before);
+    assert.equal((await getDraft(worker, draft.id)).steps[0].instruction, draft.steps[0].instruction);
+    assert.ok(!requests.some((item) => item.includes("/api/")));
   } finally {
     await closeContext(context);
     await rm(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => undefined);
@@ -998,7 +1054,7 @@ test("MV3 page-ready uses launch and tab state without changing claim identity",
       activatedAt: null
     };
     await setMetadata(worker, readyKey, readyMetadata);
-    const readyMessage = { schema: "meccha-manual/cloud-claim-v1", type: "handoff.page-ready", handoffId, launchId, action: "save" };
+    const readyMessage = { schema: "meccha-manual/cloud-claim-v2", type: "handoff.page-ready", handoffId, launchId, action: "save" };
 
     assert.deepEqual(await sendExternal(page, extensionId, readyMessage), { ok: true, status: "ready", extensionId: handoffMetadata.extensionId, draftFingerprint: handoffMetadata.draftFingerprint, expiresAt: handoffMetadata.expiresAt });
     const firstReady = await readMetadata(worker, readyKey);
@@ -1138,7 +1194,7 @@ test("MV3 bound external Access return restores the same activated handoff", { t
       pageReadyAt: new Date().toISOString(),
       activatedAt: new Date().toISOString()
     });
-    await page.goto(`${hashlessUrl}#handoff=${handoffId}&extensionId=${extensionId}&launchId=${launchId}&action=save`, { waitUntil: "domcontentloaded" });
+    await page.goto(`${hashlessUrl}#handoff=${handoffId}&extensionId=${extensionId}&claimProtocol=2&launchId=${launchId}&action=save`, { waitUntil: "domcontentloaded" });
     await page.waitForFunction(() => location.hash === "");
     assert.equal((await readMetadata(worker, handoffReadyStorageKey(handoffId, launchId))).restoreAttempts, undefined, "a normal handoff page must not trigger Access recovery");
     await page.goto(ACCESS_AUTH_URL, { waitUntil: "commit" });
@@ -1219,7 +1275,7 @@ test("MV3 bound external Access復帰から実WorkerのD1/R2保存と再閲覧�
       pageReadyAt: new Date().toISOString(), activatedAt: new Date().toISOString()
     });
 
-    await page.goto(`${hashlessUrl}#handoff=${handoffId}&extensionId=${extensionId}&launchId=${launchId}&action=save`, { waitUntil: "domcontentloaded" });
+    await page.goto(`${hashlessUrl}#handoff=${handoffId}&extensionId=${extensionId}&claimProtocol=2&launchId=${launchId}&action=save`, { waitUntil: "domcontentloaded" });
     await page.waitForFunction(() => location.hash === "");
     assert.equal((await readMetadata(worker, handoffReadyStorageKey(handoffId, launchId))).restoreAttempts, undefined);
     await page.goto(ACCESS_AUTH_URL, { waitUntil: "commit" });
@@ -1307,12 +1363,12 @@ test("MV3 expired in-flight transfer releases capacity exactly once", { timeout:
       draftFingerprint,
       expiresAt: new Date(Date.now() + 30 * 60 * 1000).toISOString()
     });
-    assert.equal((await sendExternal(page, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.begin", handoffId, action: "save" })).ok, true);
-    const prepared = await sendExternal(page, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.prepare", handoffId, action: "save" });
+    assert.equal((await sendExternal(page, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.begin", handoffId, action: "save" })).ok, true);
+    const prepared = await sendExternal(page, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.prepare", handoffId, action: "save" });
     assert.equal(prepared.ok, true);
 
     for (let attempt = 0; attempt < 16; attempt += 1) {
-      const started = await sendExternal(page, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.asset.start", handoffId, action: "save", assetSlot: 0 });
+      const started = await sendExternal(page, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.asset.start", handoffId, action: "save", assetSlot: 0 });
       assert.equal(started.ok, true, JSON.stringify(started));
       assert.ok(started.byteLength > 6 * 1024 * 1024, "fixture must make the total transfer limit observable");
       await worker.evaluate(() => {
@@ -1323,7 +1379,7 @@ test("MV3 expired in-flight transfer releases capacity exactly once", { timeout:
         // cleanupTransfers and the first transfer lookup stay before expiry; readHandoff then crosses it before the second lookup.
         Date.now = () => (calls++ < 3 ? base : base + 11 * 60 * 1000);
       });
-      const expiredChunk = await sendExternal(page, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.asset.chunk", handoffId, action: "save", assetSlot: 0, sequence: 0 });
+      const expiredChunk = await sendExternal(page, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.asset.chunk", handoffId, action: "save", assetSlot: 0, sequence: 0 });
       assert.deepEqual(expiredChunk, { ok: false, error: "CHUNK_SEQUENCE_INVALID" }, "expiry after the first lookup must remove the in-flight transfer");
       await worker.evaluate(() => {
         Date.now = globalThis.__cloudClaimTestOriginalDateNow;
@@ -1331,7 +1387,7 @@ test("MV3 expired in-flight transfer releases capacity exactly once", { timeout:
       });
     }
 
-    const restartedStart = await sendExternal(page, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.asset.start", handoffId, action: "save", assetSlot: 0 });
+    const restartedStart = await sendExternal(page, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.asset.start", handoffId, action: "save", assetSlot: 0 });
     assert.equal(restartedStart.ok, true, "capacity must recover after every expired transfer is removed");
   } finally {
     await closeContext(context);

@@ -2,7 +2,19 @@
 
 Status: Proposed
 
-## 範囲
+## 拡張機能 0.2.0 の現行契約（DEC-119～121）
+
+この文書の `Proposed` は当初の C スライスの状態を示す。保存・復帰の現行仕様は[ゲストの保存契約](../05-api/guest-onboarding-and-claim-api.md)と[端末 Office 出力契約](../05-api/manual-local-office-export-api.md)を参照する。後段の 0.1.2～0.1.7 の手順と受入条件は開発履歴として残す。旧版の自動マスク、v1 固定、保存後の原稿削除、Access 限定の記述は現行版には適用しない。
+
+- 導入済みの拡張を更新するときは、同じ読込フォルダを使い、拡張を削除せず再読み込みする。確認用には実データを含まない画面を使う。新しい Web と拡張を同時に使えるかを先に確認する。
+- 0.2.0 は `claimProtocol=2` で起動し、`meccha-manual/cloud-claim-v2` だけを使う。旧 Web では保存・共有・PDF・Office のいずれも本文や画像を渡さない。編集画面の案内に従い、Web 更新後に改めて操作する。現行 Web は 0.1.9 の版指定のない起動を v1 で処理する。
+- 撮影画像は未加工で端末に残り得る。黒塗りなどの必要な変更を適用し、各画像を確認する。本人確認後、Web で保存先と送信内容を確認する。新規は `expectedWorkspaceId` を本人の個人領域に固定し、更新は `target` の保存先と版を照合する。
+- 保存完了後も端末の原稿を保持する。保存中に別のタブで変更した内容を巻き戻さず、保存先の情報を記録する。前回の保存結果が不明で版・操作・形式が違う場合や期限切れの場合は `resultOnly=1` で結果だけを照会する。同じ版の保存と共有は相互に再開できる。結果照会だけでは再送・自動出力・共有を行わない。
+- 通常の完了時は選んだ操作を再開する。共有は設定まで、PDF は保存した版の Web 印刷プレビューまで進める。「PDFに保存」の確定は利用者がブラウザで行う。Office は同じ要求につき一度だけ端末で生成する。Web からの Office 出力でも個人領域・権限と版を再確認する。
+
+この記述やローカルでの合成試験だけで、実環境への配布、反映、利用者の受入、公開の完了を判断しない。
+
+## 旧 C スライスの範囲（以下は履歴）
 
 この担当の実装範囲は、owner限定stagingで拡張機能のlocal draftを認証済みWeb経由で同じPersonal Workspaceへ保存し、保存後に一覧・詳細表示とdraft編集を行うことである。共有、PDF、production反映は含めない。remote migration／deployはこの担当では実施しないが、C全体では親PMが承認したstaging実行範囲として別途管理する。ここでの文書更新だけで適用済み・deploy済みとは扱わない。
 
@@ -20,7 +32,7 @@ Status: Proposed
 
 この導入操作から実stagingで保存・一覧再表示・全step編集再保存までを通す確認は、Issue #70とPR #256のlive stateで確認する。isolated Chromium／実MV3 runtimeの回帰成功はこの利用者導入の証跡とは別であり、実Chrome導入の代替にしない。メールアドレス、token、実ID、実データはこの文書やログへ記録しない。実staging反映、migration／deploy、完了を示す最終SHAはこの文書から判断せず、確認時はIssue #70とPR #256のlive stateを正とする。
 
-## 固定契約
+## 当初の固定契約（0.1.2）
 
 - 配布manifestは`0.1.2`。`externally_connectable.matches`はstaging Web originだけを許可し、production・preview・localhostへ接続しない。
 - handoffは`handoff`、extension ID、launch ID、TTL、選択actionを持つmetadataだけをWebへ渡し、結果回収時だけ`operationId`、`claimIntentId`、draft fingerprintを追加する。Webはfragmentを読み取り後に除去し、guest本文・焼込画像は認証後のclaim APIへ送り、Access credentialは拡張機能へ渡さない。
@@ -29,7 +41,7 @@ Status: Proposed
 - 最初のbootstrap／claim-intent／asset PUTより前に、Webは外部message `handoff.begin`を拡張機能へ送り、`chrome.storage.local`でhandoffごとのoperation identityを排他的・耐久的に確定する。同じhandoffを複数タブで開始しても、全タブは返されたcanonical operationIdを使う。既存operationの再訪はread-onlyで元の`expiresAt`を返し、期限後にoperationを再発行しない。
 - 拡張機能のasset slot開始はslot単位で直列化し、並行した同一slotのマスク変換・digest完了が100MiB transfer会計へ二重計上されないようにする。異なるslotのparallel chunks契約は維持する。
 - マスク処理後の画像は`OffscreenCanvas`／`createImageBitmap`でPNGへcanonicalizeし、192KiB bounded chunkへ分割する。許可形式はPNG、JPEG、WebP、1asset 10MiB、claim合計100MiB、100assetを上限とする。raw data URLは送信しない。
-- draftの内容（`updatedAt`を除くid、タイトル、説明、手順、画像、mask）からSHA-256 fingerprintを計算する。handoff時の`updatedAt`とfingerprintを保存し、送信直前に内容を再計算して変更があれば停止する。同じ内容のtimestampだけが変わった場合はprepare／asset startを継続するが、完了後の削除CASでは従来どおり`updatedAt`とcanonical JSONを厳密比較する。完了通知は`completion-pending`を先に耐久保存し、削除直前のCASで変更されたdraftや原本missingは削除せずにclaim metadataを`completed`として保存する。技術的なstorage failureは変更draftと扱わず、既存の未確定状態（`finalize-pending`または`completion-pending`）を維持して同じidentityで再試行する。通常のCAS成功時だけlocal原本を削除し、確定済みhandoffとは別の新しいhandoffを開始できる。
+- 当初は送信前に原稿の指紋を照合し、完了後にも内容と更新時刻を比較して一致した原稿を削除する設計だった。**削除処理は廃止済み。** 現行の完了処理は保存先の情報を更新し、原稿を残す。
 - `/manuals`はAccess user、active identity、active personal workspace、active owner membershipをすべて満たす場合だけ表示する。service token、disabled identity、suspended workspace、inactive membershipは403とする。
 - claim intent、asset取得・再送、reserve、staged遷移、finalize、status照会は、毎回active identity・workspace・owner membershipを再検証する。owner喪失後のupload、status、finalize再送はfail closedにする。
 - finalize POSTの直前に拡張機能のlocal durable metadataへ`operationId`、`claimIntentId`、draft fingerprintを`finalize-pending`として保存する。TTL後の回収は同じidentityのGET `completed`照会と同じmanualIdの完了通知だけに限定し、期限後のprepare／asset upload／新規claim intent／通常finalizeを許可しない。編集画面は同じdraft fingerprintの未確定handoffを再利用し、結果不明のまま重複handoffを作らない。
@@ -37,11 +49,11 @@ Status: Proposed
 - R2 put前にD1のclaim/asset記録を予約し、R2とD1を単一transactionとはみなさない。結果不明時は同じ固定key、digest、size、metadataでstatusを再照合し、mismatchは上書きせず409で停止する。
 - draft編集はtitle、description、全stepsを一括snapshotとして`expectedUpdatedAt`とCAS更新する。競合時は409を返し、編集中の入力値を失わせない。詳細stepの`assetUrl`はbackendの許可済みshapeに合わせる。
 
-## 受入条件
+## 当時の受入条件
 
 - staging以外のorigin、未知message、handoff不一致、期限切れ、chunk順序飛び、上限超過、credentialを含むmessageを拒否し、local draftに副作用がない。
 - mask焼き込み後のPNG bytesにraw screenshotが残らず、guest本文・画像・対象URL・秘密値をWebの保存領域、URL、ログへ保存しない。拡張機能のlocal draft原本はclaim成功確認まで保持する。
-- response loss、cancel、retry、changed draftでは原本を保持し、同じoperation／fingerprintで結果を照合する。claim完了後の削除CASが不一致になった場合も新しいdraftを削除せず、確定済みmetadataをdurableに`completed`として保存して次handoffを許可する。別manual、別asset、別object keyを作らない。metadata保存やIndexedDBの技術障害は編集済み扱いにせず、既存の未確定状態（`finalize-pending`または`completion-pending`）から再試行する。
+- response loss、cancel、retry、changed draftでは原本を保持し、同じoperation／fingerprintで結果を照合する。別manual、別asset、別object keyを作らない。metadata保存やIndexedDBの技術障害は編集済み扱いにせず、既存の未確定状態（`finalize-pending`または`completion-pending`）から再試行する。
 - finalize完了後の応答喪失では、Web reload・service worker restart・TTL経過後も`handoff/operation/claimIntent/fingerprint`の一致を確認して同じmanualIdを回収する。`pending`、`expired`、`completed`、結果不明を区別し、`expired`／未知結果を新規書込みの成功とは扱わない。
 - Webで一覧→詳細→編集再保存ができ、version競合時にフォーム入力を保持する。
 - owner membershipを無効化した後のclaim status、asset upload、finalize再送が拒否され、別workspaceのresource ID差し替えも拒否される。

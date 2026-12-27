@@ -46,6 +46,14 @@ test('shared cloud image tools preserve rectangles, safe uploads, branding and p
       await page.goto(origin+'/manuals');await page.getByRole('button',{name:'顧客情報を更新する',exact:true}).waitFor();await page.screenshot({path:'.artifacts/uiux-20261001/screens/list-'+width+'.png',fullPage:true});await page.getByRole('button',{name:'顧客情報を更新する',exact:true}).click();
       if(width<=760)await page.locator('.manual-mobile-actions').getByRole('button',{name:'手順',exact:true}).click();await page.locator('.manual-step-nav [data-step-key="step-17"]').click();
       const openTools=async()=>{if(width<=1100)await page.getByRole('button',{name:width<=760?'編集':'画像・編集',exact:true}).click();};
+      await openTools();
+      await page.getByRole('button',{name:'黒塗り',exact:true}).click();
+      const directMask=page.locator('#imageEditorDialog [data-editor-tool="mask"]');
+      await directMask.waitFor();
+      await page.waitForFunction(()=>document.querySelector('#imageEditorDialog [data-editor-tool="mask"]')?.getAttribute('aria-pressed')==='true');
+      assert.equal(await directMask.isVisible(),true,'黒塗りツールが折り畳まれたままにならない');
+      await page.locator('[data-editor-cancel]').first().click();
+      assert.equal(await page.locator('.cloud-step').getAttribute('data-step-key'),'step-17');
       const assertReplacementControls=async()=>{assert.equal(await page.locator('[data-replacement-action="add"]').count(),1);assert.equal(await page.locator('[data-replacement-action="help"]').count(),1);assert.equal(await page.locator('[data-replacement-action="add"]').getAttribute('aria-describedby'),await page.locator('[data-replacement-action="help"]').getAttribute('id'));};
       await openTools();await page.getByRole('button',{name:'矢印・文字を追加',exact:true}).click();await page.locator('#imageEditorDialog').waitFor();await page.locator('[data-editor-save]').waitFor();await page.waitForFunction(()=>document.querySelector('#imageEditorDialog canvas')?.width===1200&&!document.querySelector('[data-editor-save]')?.disabled);await assertReplacementControls();
       const rectangle=page.locator('[data-editor-selection] button').filter({hasText:/四角/}).first();await rectangle.click();const color=page.locator('[data-editor-color]');await color.fill('#a14eba');await color.dispatchEvent('input');assert.equal(await page.locator('[data-color-label]').textContent(),'枠線の色');assert.equal(await page.getByRole('textbox',{name:'色のカラーコード',exact:true}).inputValue(),'#a14eba');assert.equal(await page.locator('[data-manual-save]').isDisabled(),true);assert.ok((await color.boundingBox()).height>=44);if(width>760){const footer=await page.locator('.image-editor-actions').boundingBox();assert.ok(footer.y+footer.height<=height+1,'Image Apply/Cancel footer stays inside the visible editor');assert.ok(await page.locator('.image-editor-canvas-wrap').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Fit image must not create sideways scrolling');}

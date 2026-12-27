@@ -2,6 +2,18 @@
 
 Status: Accepted
 
+## 2026-12-27 限定配布版 0.2.0 の記録・確認・閲覧（DEC-119～121）
+
+| 要求／判断 | 実装・契約 | 検証 |
+|---|---|---|
+| FR-006～008、010、011、016、022、ADR-0031 | 記録タブへの復帰、0件での撮影の選択、遷移元の照合（選択・スクロール直後、ボタンとリンクの押下時の縮小を含む）、重複排除、選択欄の定型文、表示幅の実測とウィンドウ復元。[記録契約](../05-api/extension-recording-and-review.md) | extension-sidepanel-browser、extension-caption-browser、extension-navigation-browser、extension-native-recording-browser、extension-mvp、extension-finish-recovery、extension-pending-events、extension-recording-quality-browser |
+| FR-004、005、009、022、NFR-004、ADR-0040、DEC-122 | 手順の整理・取消・選択複製・文案の追記、短い画面での目次・説明欄の表示、画像編集中の並べ替え防止、長い目次での画像確認、差し替え中の操作と欠落時の扱い、切り抜き・図形のキーボード操作、端末内の操作練習、プレビューの位置と拡大後の入力復帰、タブ間の競合からの保護。[UX原則](../02-ux/experience-principles.md) | extension-editor-browser、extension-office-export-browser、extension-sidepanel-browser、annotation-redaction-export |
+| FR-001、004、012～014、022、ADR-0032、0034、DEC-123 | [導入案内](../02-ux/onboarding.md)、権限に応じた編集、発行前の印刷可否の説明、共有先の閲覧・操作練習・権限拒否時の消去、印刷時の画像エラー | product-auth-browser、cloud-manual-ui-browser、cloud-manual-uiux-browser、cloud-manual-tools-browser、share-viewer-browser、all-screen-quality-browser |
+| FR-024、ADR-0040 | [Word・PowerPoint 出力](../05-api/manual-local-office-export-api.md)の文と画像の配置、再試行した出力の取消範囲、Web での個人領域・保存版・権限の再照合 | office-export、extension-office-export-browser、cloud-office-export-browser、extension-cloud-save-runtime-browser、office-auth-runtime-browser |
+| FR-002～005、012、014、024、MVP-AC-007、013、019、ADR-0032、0038、0040、DEC-120、121 | [拡張とWebの互換性、旧画面の遅延通知後の表示停止、確認した保存先への固定、ログイン切れ・タブを閉じた後の前回結果に限った照会と画面表示、未入力の原稿と結果照会の切り分け、保存先への再表示、完了画面再読込後の Office 復帰、PDF 印刷への復帰](../05-api/guest-onboarding-and-claim-api.md) | cloud-manual-c、extension-cloud-claim、extension-cloud-claim-runtime、onboarding-ui-browser、onboarding-share-browser、onboarding-recovery-actions、extension-cloud-save-runtime-browser、extension-editor-browser、office-auth-runtime-browser |
+
+テスト名は `tests/` からの相対名で末尾の `.test.mjs` を省略。[実施範囲と限界](../09-delivery/brave-recording-2026-12-27.md)も参照する。
+
 ## 2026-11-10 Discord interactions到達不能実装の撤去（DEC-118）
 
 | 要求／判断 | 実装・契約 | 検証 |
@@ -63,6 +75,8 @@ PR #287のOAuth主体変更P2（2026-11-08、FR-001／FR-002、NFR-001／NFR-004
 
 ## 現行MVP
 
+
+FR-014 の「PDF export API after auth+claim」は認証と保存後に限る出力契約の名称。現行の実装は確定した版を手順書・画像の API で再取得し、印刷プレビューとブラウザの印刷画面を使う。サーバーで PDF ファイルを生成・保管するエンドポイントは提供しない。
 Chrome拡張first、guest-first onboarding、PC/スマホ/タブレットresponsive captureの現行MVPは次を正とする。
 
 | 要件 | 画面/Surface | API | Data | ADR | 受入・テスト | Delivery |
@@ -79,8 +93,8 @@ Chrome拡張first、guest-first onboarding、PC/スマホ/タブレットrespons
 | FR-010 | Chrome Extension | local normalization / claim validation | - | ADR-0031 | MVP-AC-004 | Extension MVP / EPIC-05 |
 | FR-011 | Chrome Extension editor | local draft generator / claim | guest local draft, manual_revisions after claim | ADR-0009, ADR-0031, ADR-0032, ADR-0035, ADR-0036, ADR-0038 | MVP-AC-005, 006, 010、`tests/extension-editor-browser.test.mjs`、`tests/extension-image-annotations.test.mjs`、`tests/extension-release-blockers.test.mjs`の終了結果不明・復元優先案内、保存成功後の編集画面／下書き一覧二重障害からの再表示案内、ブランド／保存状態／reduced-motion確認 | Extension MVP / EPIC-05/06 |
 | FR-012 | Output gate / Share | `POST/GET/DELETE /api/workspaces/{workspaceId}/manuals/{manualId}/share-links` after auth+claim; explicit expiry/passcode and immutable snapshot CAS | `share_links`, `share_grants`, published `manual_revisions` | ADR-0005, ADR-0008, ADR-0028, ADR-0034 | MVP-AC-012, AC-030, AC-031, `tests/share-link-backend.test.mjs` | MVP / EPIC-08 |
-| FR-013 | Public share viewer / 20手順の位置復帰・前後移動・画像拡大 | `POST /s/api/resolve`, `POST /s/api/content`, `GET /s/api/assets/{assetId}` under narrow `/s/` prefix; visibility/pageshowで再検証、再読込は元リンクから再認証 | `share_links`, `share_grants`, private R2 proxy; opaque published step UUIDと手順indexのみ端末へ保持 | ADR-0005, ADR-0006, ADR-0008, ADR-0034 | AC-030, AC-031, `tests/share-link-backend.test.mjs`, `tests/share-viewer-browser.test.mjs`（mock API、実認可とは別） | MVP / EPIC-08 |
-| FR-014 | Output gate / PDF | PDF export API after auth+claim | exports / entitlements when enabled | ADR-0032, ADR-0033 | MVP-AC-007, 013, 019、PDF export tests | MVP / EPIC-08 |
+| FR-013 | Public share viewer / 20手順の位置復帰・前後移動・囲み枠の拡大と切り替え・共有画面の操作練習 | `POST /s/api/resolve`, `POST /s/api/content`, `GET /s/api/assets/{assetId}` under narrow `/s/` prefix; visibility/pageshowで再検証、再読込は元リンクから再認証 | `share_links`, `share_grants`, private R2 proxy; opaque published step UUIDと手順indexのみ端末へ保持 | ADR-0005, ADR-0006, ADR-0008, ADR-0034, DEC-123 | AC-030, AC-031, `tests/share-link-backend.test.mjs`, `tests/share-viewer-browser.test.mjs`（mock API、実認可とは別） | MVP / EPIC-08 |
+| FR-014 | Output gate / PDF | PDF export API after auth+claim | 確定した手順書と画像を再取得、PDF 保存先は利用者が印刷画面で選ぶ | ADR-0032, ADR-0033, DEC-120 | MVP-AC-007, 013, 019、office-auth-runtime-browser、onboarding-share-browser | MVP / EPIC-08 |
 | FR-015 | Guide Me | replay APIs | - | - | AC-040 | DEFERRED / EPIC-08 |
 | FR-016 | Chrome Extension mode selector | local responsive window control | local capture mode only | ADR-0031 | MVP-AC-003, 015 | MVP / Extension MVP |
 | FR-017 | Analytics | product/share event APIs | product events / share analytics | ADR-0030 | `docs/05-api/product-events.md`, MVP-AC-017, 018 | NEXT / EPIC-11 |

@@ -10,7 +10,8 @@ async function readDevToolsEndpoint(profile) {
     let contents = "";
     try { contents = await readFile(join(profile, "DevToolsActivePort"), "utf8"); }
     catch (error) {
-      if (error.code !== "ENOENT") throw new Error(`Cannot read isolated browser endpoint (${error.code ?? "unknown"})`);
+      // Windows can hold this file open briefly while the test browser writes it.
+      if (error.code !== "ENOENT" && error.code !== "EBUSY") throw new Error(`Cannot read isolated browser endpoint (${error.code ?? "unknown"})`);
     }
     const [port, browserPath, extra] = contents.trim().split(/\r?\n/);
     if (/^\d+$/.test(port) && Number(port) > 0 && Number(port) <= 65535 && /^\/devtools\/browser\/[a-zA-Z0-9-]+$/.test(browserPath) && extra === undefined) {

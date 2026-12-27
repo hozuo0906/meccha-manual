@@ -74,6 +74,27 @@ test("switching scroll containers retains both operations before debounce or ack
   assert.equal(new Set(drained.map((event) => event.eventId)).size, 2);
 });
 
+for (const accepted of [true, false]) {
+  test(`flushing a scroll retries only a missing checkpoint (accepted: ${accepted})`, async () => {
+    const sent = [];
+    const capture = recorder(async ({ event }) => {
+      sent.push(event);
+      return { ok: true, value: { accepted } };
+    });
+    const [first, second] = capture.existingAll();
+    first.scrollTop += 160;
+    capture.emit("scroll", first);
+    await new Promise((resolve) => setImmediate(resolve));
+    second.scrollTop += 160;
+    capture.emit("scroll", second);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(sent.filter((event) => event.eventId === sent[0].eventId).length, accepted ? 1 : 2);
+    assert.equal(new Set(sent.map((event) => event.eventId)).size, 2);
+    const retained = capture.stop();
+    assert.equal(retained.some((event) => event.eventId === sent[0].eventId), !accepted);
+  });
+}
+
 test("scroll direction uses the existing container offset instead of zero", () => {
   const capture = recorder(() => new Promise(() => {}));
   const target = capture.existing();

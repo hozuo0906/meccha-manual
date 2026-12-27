@@ -13,6 +13,9 @@ async function harness({ screenshotFails = false, draftPutFails = false, initial
   let clock = 1000;
   let lastCaptureAt;
   const screenshotTimes = [];
+  const panelClosures = [];
+  const tabVisits = [], focusedWindows = [];
+  let targetWindowId = 2;
   class CaptureDate extends Date { static now() { return virtualTime ? clock : Date.now(); } }
   let session = { id: "capture-1", tabId: 1, windowId: 2, mode, phase: "recording", events: [], startedAt: 1 };
   let journal;
@@ -67,14 +70,25 @@ async function harness({ screenshotFails = false, draftPutFails = false, initial
       }
     },
     chrome: {
+      sidePanel: { close: async ({ windowId }) => { panelClosures.push(windowId); } },
       storage: {
         session: { get: async () => ({ activeCaptureSession: session, captureScreenshotAt: lastCaptureAt }), set: async (value) => { if (sessionStorageFailure) throw new Error("session unavailable"); if ("captureScreenshotAt" in value) { lastCaptureAt = value.captureScreenshotAt; if (switchDuringStorage && value.captureScreenshotAt?.pending) targetActive = false; } else session = value.activeCaptureSession; }, remove: async () => { if (sessionRemoveFailure) throw new Error("session remove unavailable"); session = null; } },
         local: { get: async () => ({ captureRecoveryJournal: journal }), set: async (value) => { if (localStorageFailure) throw new Error("local storage unavailable"); journal = value.captureRecoveryJournal; }, remove: async () => { if (localRemoveFailure) throw new Error("local remove unavailable"); journal = null; } }
       },
       scripting: { executeScript: async (options) => { if (options.func?.name === "captureDocumentIdentity") return [{ result: { ...documentIdentity, visibilityState: targetActive ? "visible" : "hidden" } }]; if (options.func?.toString().includes("document.visibilityState")) return [{ result: { ready: targetActive, reason: targetActive ? null : "TARGET_TAB_NOT_VISIBLE" } }]; if (options.func?.toString().includes("click-target")) return [{ result: currentTarget }]; if (options.func?.name === "screenshotSceneLease") return [{ result: options.args[0] === "begin" || sceneValid }]; if (options.files) { injections.push(...options.files); if (injectionFailure) throw new Error("injection denied"); return []; } recorderStopCalls += 1; const command = options.args?.[0] || "drain"; if (command === "retain") { if (recorderRetainFailure || (recorderRetainFailureAfter > 0 && recorderStopCalls > recorderRetainFailureAfter)) throw new Error("recorder retain unavailable"); if (recorderRetainEmptyResults) return []; if (recorderRetainMissingAck) return [{ result: { events: [] } }]; if (recorderRetainMissingEvents) return [{ result: { retainAck: true } }]; if (!retainedPendingEvents && !drained) retainedPendingEvents = pendingEvents.slice(); drained = true; if (failBothAfterStop && recorderStopCalls === 1) { sessionStorageFailure = true; localStorageFailure = true; } return [{ result: { retainAck: true, recorderPresent: true, events: (retainedPendingEvents || []).slice() } }]; } if (command === "release") { recorderReleaseCalls += 1; if (recorderReleaseFailure) throw new Error("recorder release unavailable"); if (recorderReleaseMissingAck) return [{ result: { releaseAck: false } }]; if (recorderReleaseEmptyResults) return []; retainedPendingEvents = null; return [{ result: { releaseAck: true, result: [] } }]; } const result = retainedPendingEvents ? retainedPendingEvents.slice() : (drained ? [] : pendingEvents); retainedPendingEvents = null; drained = true; return [{ result }]; } },
       runtime: { onMessage: { addListener(callback) { onMessage = callback; } } },
-      tabs: { get: async () => ({ active: targetActive, windowId: 2 }), captureVisibleTab: async () => { screenshotTimes.push(CaptureDate.now()); if (activateDuringCapture) { targetActive = false; onActivated?.({ tabId: 2, windowId: 2 }); } if (switchDuringEmptyFinish) { targetActive = false; onActivated?.({ tabId: 99, windowId: 9 }); targetActive = true; onActivated?.({ tabId: 1, windowId: 2 }); } if (activateUnrelatedWindow) onActivated?.({ tabId: 99, windowId: 9 }); if (screenshotDelayMs) await new Promise((resolve) => setTimeout(resolve, screenshotDelayMs)); return "data:image/jpeg;base64,AA"; }, onActivated: { addListener(callback) { onActivated = callback; } }, onUpdated: { addListener(callback) { onUpdated = callback; } }, onRemoved: { addListener(callback) { onRemoved = callback; } }, query: async () => windowExists ? [{ id: 2 }] : [] },
-      windows: { get: async () => { if (windowExists) return {}; throw new Error("window is gone"); } }
+      tabs: {
+        get: async (id) => {
+          if (targetWindowId === null) throw new Error("tab no longer exists");
+          return { id, active: targetActive, windowId: targetWindowId, title: "unused", url: "https://synthetic.invalid/" };
+        },
+        update: async (id, { active }) => {
+          tabVisits.push(id);
+          targetActive = active;
+          return { id, windowId: targetWindowId, active };
+        },
+        captureVisibleTab: async () => { screenshotTimes.push(CaptureDate.now()); if (activateDuringCapture) { targetActive = false; onActivated?.({ tabId: 2, windowId: 2 }); } if (switchDuringEmptyFinish) { targetActive = false; onActivated?.({ tabId: 99, windowId: 9 }); targetActive = true; onActivated?.({ tabId: 1, windowId: 2 }); } if (activateUnrelatedWindow) onActivated?.({ tabId: 99, windowId: 9 }); if (screenshotDelayMs) await new Promise((resolve) => setTimeout(resolve, screenshotDelayMs)); return "data:image/jpeg;base64,AA"; }, onActivated: { addListener(callback) { onActivated = callback; } }, onUpdated: { addListener(callback) { onUpdated = callback; } }, onRemoved: { addListener(callback) { onRemoved = callback; } }, query: async () => windowExists ? [{ id: 2 }] : [] },
+      windows: { update: async (id, { focused }) => { if (focused) focusedWindows.push(id); }, get: async () => { if (windowExists) return {}; throw new Error("window is gone"); } }
     }
   });
   const restart = async () => {
@@ -83,9 +97,13 @@ async function harness({ screenshotFails = false, draftPutFails = false, initial
     await context.settle();
   };
   await restart();
-  return { start: () => context.start(1, "pc"), recorderReleaseCalls: () => recorderReleaseCalls, finish: () => context.finish(), pause: () => context.pause(), resume: () => context.resume(1), cancel: () => context.cancel(), session: () => session, draft: () => draft, restoreCalls: () => restoreCalls, recorderStopCalls: () => recorderStopCalls,
+  return { start: () => context.start(1, "pc"), recorderReleaseCalls: () => recorderReleaseCalls, finish: (coverSessionId) => context.finish(coverSessionId), pause: () => context.pause(), resume: () => context.resume(1), cancel: () => context.cancel(), session: () => session, draft: () => draft, restoreCalls: () => restoreCalls, recorderStopCalls: () => recorderStopCalls,
     journal: () => journal,
-    injections, screenshotTimes, setLivePutFails: (value) => { livePutFails = value; }, status: () => context.status(), restore: () => context.restore(), restart,
+    timing: () => lastCaptureAt,
+    seedTiming: (value) => { lastCaptureAt = value; },
+    prepare: () => new Promise((resolve) => onMessage({ type: "capture:prepare-click", token: crypto.randomUUID() },
+      { frameId: 0, documentId: "current", tab: { id: 1, windowId: 2, active: true } }, resolve)),
+    injections, screenshotTimes, setLivePutFails: (value) => { livePutFails = value; }, status: (windowId) => context.status(windowId), restore: () => context.restore(), restart,
     setScreenshotFails: (value) => { screenshotFailure = value; }, setDraftPutFails: (value) => { draftPutFailure = value; }, setRestoreSucceeds: (value) => { restoreSuccess = value; }, setWindowExists: (value) => { windowExists = value; }, setLiveCleanupFails: (value) => { clearFails = value; }, setLiveReadFails: (value) => { liveStoreReadFailure = value; }, setLiveCountFails: (value) => { liveStoreCountFailure = value; }, setReleaseOutcome: (fails, missingAck = false, emptyResults = false) => { recorderReleaseFailure = fails; recorderReleaseMissingAck = missingAck; recorderReleaseEmptyResults = emptyResults; }, setRetainOutcome: (fails, missingAck = false, emptyResults = false, missingEvents = false, failureAfter = 0) => { recorderRetainFailure = fails; recorderRetainMissingAck = missingAck; recorderRetainEmptyResults = emptyResults; recorderRetainMissingEvents = missingEvents; recorderRetainFailureAfter = failureAfter; }, setInjectionFails: (value) => { injectionFailure = value; }, seedLiveImages: (entries) => { liveEntries = entries; }, liveImages: () => liveEntries,
     setStorageFails: (sessionValue, localValue) => {
       sessionStorageFailure = sessionValue;
@@ -94,13 +112,37 @@ async function harness({ screenshotFails = false, draftPutFails = false, initial
       sessionRemoveFailure = sessionValue;
       localRemoveFailure = localValue;
     }, dropSession: () => { session = null; }, viewportApplied: () => viewportApplied,
-    finishQueued: async () => new Promise((resolve) => onMessage({ type: "capture:finish" }, {}, resolve)),
+    finishQueued: (coverSessionId, sessionId) => new Promise((resolve) => onMessage({ type: "capture:finish", coverSessionId, sessionId }, {}, resolve)),
+    panelClosures,
+    closePanel: () => new Promise((resolve) => onMessage({ type: "capture:close-panel", windowId: 2 }, {}, resolve)),
+    cancelQueued: (sessionId) => new Promise((resolve) => onMessage({ type: "capture:cancel", sessionId }, {}, resolve)),
+    tabVisits, focusedWindows,
+    moveTarget: (windowId) => { targetWindowId = windowId; },
+    returnToTab: (sessionId, windowId, allowWindowSwitch, sender = {}) => new Promise((resolve) =>
+      onMessage({ type: "capture:return-to-tab", sessionId, windowId, allowWindowSwitch }, sender, resolve)),
+    resumeQueued: (sessionId) => new Promise((resolve) => onMessage({ type: "capture:resume", sessionId, tabId: 1 }, {}, resolve)),
     navigate: async (status = "complete") => { onUpdated(1, { status }); await context.settle(); },
     event: async (event) => new Promise((resolve) => onMessage({ type: "capture:event", event }, { tab: { id: 1 } }, async (response) => { await context.settle(); resolve(response); })),
     close: async (isWindowClosing = true) => { session.mode = "tabletPortrait"; onRemoved(1, { isWindowClosing }); await context.settle(); },
     setTargetActive: (value) => { targetActive = value; }, seedCaptureTargetWindow: () => context.seedCaptureTargetWindow(),
     activateOtherTab: async () => { targetActive = false; onActivated?.({ tabId: 2, windowId: 2 }); await context.settle(); } };
 }
+
+test("an old discard confirmation cannot stop or clear a different capture", async () => {
+  const capture = await harness({ localFails: false });
+  capture.seedLiveImages([{ sessionId: "capture-1", eventId: "operation-1", status: "protected" }]);
+  for (const staleId of ["previous-capture", "", null]) {
+    assert.equal((await capture.cancelQueued(staleId)).ok, false);
+    assert.equal(capture.session().phase, "recording");
+    assert.equal(capture.recorderStopCalls(), 0);
+    assert.equal(capture.liveImages().length, 1);
+  }
+  const current = await capture.cancelQueued("capture-1");
+  assert.equal(current.ok, true);
+  assert.equal(current.value.cancelled, true);
+  assert.equal(capture.liveImages().length, 0);
+  assert.equal(capture.session(), null);
+});
 
 test("local journal failure does not discard the first drained batch when session storage works", async () => {
   const capture = await harness();
@@ -364,6 +406,8 @@ test("event arriving during screenshot capture cannot receive the earlier screen
 test("target activation is checked again after screenshot timing storage", async () => {
   const capture = await harness({ pendingEvents: [], switchDuringStorage: true });
   const response = await capture.event({ kind: "click", at: 10, eventId: "switch-after-storage:1", target: { tagName: "button" } });
+  assert.ok(Number.isFinite(capture.timing().completedAt), "a tab switch must release the screenshot reservation");
+  assert.equal(capture.timing().pending, undefined);
   assert.equal(response.ok, true);
   assert.equal(capture.liveImages().some((entry) => entry.dataUrl), false);
   const ref = capture.session().stepImageRefs.find((entry) => entry.eventId === "switch-after-storage:1");
@@ -371,6 +415,22 @@ test("target activation is checked again after screenshot timing storage", async
   assert.equal(ref?.reason, "tab_not_visible");
   assert.equal(ref?.attempts, 1);
   assert.equal(ref?.version, 1);
+});
+
+test("an orphaned screenshot reservation recovers after one interval across worker restarts", async () => {
+  for (const orphaned of [{ pending: true }, { completedAt: 90000 }]) {
+    const capture = await harness({ pendingEvents: [] });
+    capture.seedTiming(orphaned);
+    await capture.restart();
+    const reply = await capture.prepare();
+    assert.equal(reply.value.retryAfter, 500);
+    assert.equal(capture.timing().completedAt, 1000);
+    assert.equal(capture.timing().pending, undefined);
+    assert.equal(capture.screenshotTimes.length, 0);
+    await capture.restart();
+    await capture.event({ kind: "click", at: 10, eventId: "after-recovery", target: { tagName: "button" } });
+    assert.deepEqual(capture.screenshotTimes, [1500]);
+  }
 });
 
 test("activation during capture invalidates the image generation before persistence", async () => {
@@ -387,7 +447,7 @@ test("activation during capture invalidates the image generation before persiste
 
 test("finish cover capture ignores an unrelated window activation round trip", async () => {
   const capture = await harness({ pendingEvents: [], switchDuringEmptyFinish: true });
-  const result = await capture.finish();
+  const result = await capture.finish("capture-1");
   assert.equal(result.imageCount, 1);
   assert.equal(capture.session(), null);
   assert.equal(capture.liveImages().some((entry) => entry.dataUrl), false);
@@ -427,7 +487,7 @@ test("worker restart restores the target window before invalidating same-window 
 test("worker restart keeps an unrelated window activation round trip usable", async () => {
   const capture = await harness({ pendingEvents: [], switchDuringEmptyFinish: true });
   await capture.restart();
-  const result = await capture.finish();
+  const result = await capture.finish("capture-1");
   assert.equal(result.imageCount, 1);
   assert.equal(capture.session(), null);
   assert.equal(capture.draft().screenshots.length, 1);
@@ -1049,9 +1109,136 @@ test("native raw image is retained but waits for explicit privacy review", async
   assert.equal(capture.draft().screenshots[0].masks.length, 0);
 });
 
+test("ending with zero steps defaults to a blank draft and never reads the page", async () => {
+  const capture = await harness({ pendingEvents: [] });
+  capture.setTargetActive(false);
+  assert.equal((await capture.finishQueued()).ok, true);
+  assert.equal(capture.draft().steps.length, 0);
+  assert.equal(capture.draft().screenshots.length, 0);
+  assert.equal(capture.screenshotTimes.length, 0);
+});
+
+test("a paused recording never captures the paused screen, including a pending opt-in or a worker restart", async () => {
+  for (const optIn of [undefined, "capture-1"]) {
+    const capture = await harness({ pendingEvents: [], localFails: false });
+    await capture.pause();
+    await capture.restart();
+    const response = await capture.finishQueued(optIn, "capture-1");
+    assert.equal(response.ok, true);
+    assert.equal(response.value.imageCount, 0);
+    assert.equal(capture.screenshotTimes.length, 0);
+    assert.equal(capture.draft().screenshots.length, 0);
+  }
+});
+
+test("a zero-step cover opt-in expires on resume in a second panel", async () => {
+  const capture = await harness({ pendingEvents: [], localFails: false });
+  const old = await capture.status();
+  await capture.pause();
+  await capture.resume();
+  await capture.restart();
+  const current = await capture.status();
+  assert.equal(old.sessionId, current.sessionId);
+  assert.notEqual(old.coverSessionId, current.coverSessionId);
+  const stopCount = capture.recorderStopCalls();
+  for (const [cover, id] of [[old.coverSessionId, current.sessionId], [null, current.sessionId], ["", current.sessionId], [undefined, "previous"], [current.coverSessionId, "previous"]]) {
+    assert.equal((await capture.finishQueued(cover, id)).ok, false);
+    assert.equal(capture.session().phase, "recording");
+    assert.equal(capture.recorderStopCalls(), stopCount);
+    assert.equal(capture.screenshotTimes.length, 0);
+    assert.equal(capture.draft(), undefined);
+  }
+  const result = await capture.finishQueued(current.coverSessionId, current.sessionId);
+  assert.equal(result.ok, true);
+  assert.equal(result.value.imageCount, 1);
+  assert.equal(capture.screenshotTimes.length, 1);
+});
+
+test("a recovered zero-step draft never takes a new screenshot after a failed finish", async () => {
+  const capture = await harness({ pendingEvents: [], draftPutFails: true, localFails: false });
+  await assert.rejects(capture.finish("capture-1"));
+  assert.equal(capture.screenshotTimes.length, 1);
+  capture.setDraftPutFails(false);
+  await capture.restart();
+  assert.equal((await capture.finish("capture-1")).imageCount, 0);
+  assert.equal(capture.screenshotTimes.length, 1);
+  assert.equal(capture.draft().screenshots.length, 0);
+});
+
+test("a pending real step takes precedence over the cover choice", async () => {
+  const capture = await harness();
+  assert.equal((await capture.finish("capture-1")).imageCount, 0);
+  assert.equal(capture.draft().steps.length, 1);
+  assert.equal(capture.draft().screenshots.length, 0);
+  assert.equal(capture.screenshotTimes.length, 0);
+});
+
+test("returning to the recording tab selects it without exposing tab metadata, capturing, or resuming", async () => {
+  const capture = await harness({ pendingEvents: [], localFails: false });
+  await capture.pause();
+  await capture.activateOtherTab();
+  const status = await capture.status(2);
+  assert.equal(status.targetActive, false);
+  assert.ok(["tabId", "windowId", "title", "url", "targetInOtherWindow", "targetUnavailable"].every((key) => !(key in status)));
+  assert.equal((await capture.resumeQueued(status.sessionId)).ok, false);
+  assert.equal((await capture.returnToTab(status.sessionId, 2)).ok, true);
+  assert.deepEqual(capture.tabVisits, [1]);
+  assert.deepEqual(capture.focusedWindows, []);
+  assert.equal((await capture.status(2)).targetActive, true);
+  assert.equal((await capture.resumeQueued("different")).ok, false);
+  assert.equal(capture.session().phase, "paused");
+  assert.deepEqual(capture.screenshotTimes, []);
+  assert.equal((await capture.resumeQueued(status.sessionId)).ok, true);
+  assert.equal(capture.session().phase, "recording");
+});
+
+test("cross-window focus requires the explicit return action and current recording", async () => {
+  const capture = await harness({ pendingEvents: [] });
+  const status = await capture.status(3);
+  assert.equal(status.targetInOtherWindow, true);
+  assert.equal(status.targetActive, false);
+  for (const [id, win, allow, sender] of [
+    ["previous", 3, true], [undefined, 2, true], [status.sessionId, undefined, true],
+    [status.sessionId, 3], [status.sessionId, 3, 1], [status.sessionId, 3, true, { tab: { id: 1 } }]
+  ]) assert.equal((await capture.returnToTab(id, win, allow, sender)).ok, false);
+  assert.deepEqual(capture.tabVisits, []);
+  assert.deepEqual(capture.focusedWindows, []);
+  assert.equal((await capture.returnToTab(status.sessionId, 3, true)).ok, true);
+  assert.deepEqual(capture.tabVisits, [1]);
+  assert.deepEqual(capture.focusedWindows, [2]);
+  assert.deepEqual(capture.screenshotTimes, []);
+});
+
+test("a closed, moved or restoring recording is not activated from a stale panel", async () => {
+  const capture = await harness({ pendingEvents: [] });
+  const { sessionId } = await capture.status(2);
+  for (const windowId of [null, 8]) {
+    capture.moveTarget(windowId);
+    assert.equal((await capture.status(2)).targetUnavailable, true);
+    assert.equal((await capture.returnToTab(sessionId, 2, true)).ok, false);
+  }
+  capture.moveTarget(2);
+  for (const state of [{ restorePending: true }, { restorePending: false, captureLimitReached: "images" }, { captureLimitReached: undefined, phase: "finish_failed" }]) {
+    Object.assign(capture.session(), state);
+    assert.equal((await capture.status(2)).targetActive, undefined);
+    assert.equal((await capture.returnToTab(sessionId, 2, true)).ok, false);
+  }
+  assert.deepEqual(capture.tabVisits, []);
+  assert.deepEqual(capture.focusedWindows, []);
+});
+
+test("a panel does not close over a newer recording", async () => {
+  const capture = await harness({ pendingEvents: [] });
+  assert.equal((await capture.closePanel()).value.closed, false);
+  assert.equal(capture.panelClosures.length, 0);
+  await capture.finish();
+  assert.equal((await capture.closePanel()).value.closed, true);
+  assert.deepEqual(capture.panelClosures, [2]);
+});
+
 test("zero-event cover image is retained behind the manual review gate", async () => {
   const capture = await harness({ pendingEvents: [] });
-  const result = await capture.finish();
+  const result = await capture.finish("capture-1");
   assert.equal(result.imageCount, 1);
   assert.equal(result.reviewImageCount, 0);
   assert.equal(capture.draft().steps.length, 0);

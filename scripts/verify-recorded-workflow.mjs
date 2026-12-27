@@ -101,7 +101,7 @@ try {
   assert.equal(new Set(images.map((image) => digest(image.bytes))).size, images.length, 'step images must differ');
   const boot = await json('/api/onboarding/bootstrap', { method: 'POST', body: { operationId: 'synthetic-chain-bootstrap' } });
   const operationId = 'synthetic-chain-claim';
-  const intent = await json('/api/onboarding/claim-intents', { method: 'POST', body: { operationId, assetCount: images.length } }, 201);
+  const intent = await json('/api/onboarding/claim-intents', { method: 'POST', body: { operationId, assetCount: images.length, expectedWorkspaceId: boot.workspaceId } }, 201);
   for (const [slot, image] of images.entries()) {
     await json(`/api/onboarding/claim-intents/${intent.claimIntentId}/assets/${slot}`, { method: 'PUT', body: image.bytes, headers: { 'content-type': image.type, 'content-length': String(image.bytes.length), 'x-claim-operation-id': operationId, 'x-asset-sha256': digest(image.bytes), 'x-asset-byte-length': String(image.bytes.length) } });
   }

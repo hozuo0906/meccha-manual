@@ -1,4 +1,6 @@
 import { EDITOR_TOOLS_JS } from "./editor-tools-assets.ts";
+import { READER_INSTRUCTION_JS } from "./manual-print-assets.ts";
+import { SHARE_PRACTICE_CSS, SHARE_PRACTICE_JS } from "./share-reader-practice.ts";
 import { readStoredManualAnnotations } from "./manual-annotations.ts";
 import { ManualBrandingRepository } from "./infra/d1/manual-branding-repository.ts";
 import { AccessIdentityError, authenticateApplicationRequest, type ApplicationIdentityRepository } from "./access-identity.ts";
@@ -138,32 +140,259 @@ function expiry(value: unknown, now: string): string {
 }
 
 function shareViewerHtml(): string {
-  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>共有された手順書 | めっちゃマニュアル</title><link rel="stylesheet" href="/s/assets/share.css"></head><body><main id="share-viewer" class="share-shell"><header class="share-brand"><img src="/s/assets/brand/logo.png" alt="めっちゃマニュアル"><div><p class="share-kicker">めっちゃマニュアル</p><h1>共有された手順書</h1></div><img class="share-mascot" src="/s/assets/brand/mascot.png" alt="めっちゃマニュアルのキャラクター"></header><p id="share-message" role="status" aria-live="polite">共有リンクを確認しています。</p><section id="share-auth" hidden><h2>パスコードで手順書を開く</h2><p>共有元から届いたパスコードを入力してください。</p><label for="share-passcode">パスコード</label><input id="share-passcode" type="password" minlength="${PASSCODE_MIN_LENGTH}" maxlength="256" autocomplete="off"><button id="share-submit" type="button">手順書を表示する</button></section><article id="share-content" hidden></article></main><script src="/s/assets/editor-tools.js" defer></script><script src="/s/assets/share.js" defer></script></body></html>`;
+  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>共有された手順書 | めっちゃマニュアル</title><link rel="stylesheet" href="/s/assets/share.css"></head><body><main id="share-viewer" class="share-shell"><header class="share-brand"><img src="/s/assets/brand/logo.png" alt="めっちゃマニュアル"><div><p class="share-kicker">めっちゃマニュアル</p><h1>共有された手順書</h1></div><img class="share-mascot" src="/s/assets/brand/mascot.png" alt="めっちゃマニュアルのキャラクター"></header><p id="share-message" role="status" aria-live="polite">共有リンクを確認しています。</p><section id="share-auth" hidden><h2>パスコードで手順書を開く</h2><p>共有元から届いたパスコードを入力してください。</p><label for="share-passcode">パスコード</label><input id="share-passcode" aria-describedby="share-auth-error" type="password" minlength="${PASSCODE_MIN_LENGTH}" maxlength="256" autocomplete="off"><p id="share-auth-error" class="share-auth-error" role="alert"></p><button id="share-submit" type="button">手順書を表示する</button></section><article id="share-content" hidden></article></main><script src="/s/assets/editor-tools.js" defer></script><script src="/s/assets/share.js" defer></script></body></html>`;
 }
 
-const SHARE_CSS = `html{scroll-behavior:smooth;scroll-padding-top:84px}body{margin:0;background:#f2f6f7}button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #117bce;outline-offset:3px}.reader-layout{display:grid;grid-template-columns:220px minmax(0,1fr);gap:32px;align-items:start}.reader-toc{position:sticky;top:24px;max-height:calc(100vh - 48px);overflow:auto}.reader-toc h2{font-size:14px;margin:0 0 14px}.reader-toc ol{list-style:none;padding:0;margin:0;display:grid;gap:6px}.reader-toc a{display:block;color:#183039;text-decoration:none;min-height:44px;padding:10px 12px;box-sizing:border-box;border:1px solid transparent;border-radius:8px;line-height:1.5;font-size:14px}.reader-toc a[aria-current=step]{background:#e5f4f2;border-color:var(--reader-accent,#087f7a);font-weight:700}.reader-progress{font-size:13px;color:#5c7077;margin:12px 0}.reader-team-logo{max-width:180px!important;max-height:64px;object-fit:contain;object-position:left;margin:0 0 20px!important;padding:4px;box-sizing:border-box;background:white}.reader-document-header{border-top:5px solid var(--reader-accent,#087f7a);padding:24px 0 20px}.reader-document-header h2{font-size:clamp(24px,3vw,34px);line-height:1.4;margin:0}.reader-print{min-height:44px;background:white;border:1px solid #789099;border-radius:8px;padding:8px 16px;color:#183039;font:inherit}.reader-print:disabled{opacity:.5}.share-step{scroll-margin-top:24px}.share-step>p{white-space:pre-wrap}.reader-print-note{font-size:12px;color:#5c7077}.reader-toc summary{display:none}@media(max-width:760px){.reader-layout{display:block}.reader-toc{position:sticky;top:0;z-index:3;background:#fff;border:1px solid #d7e2e5;border-radius:8px;padding:8px 12px;max-height:60vh;margin-bottom:20px}.reader-toc summary{display:block;min-height:44px;line-height:44px;cursor:pointer;font-weight:700}.reader-toc:not([open]) ol,.reader-toc:not([open]) h2{display:none}.reader-toc .reader-progress{margin:0}.reader-document-header{padding:20px 0}.reader-print{margin:12px 0}.reader-toc h2{display:none}}@media(max-width:560px){.share-shell{padding:12px!important}.share-brand{border:0;box-shadow:none;padding:4px 0 12px!important}.share-brand h1{font-size:17px}.share-brand>img:first-child{width:32px!important;height:32px!important}.share-mascot{display:none}.share-kicker{font-size:11px}#share-message{padding:4px 0;margin:0;font-size:12px}.reader-document-header{padding:14px 0 12px}.reader-document-header h2{font-size:23px}.reader-document-header>p{margin:8px 0;font-size:13px}.reader-toc{position:relative;padding:0 8px;margin-bottom:12px}.reader-toc .reader-progress{display:none}#share-content{margin-top:8px!important;padding:12px!important}.share-step{padding:14px 0}.share-step-image-card{padding:8px}.reader-print-note{display:none}.reader-print{margin:4px 0;min-height:44px}.reader-team-logo{max-height:40px;margin-bottom:10px!important}}@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}@media print{body{background:#fff}.share-brand,#share-message,#share-auth,.reader-toc,.reader-print,.reader-print-note{display:none!important}.share-shell{padding:0!important;max-width:none!important;background:#fff!important}.reader-layout{display:block}.share-step{break-inside:avoid;page-break-inside:avoid}.share-step-image-card{border:0!important;padding:0!important;background:#fff!important}#share-content{border:0!important;box-shadow:none!important;padding:0!important}.reader-document-header{border-top-color:var(--reader-accent,#087f7a)!important;print-color-adjust:exact}.share-step-image-card img{max-height:660px!important}.share-image-error,.share-image-status{color:#000}}
-.share-shell{box-sizing:border-box;max-width:1240px;margin:0 auto;padding:24px 16px;font:16px/1.7 system-ui,sans-serif;color:#20282e;background:#f3fbfa;min-height:100vh}.share-brand{display:flex;align-items:center;gap:14px;padding:12px 16px 20px;background:#fff;border:1px solid #b6deda;border-radius:16px;box-shadow:0 8px 24px #204a4420}.share-brand>img:first-child{width:58px;height:58px;object-fit:contain}.share-brand h1{margin:0;font-size:clamp(1.5rem,4vw,2.15rem)}.share-kicker{margin:0;color:#087f7a;font-weight:700}.share-mascot{width:80px;height:80px;object-fit:contain;margin-left:auto}.share-shell>h1{font-size:clamp(1.4rem,4vw,2rem)}#share-message{padding:12px 0;color:#46555b}#share-auth{display:grid;gap:10px;max-width:420px;padding:18px;background:#fff;border:1px solid #b6deda;border-radius:12px}#share-auth[hidden],#share-content[hidden],#share-content [hidden]{display:none!important}#share-auth input{min-height:44px;padding:8px;border:1px solid #9abbb8;border-radius:6px}#share-auth button{min-height:44px;padding:8px 16px;border:0;border-radius:6px;background:#087f7a;color:#fff;font-weight:700}#share-content{margin-top:18px;background:#fff;border:1px solid #b6deda;border-radius:14px;padding:18px 20px;box-shadow:0 8px 24px #204a4420}#share-content>h2{margin-top:0}#share-content img{max-width:100%;height:auto;display:block;margin:12px auto;border-radius:8px}.share-step{padding:20px 0;border-top:1px solid #b6deda}.share-step h3{margin:0 0 8px}.share-step-image-card{margin-top:14px;padding:16px;border:1px solid #b6deda;border-radius:10px;background:#f7fffd}.share-step-image-card img{width:100%;max-height:600px;object-fit:contain;margin:8px auto}.share-image-status,.share-image-error,.share-image-empty{margin:0;color:#52666a}.share-image-error{color:#a3362b}.share-image-retry{min-height:44px;margin-top:8px;padding:7px 14px;border:1px solid #087f7a;border-radius:7px;background:#e9faf7;color:#126b5c;font-weight:700;cursor:pointer}.share-note{color:#52666a}@media(max-width:560px){.share-brand{padding:10px 12px}.share-mascot{width:58px;height:58px}.share-brand>img:first-child{width:48px;height:48px}#share-content{padding:14px}}
-.reader-navigation{position:sticky;top:8px;z-index:4;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:10px;padding:8px;background:#fff;border:1px solid #b6deda;border-radius:10px;box-shadow:0 3px 12px #204a4415}.reader-navigation button,.reader-image-zoom,.reader-zoom-toolbar button,.reader-access-retry{min-height:44px;padding:8px 12px;border:1px solid #789099;border-radius:8px;background:#fff;color:#183039;font:inherit;cursor:pointer}.reader-navigation button:disabled,.reader-image-zoom:disabled{opacity:.5;cursor:default}.reader-current{font-weight:700;white-space:nowrap}.reader-document{min-width:0}.share-step{scroll-margin-top:88px}.reader-image-state{min-height:28px}.reader-image-frame{aspect-ratio:16/9;max-height:600px;display:flex;align-items:center;justify-content:center}#share-content .reader-image-frame img{width:100%;height:100%;max-height:600px;object-fit:contain;margin:0}.reader-image-zoom{margin-top:8px}.reader-access-retry{display:block;margin-top:12px}.reader-zoom-open{overflow:hidden}.reader-image-dialog{font:16px/1.7 system-ui,sans-serif;box-sizing:border-box;width:min(1100px,calc(100vw - 24px));height:min(850px,calc(100dvh - 24px));padding:16px;border:1px solid #789099;border-radius:12px;color:#183039;background:#fff}.reader-image-dialog[open]{display:flex;flex-direction:column;gap:10px}.reader-image-dialog::backdrop{background:#10252bbf}.reader-image-dialog h2{font-size:18px;margin:0}.reader-zoom-toolbar{display:flex;flex-wrap:wrap;gap:8px}.reader-zoom-close{margin-left:auto}.reader-zoom-toolbar button[aria-pressed=true]{background:#e5f4f2;border-color:#087f7a}.reader-zoom-hint{font-size:14px;margin:0}.reader-image-stage{flex:1;min-height:0;overflow:auto;background:#edf1f2;overscroll-behavior:contain}.reader-image-stage[data-zoom="200"]{cursor:grab;touch-action:pan-x pan-y}.reader-image-dialog .reader-image-stage img{max-width:none;max-height:none;height:auto;margin:0;border-radius:0}.reader-image-stage[data-zoom=fit]{display:flex;align-items:center;justify-content:center}@media(max-width:560px){.reader-navigation{gap:6px;padding:4px;top:4px;font-size:14px}.reader-navigation button{padding:6px}.reader-image-dialog{padding:12px}.reader-zoom-hint{font-size:13px}}@media print{.reader-navigation,.reader-image-zoom,.reader-image-dialog,.reader-access-retry{display:none!important}.reader-image-frame{max-height:none}}
-/* Reading is the primary task; the document, not repeated chrome, owns the page. */
-body{background:#f4f7f8}.share-shell{max-width:1280px;padding:24px 28px 64px;background:transparent;color:#183039}.share-brand{border:0;border-bottom:1px solid #d7e2e5;border-radius:0;box-shadow:none;background:transparent;padding:0 0 20px;gap:12px}.share-brand>img:first-child{width:40px;height:40px}.share-brand h1{font-size:15px;line-height:1.5;font-weight:600}.share-kicker{font-size:12px;letter-spacing:.015em}.share-mascot{width:42px;height:42px}.share-brand+#share-message{font-size:13px;line-height:1.7;padding:12px 0;margin:0 0 12px}#share-content{background:transparent;border:0;border-radius:0;box-shadow:none;padding:0;margin-top:0}.reader-layout{grid-template-columns:220px minmax(0,1fr);gap:32px}.reader-toc{padding-top:12px}.reader-toc a{line-height:1.7;border-radius:7px}.reader-toc a[aria-current=step]{box-shadow:inset 3px 0 var(--reader-accent,#087f7a)}.reader-document{background:#fff;border:1px solid #d7e2e5;border-radius:10px;padding:24px 28px;min-width:0}.reader-document-header{border-top-width:3px;padding:20px 0 18px}.reader-document-header h2{font-size:clamp(24px,2.6vw,32px);letter-spacing:-.035em}.reader-document-header>p{margin:10px 0;line-height:1.75}.reader-navigation{box-shadow:none;border-color:#d7e2e5;background:#fff;border-radius:8px;margin-bottom:0}.reader-current{font-variant-numeric:tabular-nums}.reader-print-note{margin-bottom:0}.share-step{border-color:#d7e2e5;padding:24px 0}.share-step h3{font-size:20px;line-height:1.6;letter-spacing:-.015em}.share-step>p{font-size:16px;line-height:1.8}.share-step-image-card{padding:0;border:1px solid #d7e2e5;background:#f7f9fa;border-radius:8px;overflow:hidden}.reader-image-state{box-sizing:border-box;padding:8px 12px;min-height:42px;font-size:13px}.reader-image-zoom{margin:12px}.reader-image-frame{background:#fff}.reader-print,.reader-navigation button,.reader-image-zoom{font-size:14px}button{transition:background-color 140ms ease}button:hover:not(:disabled){background:#eaf4f3}#share-auth{margin:40px auto;padding:28px;gap:14px;max-width:460px;box-sizing:border-box;border-color:#d7e2e5;border-top:3px solid #087f7a;border-radius:10px}#share-auth h2{font-size:22px;line-height:1.5;letter-spacing:-.02em;margin:0}#share-auth p{font-size:14px;color:#526671;line-height:1.75;margin:0 0 6px}#share-auth label{font-size:14px;font-weight:700}#share-auth input{font:inherit;box-sizing:border-box;width:100%;padding:12px;border-color:#789099;border-radius:8px}#share-auth button{font:600 16px/1.5 system-ui;min-height:48px;border-radius:8px}#share-auth button:hover{background:#075e5b}
-@media(max-width:1024px){.share-shell{padding:20px}.reader-layout{grid-template-columns:190px minmax(0,1fr);gap:24px}.reader-document{padding:20px}}
-@media(max-width:760px){.reader-layout{display:block}.reader-toc{padding:0 12px}.reader-document{padding:16px}.reader-navigation{top:4px}.reader-document-header h2{font-size:25px}.share-step h3{font-size:18px}}
-@media(max-width:560px){.share-shell{padding:16px 12px 36px!important}.share-brand{padding:0 0 14px!important;border-bottom:1px solid #d7e2e5}.share-brand h1{font-size:14px}.share-brand>img:first-child{width:34px!important;height:34px!important}.share-brand+#share-message{font-size:12px;padding:10px 0;margin:0 0 4px}#share-content{padding:0!important;margin-top:4px!important}.reader-document{padding:12px;border-radius:8px}.reader-document-header{padding:16px 0}.reader-document-header h2{font-size:24px}.reader-document-header>p{font-size:15px;line-height:1.75}.reader-toc{margin-bottom:12px}.share-step{padding:20px 0}.share-step>p{font-size:16px}.share-step-image-card{padding:0}.reader-navigation button{font-size:13px}.reader-image-state{font-size:12px}.reader-image-zoom{margin:8px}#share-auth{margin:24px auto;padding:24px 20px}#share-auth h2{font-size:21px}}
-@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
-@media print{.reader-document{border:0;padding:0;background:white}.share-shell{padding:0!important}}
-
-@media(min-width:761px){.reader-document-header{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:24px;align-items:start}.reader-document-header h2{grid-column:1;grid-row:1}.reader-document-header>p:not(.reader-print-note){grid-column:1;grid-row:2;margin-bottom:0}.reader-document-header>.reader-print{grid-column:2;grid-row:1;justify-self:end}.reader-document-header>.reader-print-note{grid-column:2;grid-row:2;max-width:220px;font-size:12px;line-height:1.6}.reader-document-header>.reader-team-logo{grid-column:1/-1;grid-row:1}.reader-document-header:has(.reader-team-logo) h2,.reader-document-header:has(.reader-team-logo)>.reader-print{grid-row:2}.reader-document-header:has(.reader-team-logo)>p{grid-row:3}}
-@media print{.reader-document-header{display:block}}
-
-#share-message[data-kind=ready]{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);padding:0!important;margin:0!important}.share-brand{margin-bottom:24px}.reader-navigation{display:flex;justify-content:flex-end;border:0;border-bottom:1px solid #d7e2e5;border-radius:0;padding:8px 0;gap:10px}.reader-current{order:0;margin-right:auto;font-size:14px;color:#526671}.reader-previous{order:1}.reader-next{order:2}.reader-navigation button{min-width:120px}.reader-document-header{padding-top:16px;padding-bottom:16px}.share-step{border-top:0}.reader-document-header>.reader-print-note{font-size:12px}@media(max-width:560px){.share-brand{margin-bottom:16px}.reader-navigation{gap:6px;padding:6px 0}.reader-navigation button{min-width:0;font-size:13px}.reader-current{font-size:13px}.share-step{padding-top:18px}}
-
+const SHARE_CSS = `
+${SHARE_PRACTICE_CSS}
+:root {
+  color-scheme:light;--ink:#202124;--muted:#506369;--teal:#08645f;--line:#dce5e5;
+  --mint:#e6f5ef;--canvas:#f4f7f7;--sticky-top:0px;
+  font:16px/1.7 "Yu Gothic UI","Hiragino Sans","Noto Sans JP",system-ui,sans-serif;
+  color:var(--ink);background:var(--canvas);
+}
+* {box-sizing:border-box}
+body {margin:0}
+#share-auth[hidden],#share-content[hidden],#share-content [hidden] {display:none!important}
+button,input {font:inherit;color:inherit}
+button,summary {cursor:pointer}
+button {
+  min-height:44px;padding:8px 16px;background:white;border-radius:9px;border:1px solid #798789;
+  font-size:14px;font-weight:650;line-height:1.5;transition:background-color 140ms,border-color 140ms;
+}
+button:hover:enabled {background:var(--mint);color:var(--teal);border-color:var(--teal)}
+button:disabled {opacity:.5;cursor:not-allowed}
+:focus-visible {outline:3px solid #1376c9;outline-offset:2px}
+.share-shell {max-width:1272px;margin:0 auto;padding:24px 32px 52px;overflow-wrap:anywhere}
+.share-brand {display:flex;align-items:center;gap:12px;margin:0 0 24px}
+.share-brand img {width:40px;height:40px;object-fit:contain;border-radius:9px}
+.share-brand h1 {font-size:15px;line-height:1.6;margin:0}
+.share-kicker {font-weight:700;color:var(--teal);font-size:12px;margin:0}
+.share-brand .share-mascot {margin-left:auto;width:52px;height:52px}
+.share-shell:has(#share-content:not([hidden])) .share-mascot {display:none}
+#share-message {color:var(--muted);font-size:15px;max-width:470px;margin:6dvh auto 12px}
+#share-message[data-kind=ready],#share-message[data-kind=hint],.reader-only {
+  position:absolute;width:1px;height:1px;overflow:hidden;margin:0;padding:0;clip-path:inset(50%);white-space:nowrap;
+}
+.reader-access-retry {display:block;margin-top:16px}
+#share-auth {
+  display:grid;gap:12px;max-width:460px;padding:32px;margin:clamp(28px,10dvh,120px) auto;
+  border:1px solid var(--line);border-radius:16px;background:white;box-shadow:0 8px 32px #162e3208;
+}
+#share-auth h2 {font-size:23px;line-height:1.4;margin:0}
+#share-auth p {font-size:14px;color:var(--muted);margin:0}
+#share-auth label {font-weight:650;font-size:14px;margin-top:8px}
+#share-auth input {min-width:0;width:100%;padding:10px 12px;min-height:46px;border:1px solid #798789;border-radius:8px}
+#share-auth input[aria-invalid=true] {border-color:#a5352d}
+#share-auth .share-auth-error {color:#a5352d}
+#share-auth .share-auth-error:empty {display:none}
+#share-auth button,.reader-next:enabled {background:var(--teal);color:white;border-color:var(--teal)}
+#share-auth button {margin-top:6px;font-size:16px;min-height:48px}
+#share-auth button:hover:enabled,.reader-next:hover:enabled {background:#054d49;color:white}
+.reader-layout {display:grid;grid-template-columns:clamp(220px,20vw,260px) minmax(0,1fr);gap:28px;align-items:start}
+.reader-toc {position:sticky;top:16px;max-height:calc(100dvh - 32px);overflow:auto;scroll-padding:8px;overscroll-behavior:contain}
+.reader-toc h2 {font-size:15px;margin:8px 8px 10px}
+.reader-toc summary {display:none}
+.reader-toc ol {list-style:none;margin:0;padding:4px;display:grid;gap:4px}
+.reader-toc a {
+  display:grid;grid-template-columns:28px minmax(0,1fr);align-items:center;gap:10px;min-height:48px;
+  padding:10px;border-radius:9px;font-size:14px;line-height:1.6;color:var(--ink);text-decoration:none;
+}
+.reader-toc a:hover {background:white}
+.reader-toc a[aria-current=step] {background:#e0f2eb;color:#074d49;font-weight:700}
+.reader-link-title {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.reader-number {
+  display:grid;place-items:center;width:28px;height:28px;border-radius:50%;
+  background:white;color:var(--muted);font-size:13px;font-weight:650;font-variant-numeric:tabular-nums;
+}
+.reader-toc a[aria-current=step] .reader-number,.share-step[data-current=true] .reader-number {background:var(--teal);color:white}
+.reader-progress {font-size:13px;color:var(--muted);margin:12px 12px 4px}
+.reader-document {
+  min-width:0;padding:24px clamp(20px,2.5vw,36px) 36px;background:white;border:1px solid var(--line);
+  border-top:4px solid var(--reader-accent,#08645f);border-radius:14px;
+}
+.reader-document-header {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px 22px;align-items:start;margin:0 0 12px}
+.reader-document-header h2 {grid-column:1;font-size:clamp(24px,2.6vw,32px);line-height:1.45;margin:0;letter-spacing:-.025em}
+.reader-team-logo {grid-column:1/-1;justify-self:start;width:auto;height:auto;max-width:180px;max-height:64px;object-fit:contain;object-position:left}
+.reader-description {grid-column:1;white-space:pre-wrap;line-height:1.8;color:var(--muted);margin:0}
+.reader-print {grid-column:2;grid-row:1;justify-self:end;white-space:nowrap}
+.reader-document-header:has(.reader-team-logo) .reader-print {grid-row:2}
+.reader-print-note,.reader-document-header .share-image-error {grid-column:1/-1;margin:0;font-size:13px;color:var(--muted)}
+.reader-document-header .share-image-error {color:#a5352d}
+.reader-navigation {
+  position:sticky;top:var(--sticky-top);z-index:3;background:white;
+  display:flex;gap:8px;align-items:center;padding:8px 0 12px;
+}
+.reader-current {order:-1;margin-right:auto;font-weight:650;color:var(--muted);font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.reader-navigation button {min-width:110px}
+.reader-meter {display:block;position:absolute;bottom:0;left:0;width:100%;height:3px;accent-color:var(--teal);appearance:none;border:none;background:#deebea}
+.reader-meter::-webkit-progress-bar {background:#deebea}
+.reader-meter::-webkit-progress-value {background:var(--teal);transition:width 160ms}
+.share-step {padding:24px 0 30px}
+/* Padding the root scrollport would scroll the reader away from a focused sticky control. */
+.share-step,.share-step h3,.share-step button {scroll-margin-top:calc(var(--sticky-top) + 86px)}
+.share-step+.share-step {border-top:1px solid var(--line)}
+.share-step h3 {display:flex;align-items:baseline;gap:12px;font-size:21px;line-height:1.6;margin:0}
+.share-step .reader-number {flex:none;width:32px;height:32px;font-size:15px;background:#eaf2f1;color:var(--teal);transition:background-color 140ms,color 140ms}
+.share-step>p {white-space:pre-wrap;margin:12px 0 0;line-height:1.9}
+.share-step>p:empty {display:none}
+.share-step-image-card {position:relative;border:1px solid var(--line);border-radius:10px;background:white;overflow:hidden;margin-top:18px}
+.reader-image-state {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:16px;background:#f5f8f8}
+.reader-image-state:has(.share-image-status:not([hidden])) {position:absolute;inset:0;justify-content:center}
+.reader-image-state:has(.share-image-status[hidden]):has(.share-image-error[hidden]) {display:none}
+.reader-image-state:has(.share-image-error:not([hidden]))~* {display:none}
+.share-image-status,.share-image-error,.share-image-empty {margin:0;color:var(--muted);font-size:14px}
+.share-image-error {color:#a5352d}
+.reader-image-frame {aspect-ratio:16/9;max-height:600px;display:flex;align-items:center;justify-content:center}
+.reader-image-frame img {display:block;width:100%;height:100%;max-height:600px;object-fit:contain;cursor:zoom-in}
+.share-step-image-card {display:flex;align-items:center;flex-wrap:wrap}
+.reader-image-state,.reader-image-frame {width:100%}
+.reader-spots {display:flex;align-items:center;gap:4px;margin-left:6px}
+.reader-spots button {border-color:transparent;color:var(--teal);font-size:13px;padding:8px 12px}
+.reader-spot {display:flex;align-items:center;gap:8px;background:transparent}
+.reader-spot-label {display:flex;align-items:center;gap:8px;line-height:1.5;font-variant-numeric:tabular-nums}
+.reader-spot-label::before {content:"";flex:none;width:12px;height:9px;border:2px solid currentColor;border-radius:3px;box-shadow:0 0 0 2px white,0 0 0 3px #87bbb5}
+.reader-crop {display:none}
+.reader-spots .reader-switch-spot {padding-inline:10px;border:1px solid var(--line);white-space:nowrap}
+.reader-image-zoom {display:block;margin:2px 6px 2px auto;font-size:13px;color:var(--teal);border-color:transparent}
+.reader-zoom-heading {display:flex;gap:6px;align-items:center}
+.reader-image-dialog [hidden] {display:none!important}
+.reader-zoom-toolbar .reader-zoom-spot {font-variant-numeric:tabular-nums}
+@media(max-width:599px),(max-width:760px) and (min-height:501px) {
+  .reader-spots {order:-1;width:100%;margin:0;position:relative;gap:0;background:#f2f9f7;border-bottom:1px solid var(--line)}
+  .reader-spots .reader-spot {width:100%;flex-direction:column;align-items:stretch;gap:0;padding:0 10px 10px}
+  .reader-spot-label {align-self:flex-start;min-height:48px;margin-left:6px}
+  .reader-spots:has(.reader-switch-spot:not([hidden])) .reader-spot-label {padding-right:86px}
+  .reader-spots .reader-switch-spot {position:absolute;top:2px;right:6px;min-height:44px;background:transparent;border:0;text-decoration:underline;text-underline-offset:3px}
+  .reader-spots button:focus-visible {outline-offset:-3px}
+  .reader-crop {display:block;align-self:center;width:min(100%,calc(144px * var(--crop-ratio)));aspect-ratio:var(--crop-ratio);background-repeat:no-repeat;border-radius:6px;box-shadow:0 0 0 1px #183f3d1c}
+  .reader-spots button {padding-inline:8px}
+  .reader-image-dialog .reader-zoom-heading {gap:4px}
+  .reader-image-dialog h2 {font-size:16px}
+  .reader-image-dialog .reader-zoom-close {padding:6px 10px}
+}
+@media(max-height:480px) {
+  .reader-image-dialog[open] {gap:5px;padding:8px}
+  .reader-image-dialog .reader-zoom-hint {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .reader-image-dialog .reader-zoom-toolbar {gap:4px}
+  .reader-image-dialog button {padding:6px 8px}
+}
+.reader-zoom-open {overflow:hidden}
+.reader-image-dialog {
+  width:min(1200px,calc(100vw - 24px));height:min(900px,calc(100dvh - 24px));max-width:none;max-height:none;
+  padding:18px;background:white;border:1px solid #798789;border-radius:14px;color:var(--ink);
+}
+.reader-image-dialog[open] {display:flex;flex-direction:column;gap:10px;animation:reader-reveal 150ms ease-out}
+.reader-image-dialog::backdrop {background:#13242ac4}
+.reader-image-dialog h2 {font-size:18px;margin:0}
+.reader-zoom-toolbar {display:flex;gap:8px;flex-wrap:wrap}
+.reader-zoom-close {margin-left:auto}
+.reader-zoom-toolbar button[aria-pressed=true] {background:var(--mint);border-color:var(--teal)}
+.reader-zoom-hint {font-size:14px;margin:0;color:var(--muted)}
+.reader-image-stage {flex:1;min-height:0;overflow:auto;background:#edf2f3;overscroll-behavior:contain}
+.reader-image-stage:not([data-zoom=fit]) {cursor:grab;touch-action:pan-x pan-y pinch-zoom}
+.reader-image-stage img {max-width:none;max-height:none;height:auto;display:block}
+.reader-image-stage {display:flex;align-items:safe center;justify-content:safe center}
+.reader-image-stage img {flex:none}
+@media(max-width:1024px) {
+  .share-shell {padding:20px}
+  .reader-layout {grid-template-columns:196px minmax(0,1fr);gap:18px}
+  .reader-document {padding:18px 20px 28px}
+}
+@media(max-width:760px) {
+  :root {--sticky-top:48px}
+  .share-shell {padding:16px 12px 36px}
+  .share-brand {margin-bottom:14px}
+  .reader-layout {display:block}
+  .reader-toc {top:0;z-index:5;max-height:none;background:white;border-radius:10px;overflow:visible;margin:0 0 12px}
+  .reader-toc summary {display:list-item;padding:0 14px;line-height:48px;font-size:14px;font-weight:650;color:var(--teal)}
+  .reader-toc h2,.reader-toc .reader-progress {display:none}
+  .reader-toc ol {
+    position:absolute;top:100%;left:0;right:0;background:white;padding:8px;max-height:54dvh;
+    overflow:auto;overscroll-behavior:contain;scroll-padding:8px;box-shadow:0 14px 28px #132b3526;border-radius:0 0 12px 12px;
+  }
+  .reader-toc:not([open]) ol {display:none}
+  .reader-toc[open] ol {animation:reader-reveal 150ms ease-out}
+  .reader-toc a {min-height:46px}
+  .reader-document {padding:14px}
+  .reader-document-header {gap:8px 12px}
+  .reader-document-header h2 {font-size:23px}
+  .reader-description {grid-column:1/-1;font-size:15px}
+  .reader-print {font-size:13px;padding:8px 10px}
+  .reader-current,.reader-navigation button {font-size:13px}
+  .reader-navigation button {min-width:0;padding:8px 10px}
+  .reader-navigation {gap:6px;padding:6px 0 10px}
+  .share-step {padding:18px 0 24px}
+  .share-step h3 {font-size:18px;gap:10px}
+  .share-step .reader-number {height:28px;width:28px;font-size:14px}
+  .reader-image-dialog {padding:12px}
+  .reader-zoom-toolbar button {padding:8px 10px;font-size:13px}
+  .reader-zoom-hint {font-size:13px}
+  #share-auth {padding:24px 20px;margin:28px auto}
+  #share-auth h2 {font-size:21px}
+}
+@media screen and (min-width:600px) and (max-height:500px) {
+  .share-shell {padding-top:8px}
+  .share-brand {margin-bottom:8px}
+  .reader-document {padding:10px 14px 18px}
+  .reader-document-header {gap:4px 12px;margin-bottom:4px;align-items:center}
+  .reader-document-header h2 {font-size:21px}
+  .reader-description {grid-column:1/-1;font-size:14px;line-height:1.6}
+  .reader-navigation {padding:4px 0 8px}
+  .share-step {padding:14px 0 20px}
+  .share-step:has(.share-step-image-card) {
+    display:grid;grid-template-columns:minmax(0,4fr) minmax(0,6fr);grid-template-rows:auto 1fr;
+    align-items:start;gap:8px 14px;
+  }
+  .share-step h3 {font-size:17px;gap:8px}
+  .share-step .reader-number {width:26px;height:26px;font-size:14px}
+  .share-step>p {margin:0;font-size:15px;line-height:1.7}
+  .share-step-image-card {grid-column:2;grid-row:1/3;margin-top:0}
+  .reader-image-frame {max-height:clamp(100px,calc(100dvh - var(--sticky-top) - 148px),280px)}
+  .reader-spots {margin-left:2px;gap:0}
+  .reader-spots button,.reader-image-zoom {font-size:13px;padding:6px}
+  .reader-image-zoom {margin-right:2px}
+}
+@media(max-width:365px) {
+  .reader-zoom-toolbar {gap:4px}
+  .reader-zoom-toolbar button {padding-inline:6px}
+}
+@keyframes reader-reveal {from{opacity:.7;transform:translateY(6px)}}
+@media(prefers-reduced-motion:reduce) {
+  *,*::before,*::after {transition:none!important;animation:none!important;scroll-behavior:auto!important}
+}
+@media(prefers-reduced-motion:reduce) { .reader-meter::-webkit-progress-value {transition:none} }
+@media print {
+  :root,body {background:white}
+  .share-brand,#share-message,#share-auth,.reader-toc,.reader-print,.reader-print-note,.reader-navigation,.reader-image-zoom,.reader-spots,.reader-image-dialog,.reader-access-retry,.share-image-empty {display:none!important}
+  .share-shell,.reader-document {margin:0;padding:0;max-width:none;background:white}
+  .reader-document {border:0;border-top:4px solid var(--reader-accent,#08645f);border-radius:0;padding-top:12px;print-color-adjust:exact}
+  .reader-layout,.reader-document-header {display:block}
+  .reader-document-header h2 {font-size:22pt}
+  .share-step {break-inside:avoid;page-break-inside:avoid;padding:12pt 0}
+  .share-step h3 {break-after:avoid;font-size:15pt}
+  .share-step .reader-number {background:#eaf2f1!important;color:#16433f!important}
+  .share-step-image-card {break-inside:avoid;margin-top:10pt;border:none}
+  .reader-image-frame {display:block;aspect-ratio:auto;max-height:none}
+  .reader-image-frame img {height:auto;width:100%;max-height:165mm}
+  #share-content:not([data-print-ready=true]) .reader-layout {display:none}
+  #share-content:not([data-print-ready=true])::after {content:"画像を確認してから、手順書の「PDF / 印刷」を選んでください。"}
+}
 `;
 
 const SHARE_JS = `(() => {
+  ${READER_INSTRUCTION_JS}
+  ${SHARE_PRACTICE_JS}
   const message = document.querySelector('#share-message');
   const auth = document.querySelector('#share-auth');
   const passcode = document.querySelector('#share-passcode');
   const submit = document.querySelector('#share-submit');
+  const authError = document.querySelector('#share-auth-error');
+  function showAuthError(text) {
+    authError.textContent = text;
+    if (text) { passcode.setAttribute('aria-invalid', 'true'); passcode.focus(); }
+    else passcode.removeAttribute('aria-invalid');
+  }
   const content = document.querySelector('#share-content');
   let token = location.hash.startsWith('#token=') ? location.hash.slice(7) : '';
   // The URL is only an entry point. Credentials remain in this page's memory.
@@ -172,7 +401,7 @@ const SHARE_JS = `(() => {
   let renderEpoch = 0, imageController = null, cleanupReader = () => {}, currentIndex = 0, positionKey = '';
   let imagePending = 0, imageFailures = 0, printButton = null;
   const objectUrls = [];
-  const setMessage = (value) => { message.textContent = value; message.dataset.kind = value === '共有された手順書を表示しています。' ? 'ready' : ''; };
+  const setMessage = (value) => { message.textContent = value; message.dataset.kind = value === '共有された手順書を表示しています。' ? 'ready' : value === 'パスコードを入力してください。' ? 'hint' : ''; };
   const validSecret = (value) => /^[A-Za-z0-9_-]{43}$/.test(value);
   const setState = (value) => { content.dataset.accessState = value; };
   async function request(path, init = {}) {
@@ -185,7 +414,7 @@ const SHARE_JS = `(() => {
   function clearReader() {
     content.hidden = true; renderEpoch++; imageController?.abort(); cleanupReader(); cleanupReader = () => {};
     content.replaceChildren(); objectUrls.splice(0).forEach(url => URL.revokeObjectURL(url));
-    imagePending = 0; imageFailures = 0; printButton = null;
+    imagePending = 0; imageFailures = 0; printButton = null; delete content.dataset.printReady;
   }
   function endAccess(expired) {
     accessEpoch++; authEpoch++; accessController?.abort(); clearTimeout(expiryTimer); clearReader(); grant = ''; token = ''; passcode.value = ''; auth.hidden = true;
@@ -201,7 +430,27 @@ const SHARE_JS = `(() => {
     expiryTimer = setTimeout(() => armExpiry(new Date(deadline).toISOString()), Math.min(deadline - Date.now(), 2147483647));
     return true;
   }
-  const updatePrint = () => { if (printButton) printButton.disabled = imagePending > 0 || imageFailures > 0; };
+  function updatePrint() {
+    if (!printButton) return;
+    printButton.disabled = imagePending > 0 || imageFailures > 0;
+    const launch = content.querySelector('.reader-practice');
+    if (launch) launch.disabled = printButton.disabled;
+    content.dataset.printReady = String(!printButton.disabled);
+    const note = content.querySelector('.reader-print-note');
+    if (!note) return;
+    note.textContent = imageFailures ? '読み込めない画像があります。画像を確認してから印刷してください。'
+      : imagePending ? '印刷用の画像を読み込んでいます…' : '';
+    note.hidden = !printButton.disabled;
+  }
+  // All private assets use the same grant. A denied grant invalidates the entire
+  // snapshot. An absent object or a transport error affects just that asset.
+  function checkAssetResponse(response, epoch) {
+    if (epoch !== renderEpoch) return false;
+    if (deadline <= Date.now()) { endAccess(true); return false; }
+    if (response.status === 401 || response.status === 403) { endAccess(false); return false; }
+    if (!response.ok) throw new Error('asset unavailable');
+    return true;
+  }
   async function loadImage(image, assetId, status, error, retry, zoom, annotations = []) {
     const epoch = renderEpoch, signal = imageController.signal;
     const active = () => epoch === renderEpoch && !signal.aborted;
@@ -210,7 +459,7 @@ const SHARE_JS = `(() => {
     image.hidden = true; status.hidden = false; error.hidden = true; retry.hidden = true;
     try {
       const response = await fetch('/s/api/assets/' + encodeURIComponent(assetId), { headers: { Accept: 'image/*', 'X-Share-Grant': grant }, credentials: 'same-origin', cache: 'no-store', signal });
-      if (!response.ok) { const failure = new Error('asset unavailable'); failure.status = response.status; throw failure; }
+      if (!checkAssetResponse(response, epoch)) return;
       const blob = await response.blob(); if (!active()) return;
       const url = URL.createObjectURL(blob); objectUrls.push(url); image.src = url;
       await image.decode(); if (!active()) return;
@@ -223,12 +472,49 @@ const SHARE_JS = `(() => {
         const rendered = URL.createObjectURL(renderedBlob); objectUrls.push(rendered); image.src = rendered; await image.decode(); if (!active()) return;
       }
       status.hidden = true; image.hidden = false; zoom.disabled = false;
-    } catch (failure) {
+    } catch {
       if (!active()) return;
       imageFailures++; image.dataset.failed = 'true'; status.hidden = true;
-      error.textContent = failure?.status === 401 ? '共有期限が切れているか、共有権限を確認できません。共有元に確認してください。' : '画像を表示できませんでした。';
+      error.textContent = '画像を表示できませんでした。';
       error.hidden = false; retry.hidden = false;
     } finally { if (active()) { imagePending--; updatePrint(); } }
+  }
+  // Only call this after the final, annotated object URL has decoded. A CSS
+  // crop reuses its pixels, without another asset request or canvas per step.
+  function addSpots(image, annotations, number, openZoom) {
+    const targets = MecchaImageTools.validPracticeRectangles(annotations);
+    if (!targets.length) return null;
+    const group = document.createElement('div'); group.className = 'reader-spots';
+    const spot = document.createElement('button'); spot.type = 'button'; spot.className = 'reader-spot';
+    const label = document.createElement('span'); label.className = 'reader-spot-label';
+    const crop = document.createElement('span'); crop.className = 'reader-crop'; crop.setAttribute('aria-hidden', 'true');
+    const change = document.createElement('button'); change.type = 'button'; change.className = 'reader-switch-spot'; change.textContent = '次の箇所';
+    change.setAttribute('aria-label', '手順 ' + number + ' の次の操作箇所を表示');
+    change.hidden = targets.length < 2;
+    spot.append(label, crop); group.append(spot, change);
+    let index = 0;
+    const count = () => targets.length > 1 ? ' ' + (index + 1) + ' / ' + targets.length : '';
+    const show = () => {
+      const width = image.naturalWidth, height = image.naturalHeight;
+      const bounds = MecchaImageTools.readerDetailBounds(width, height, targets[index]);
+      label.textContent = (bounds ? '操作箇所を拡大' : '操作箇所を見る') + count();
+      spot.setAttribute('aria-label', '手順 ' + number + ' の' + label.textContent);
+      crop.hidden = !bounds;
+      if (!bounds) return;
+      const { x, y, w, h } = bounds;
+      crop.style.setProperty('--crop-ratio', String(w / h));
+      crop.style.backgroundImage = 'url("' + image.src + '")';
+      crop.style.backgroundSize = width / w * 100 + '% ' + height / h * 100 + '%';
+      crop.style.backgroundPosition = x / Math.max(1, width - w) * 100 + '% ' + y / Math.max(1, height - h) * 100 + '%';
+    };
+    function advance() {
+      if (deadline <= Date.now()) { endAccess(true); return; }
+      index = (index + 1) % targets.length; show();
+    }
+    change.addEventListener('click', advance);
+    spot.addEventListener('click', () => openZoom(spot, 'spot'));
+    show(); image.parentElement.after(group);
+    return { current: () => targets[index], count, advance, multiple: targets.length > 1 };
   }
   function render(data) {
     clearReader(); imageController = new AbortController(); const epoch = renderEpoch;
@@ -245,6 +531,12 @@ const SHARE_JS = `(() => {
     const layout = document.createElement('div'); layout.className = 'reader-layout';
     const toc = document.createElement('details'); toc.className = 'reader-toc'; toc.open = innerWidth > 760;
     const summary = document.createElement('summary'); summary.textContent = '手順一覧';
+    toc.setAttribute('aria-label', '手順一覧');
+    toc.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && innerWidth <= 760 && toc.open) {
+        event.preventDefault(); toc.open = false; summary.focus({ preventScroll: true });
+      }
+    });
     const tocHeading = document.createElement('h2'); tocHeading.textContent = 'この手順書の内容';
     const links = document.createElement('ol'); const progress = document.createElement('p'); progress.className = 'reader-progress'; toc.append(summary, tocHeading, links, progress);
     const documentBody = document.createElement('div'); documentBody.className = 'reader-document';
@@ -252,61 +544,145 @@ const SHARE_JS = `(() => {
     const button = (text, className) => { const element = document.createElement('button'); element.type = 'button'; element.className = className; element.textContent = text; return element; };
     const previous = button('前の手順', 'reader-previous'), next = button('次の手順', 'reader-next');
     const current = document.createElement('span'); current.className = 'reader-current'; current.setAttribute('role', 'status'); current.setAttribute('aria-live', 'polite'); navigation.append(previous, current, next);
+    const meter = document.createElement('progress'); meter.className = 'reader-meter';
+    meter.max = Math.max(steps.length, 1); meter.setAttribute('aria-label', '手順の進み具合');
+    navigation.append(meter);
     const documentHeader = document.createElement('header'); documentHeader.className = 'reader-document-header';
     const title = document.createElement('h2'); title.textContent = data.title || '手順書'; documentHeader.append(title); documentBody.append(documentHeader, navigation); layout.append(toc, documentBody); content.append(layout);
     if (data.branding?.logoId) {
       imagePending++; const logo = document.createElement('img'); logo.className = 'reader-team-logo'; logo.alt = 'チームのロゴ'; logo.hidden = true; documentHeader.prepend(logo);
       fetch('/s/api/logos/' + encodeURIComponent(data.branding.logoId), { headers: { 'X-Share-Grant': grant }, credentials: 'same-origin', cache: 'no-store', signal: imageController.signal }).then(async response => {
-        if (!response.ok) throw new Error('logo unavailable'); const blob = await response.blob(); if (epoch !== renderEpoch) return;
+        if (!checkAssetResponse(response, epoch)) return;
+        const blob = await response.blob(); if (epoch !== renderEpoch) return;
         const url = URL.createObjectURL(blob); objectUrls.push(url); logo.src = url; await logo.decode(); if (epoch === renderEpoch) logo.hidden = false;
       }).catch(() => { if (epoch !== renderEpoch) return; imageFailures++; const warning = document.createElement('p'); warning.className = 'share-image-error'; warning.textContent = 'チームのロゴを読み込めませんでした。手順書を開き直してください。'; documentHeader.append(warning); }).finally(() => { if (epoch === renderEpoch) { imagePending--; updatePrint(); } });
     }
     printButton = button('PDF / 印刷', 'reader-print'); printButton.disabled = true;
     printButton.addEventListener('click', () => { if (deadline <= Date.now()) { endAccess(true); return; } if (!content.hidden && !imagePending && !imageFailures) window.print(); });
-    const printNote = document.createElement('p'); printNote.className = 'reader-print-note'; printNote.textContent = 'すべての画像を読み込むと、PDF・印刷できます。'; documentHeader.append(printButton, printNote);
-    if (data.description) { const description = document.createElement('p'); description.textContent = data.description; documentHeader.insertBefore(description, printButton); }
+    const actions = document.createElement('div'); actions.className = 'reader-actions'; actions.append(printButton);
+    const printNote = document.createElement('p'); printNote.className = 'reader-print-note'; printNote.setAttribute('role', 'status'); documentHeader.append(actions, printNote);
+    if (data.description) { const description = document.createElement('p'); description.className = 'reader-description'; description.textContent = data.description; documentHeader.insertBefore(description, actions); }
     const dialog = document.createElement('dialog'); dialog.className = 'reader-image-dialog'; dialog.setAttribute('aria-labelledby', 'reader-zoom-title');
     const dialogTitle = document.createElement('h2'); dialogTitle.id = 'reader-zoom-title'; dialogTitle.textContent = '画像を拡大して確認';
     const toolbar = document.createElement('div'); toolbar.className = 'reader-zoom-toolbar';
-    const fit = button('全体表示', 'reader-zoom-fit'), enlarge = button('200%', 'reader-zoom-double'), close = button('閉じる', 'reader-zoom-close'); toolbar.append(fit, enlarge, close);
-    const hint = document.createElement('p'); hint.className = 'reader-zoom-hint'; hint.textContent = '200%ではドラッグ・スクロール・矢印キーで移動できます。元の画像は変更されません。';
+    const fit = button('全体表示', 'reader-zoom-fit'), enlarge = button('200%', 'reader-zoom-double');
+    const actual = button('原寸表示', 'reader-zoom-actual'), close = button('閉じる', 'reader-zoom-close');
+    const spotZoom = button('操作箇所', 'reader-zoom-spot'), more = button('次の箇所', 'reader-zoom-more');
+    const zoomHeading = document.createElement('div'); zoomHeading.className = 'reader-zoom-heading'; zoomHeading.append(dialogTitle, close);
+    toolbar.append(fit, enlarge, actual, spotZoom, more);
+    const hint = document.createElement('p'); hint.className = 'reader-zoom-hint'; hint.textContent = '拡大中はドラッグ、スクロール、矢印キーで画像を移動できます。';
     const stage = document.createElement('div'); stage.className = 'reader-image-stage'; stage.tabIndex = 0; stage.setAttribute('aria-label', '拡大画像。矢印キーで表示位置を移動');
-    const enlargedImage = document.createElement('img'); enlargedImage.className = 'reader-zoom-image'; enlargedImage.alt = '手順の拡大画像'; enlargedImage.draggable = false; stage.append(enlargedImage); dialog.append(dialogTitle, toolbar, hint, stage); document.body.append(dialog);
-    let zoomTrigger = null, zoomSource = null, drag = null;
-    const setZoom = (double) => {
-      if (!zoomSource) return;
-      const ratio = Math.min(stage.clientWidth / zoomSource.naturalWidth, stage.clientHeight / zoomSource.naturalHeight, 1);
-      enlargedImage.style.width = Math.max(1, zoomSource.naturalWidth * ratio * (double ? 2 : 1)) + 'px';
-      stage.dataset.zoom = double ? '200' : 'fit'; fit.setAttribute('aria-pressed', String(!double)); enlarge.setAttribute('aria-pressed', String(double)); stage.scrollTo(0, 0);
+    const enlargedImage = document.createElement('img'); enlargedImage.className = 'reader-zoom-image'; enlargedImage.alt = '手順の拡大画像'; enlargedImage.draggable = false; stage.append(enlargedImage); dialog.append(zoomHeading, toolbar, hint, stage); document.body.append(dialog);
+    let zoomTrigger = null, zoomSource = null, zoomSpots = null, drag = null;
+    const setZoom = (mode) => {
+      if (!zoomSource || epoch !== renderEpoch) return;
+      if (deadline <= Date.now()) { endAccess(true); return; }
+      const target = zoomSpots?.current();
+      spotZoom.hidden = !target; more.hidden = !zoomSpots?.multiple;
+      if (target) spotZoom.textContent = '操作箇所' + zoomSpots.count();
+
+      // In practice, show readable context from the beginning of the image.
+      // The dedicated frame button remains available for jumping to the mark.
+      const overview = mode === 'context';
+      if (overview) mode = zoomSource.naturalWidth > stage.offsetWidth * 2 || zoomSource.naturalHeight > stage.offsetHeight * 2 ? 'actual' : '200';
+      stage.dataset.zoom = mode;
+      const width = zoomSource.naturalWidth, height = zoomSource.naturalHeight;
+      const fitted = Math.min(stage.offsetWidth / width, stage.offsetHeight / height, 1);
+      const focused = target ? Math.max(fitted, Math.min(3,
+        (stage.offsetWidth - 24) / (target.width * width + 28),
+        (stage.offsetHeight - 24) / (target.height * height + 28))) : fitted;
+      const ratio = mode === 'actual' ? 1 : mode === '200' ? fitted * 2 : mode === 'spot' ? focused : fitted;
+      enlargedImage.style.width = Math.max(1, width * ratio) + 'px';
+      enlargedImage.style.height = Math.max(1, height * ratio) + 'px';
+      fit.setAttribute('aria-pressed', String(mode === 'fit'));
+      enlarge.setAttribute('aria-pressed', String(mode === '200'));
+      actual.setAttribute('aria-pressed', String(mode === 'actual'));
+      spotZoom.setAttribute('aria-pressed', String(mode === 'spot'));
+      if (!overview && target && mode !== 'fit') {
+        stage.scrollTo((target.x + target.width / 2) * width * ratio - stage.clientWidth / 2,
+          (target.y + target.height / 2) * height * ratio - stage.clientHeight / 2);
+      } else stage.scrollTo(0, 0);
     };
-    fit.addEventListener('click', () => setZoom(false)); enlarge.addEventListener('click', () => setZoom(true)); close.addEventListener('click', () => dialog.close());
-    dialog.addEventListener('close', () => { document.body.classList.remove('reader-zoom-open'); enlargedImage.removeAttribute('src'); zoomSource = null; if (!content.hidden && zoomTrigger?.isConnected) zoomTrigger.focus({ preventScroll: true }); });
-    stage.addEventListener('pointerdown', event => { if (stage.dataset.zoom !== '200' || event.button !== 0) return; drag = { x: event.clientX, y: event.clientY, left: stage.scrollLeft, top: stage.scrollTop }; stage.setPointerCapture(event.pointerId); event.preventDefault(); stage.focus(); });
+    spotZoom.addEventListener('click', () => { if (zoomSpots) setZoom('spot'); });
+    more.addEventListener('click', () => { if (zoomSpots) { zoomSpots.advance(); setZoom('spot'); } });
+    fit.addEventListener('click', () => setZoom('fit'));
+    enlarge.addEventListener('click', () => setZoom('200'));
+    actual.addEventListener('click', () => setZoom('actual'));
+    close.addEventListener('click', () => dialog.close());
+    const resizeZoom = () => { if (dialog.open) setZoom(stage.dataset.zoom); };
+    addEventListener('resize', resizeZoom, {signal:imageController.signal});
+    dialog.addEventListener('close', () => {
+      if (dialog.open || epoch !== renderEpoch) return;
+      document.body.classList.remove('reader-zoom-open'); enlargedImage.removeAttribute('src'); zoomSource = null; zoomSpots = null; drag = null;
+      if (!content.hidden && zoomTrigger?.isConnected) zoomTrigger.focus({ preventScroll: true });
+    });
+    stage.addEventListener('pointerdown', event => { if (stage.dataset.zoom === 'fit' || event.button !== 0 || event.pointerType === 'touch') return; drag = { x: event.clientX, y: event.clientY, left: stage.scrollLeft, top: stage.scrollTop }; stage.setPointerCapture(event.pointerId); event.preventDefault(); stage.focus(); });
     stage.addEventListener('pointermove', event => { if (drag) { stage.scrollLeft = drag.left + drag.x - event.clientX; stage.scrollTop = drag.top + drag.y - event.clientY; } });
     stage.addEventListener('pointerup', () => { drag = null; }); stage.addEventListener('pointercancel', () => { drag = null; }); stage.addEventListener('lostpointercapture', () => { drag = null; });
-    const items = [], tocLinks = [];
+    const items = [], tocLinks = [], zoomForStep = [];
+    let lastIndex = -1;
     const select = index => {
       currentIndex = Math.max(0, Math.min(index, steps.length - 1));
-      current.textContent = steps.length ? (currentIndex + 1) + ' / ' + steps.length : '0 / 0'; progress.textContent = 'いま ' + current.textContent + ' 手順';
+      if (currentIndex === lastIndex) return;
+      current.textContent = steps.length ? (currentIndex + 1) + ' / ' + steps.length : '0 / 0';
+      progress.textContent = '全 ' + steps.length + ' 手順';
+      meter.value = steps.length ? currentIndex + 1 : 0;
       previous.disabled = !steps.length || currentIndex === 0; next.disabled = !steps.length || currentIndex === steps.length - 1;
-      tocLinks.forEach((link, i) => link.setAttribute('aria-current', i === currentIndex ? 'step' : 'false'));
+      tocLinks[lastIndex]?.removeAttribute('aria-current');
+      items[lastIndex]?.removeAttribute('data-current');
+      tocLinks[currentIndex]?.setAttribute('aria-current', 'step');
+      items[currentIndex]?.setAttribute('data-current', 'true');
+      lastIndex = currentIndex;
       try { if (positionKey && steps.length) localStorage.setItem(positionKey, String(currentIndex)); } catch {}
     };
     const revealCurrentLink = () => {
-      if(innerWidth<=760&&!toc.open)return;
-      const link=tocLinks[currentIndex];if(!link||!toc.clientHeight)return;
-      const row=link.getBoundingClientRect(),viewport=toc.getBoundingClientRect();
-      if(row.top<viewport.top+8)toc.scrollTop+=row.top-viewport.top-8;
-      else if(row.bottom>viewport.bottom-8)toc.scrollTop+=row.bottom-viewport.bottom+8;
+      if (!toc.open) return;
+      const rail = innerWidth <= 760 ? links : toc;
+      const link = tocLinks[currentIndex]; if (!link || !rail.clientHeight) return;
+      const row = link.getBoundingClientRect(), viewport = rail.getBoundingClientRect();
+      if (row.top < viewport.top + 8) rail.scrollTop += row.top - viewport.top - 8;
+      else if (row.bottom > viewport.bottom - 8) rail.scrollTop += row.bottom - viewport.bottom + 8;
     };
-    toc.addEventListener('toggle',()=>{if(toc.open)revealCurrentLink();});
-    const go = (index, focus = false) => { select(index); if (innerWidth <= 760) toc.open = false; const item = items[currentIndex]; if (item) {const heading=item.querySelector('h3')||item;window.scrollTo({ top: Math.max(0, scrollY + heading.getBoundingClientRect().top - navigation.offsetHeight - 32), behavior: 'instant' });} if (focus) { const heading = item?.querySelector('h3'); heading?.focus({ preventScroll: true }); } revealCurrentLink(); };
-    previous.addEventListener('click', () => go(currentIndex - 1)); next.addEventListener('click', () => go(currentIndex + 1));
+    toc.addEventListener('toggle', () => { if (toc.open) revealCurrentLink(); });
+    // A short last section can clamp several headings to the same scroll position.
+    // Keep the step the reader explicitly chose until they scroll again.
+    let targetY = null;
+    const go = (index, focus = false) => {
+      select(index); if (innerWidth <= 760) toc.open = false;
+      const heading = items[currentIndex]?.querySelector('h3');
+      if (heading) {
+        const inset = navigation.offsetHeight + (innerWidth <= 760 ? summary.offsetHeight : 0);
+        window.scrollTo({top: Math.max(0, scrollY + heading.getBoundingClientRect().top - inset - 20), behavior: 'instant'});
+        targetY = scrollY;
+        if (focus) heading.focus({ preventScroll: true });
+      }
+      revealCurrentLink();
+    };
+    previous.addEventListener('click', () => {
+      go(currentIndex - 1, currentIndex === 1);
+    });
+    next.addEventListener('click', () => {
+      go(currentIndex + 1, currentIndex === steps.length - 2);
+    });
     for (const [index, step] of steps.entries()) {
       const item = document.createElement('section'); item.className = 'share-step'; item.setAttribute('aria-labelledby', 'share-step-' + (index + 1)); item.id = 'reader-step-' + (index + 1); item.dataset.index = String(index);
-      const heading = document.createElement('h3'); heading.id = 'share-step-' + (index + 1); heading.tabIndex = -1; heading.textContent = '手順 ' + (index + 1) + '：' + (step.title || '手順'); item.append(heading); items.push(item);
-      const li = document.createElement('li'), link = document.createElement('a'); link.href = '#' + item.id; link.textContent = (index + 1) + '  ' + (step.title || '手順'); link.addEventListener('click', event => { event.preventDefault(); go(index, true); }); li.append(link); links.append(li); tocLinks.push(link);
-      const text = document.createElement('p'); text.textContent = step.instruction || ''; item.append(text);
+      const number = String(index + 1), caption = step.title || '手順';
+      const badge = document.createElement('span'); badge.className = 'reader-number'; badge.textContent = number;
+      badge.setAttribute('aria-hidden', 'true');
+      const heading = document.createElement('h3'); heading.id = 'share-step-' + number; heading.tabIndex = -1;
+      heading.setAttribute('aria-label', '手順 ' + number + '：' + caption);
+      const headingText = document.createElement('span'); headingText.textContent = caption;
+      heading.append(badge, headingText); item.append(heading); items.push(item);
+      const li = document.createElement('li'), link = document.createElement('a');
+      const linkTitle = document.createElement('span'); linkTitle.className = 'reader-link-title'; linkTitle.textContent = caption;
+      link.href = '#' + item.id; link.title = caption; link.setAttribute('aria-label', '手順 ' + number + '：' + caption);
+      link.append(badge.cloneNode(true), linkTitle);
+      link.addEventListener('click', event => { event.preventDefault(); go(index, true); });
+      li.append(link); links.append(li); tocLinks.push(link);
+      const instruction = readerInstruction(step);
+      if (instruction.trim()) {
+        const text = document.createElement('p'); text.textContent = instruction; item.append(text);
+      }
       if (step.assetId) {
         const card = document.createElement('div'); card.className = 'share-step-image-card';
         const status = document.createElement('p'); status.className = 'share-image-status'; status.textContent = '画像を読み込んでいます…';
@@ -314,11 +690,31 @@ const SHARE_JS = `(() => {
         const retry = button('画像をもう一度読み込む', 'share-image-retry'); retry.hidden = true;
         const zoom = button('画像を拡大', 'reader-image-zoom'); zoom.disabled = true; zoom.setAttribute('aria-label', '手順 ' + (index + 1) + ' の画像を拡大');
         const frame = document.createElement('div'); frame.className = 'reader-image-frame';
-        const image = document.createElement('img'); image.alt = '手順の画像'; image.loading = 'eager'; frame.append(image);
-        retry.addEventListener('click', () => loadImage(image, step.assetId, status, error, retry, zoom, step.annotations || []));
-        zoom.addEventListener('click', () => { if (content.hidden || deadline <= Date.now()) { if (deadline <= Date.now()) endAccess(true); return; } zoomTrigger = zoom; zoomSource = image; enlargedImage.src = image.src; dialog.showModal(); document.body.classList.add('reader-zoom-open'); setZoom(false); close.focus(); });
+        const image = document.createElement('img'); image.alt = '手順 ' + number + ' の画像';
+        image.addEventListener('click', () => zoom.click()); image.loading = 'eager'; frame.append(image);
+        let spots = null;
+        const openZoom = (trigger, mode) => {
+          if (deadline <= Date.now()) { endAccess(true); return; }
+          if (content.hidden || zoom.disabled || dialog.open || epoch !== renderEpoch) return;
+          zoomTrigger = trigger; zoomSource = image; zoomSpots = spots;
+          dialogTitle.textContent = '手順 ' + number + ' の画像';
+          // Reuse only the already displayed, annotated image. No request for the source asset.
+          enlargedImage.src = image.src;
+          dialog.showModal(); document.body.classList.add('reader-zoom-open');
+          setZoom(mode); close.focus();
+        };
+        zoom.addEventListener('click', () => openZoom(zoom, 'fit'));
+        zoomForStep[index] = trigger => openZoom(trigger, 'context');
+        const load = async () => {
+          await loadImage(image, step.assetId, status, error, retry, zoom, step.annotations || []);
+          if (epoch !== renderEpoch || image.hidden || zoom.disabled || !step.annotations?.length) return;
+          const keepHeading = index < currentIndex && targetY !== null && Math.abs(scrollY - targetY) < 1;
+          spots = addSpots(image, step.annotations, number, openZoom);
+          if (spots && keepHeading) go(currentIndex);
+        };
+        retry.addEventListener('click', load);
         const imageState = document.createElement('div'); imageState.className = 'reader-image-state'; imageState.append(status, error, retry);
-        card.append(imageState, frame, zoom); item.append(card); loadImage(image, step.assetId, status, error, retry, zoom, step.annotations || []);
+        card.append(imageState, frame, zoom); item.append(card); void load();
       } else { const empty = document.createElement('p'); empty.className = 'share-image-empty'; empty.textContent = 'この手順には画像がありません。'; item.append(empty); }
       documentBody.append(item);
     }
@@ -327,14 +723,21 @@ const SHARE_JS = `(() => {
       if (scrollFrame || content.hidden || dialog.open) return;
       scrollFrame = requestAnimationFrame(() => {
         scrollFrame = 0; if (epoch !== renderEpoch || content.hidden) return;
+        if (targetY !== null && Math.abs(scrollY - targetY) < 1) return;
+        targetY = null;
         const threshold = navigation.getBoundingClientRect().bottom + 24;
         let selected = 0; for (const [i, item] of items.entries()) { if (item.getBoundingClientRect().top <= threshold) selected = i; else break; }
-        if (items.length && scrollY + innerHeight >= document.documentElement.scrollHeight - 2) selected = items.length - 1;
-        select(selected);
+        if (items.length && scrollY > 0 && scrollY + innerHeight >= document.documentElement.scrollHeight - 2) selected = items.length - 1;
+        if (selected !== currentIndex) { select(selected); revealCurrentLink(); }
       });
     };
     addEventListener('scroll', onScroll, { passive: true });
-    cleanupReader = () => { removeEventListener('scroll', onScroll); cancelAnimationFrame(scrollFrame); if (dialog.open) dialog.close(); dialog.remove(); document.body.classList.remove('reader-zoom-open'); };
+    const detachPractice = attachPractice(steps, items, actions, button, zoomForStep, () => {
+      if (epoch !== renderEpoch || content.hidden || document.visibilityState === 'hidden') return false;
+      if (deadline <= Date.now()) { endAccess(true); return false; }
+      return !imagePending && !imageFailures;
+    });
+    cleanupReader = () => { detachPractice(); removeEventListener('scroll', onScroll); cancelAnimationFrame(scrollFrame); if (dialog.open) dialog.close(); dialog.remove(); document.body.classList.remove('reader-zoom-open'); };
     content.hidden = false; select(currentIndex); updatePrint();
     if (currentIndex > 0) go(currentIndex);
   }
@@ -362,12 +765,14 @@ const SHARE_JS = `(() => {
   }
   function resume() { if (grant && content.dataset.accessState !== 'validating') revalidate(); }
   function start() {
+    showAuthError(''); submit.textContent = '手順書を表示する';
     if (!validSecret(token)) { token = ''; setState('reopen'); setMessage('元の共有リンクから開き直してください。共有リンクが見つからない場合は共有元に確認してください。'); return; }
     auth.hidden = false; setState('locked'); setMessage('パスコードを入力してください。');
   }
   submit.addEventListener('click', async () => {
       if (!validSecret(token) || submit.disabled) return;
-      const attempt = ++authEpoch; submit.disabled = true;
+      if (!passcode.value) { showAuthError('パスコードを入力してください。'); return; }
+      const attempt = ++authEpoch; submit.disabled = true; submit.textContent = '確認しています…'; showAuthError('');
       try {
         const result = await request('/s/api/resolve', { method: 'POST', headers: { 'X-Share-Token': token }, body: JSON.stringify({ passcode: passcode.value }) });
         if (attempt !== authEpoch) return;
@@ -379,8 +784,10 @@ const SHARE_JS = `(() => {
       } catch (failure) {
         if (attempt !== authEpoch) return;
         if (grant) { endAccess(false); return; }
-        setMessage(failure.status === 429 ? '試行回数が多いため、時間をおいてください。' : '共有リンクまたはパスコードを確認してください。');
-      } finally { if (attempt === authEpoch) submit.disabled = false; }
+        showAuthError(failure.status === 429 ? '試行回数が多いため、時間をおいてください。'
+          : !failure.status || failure.status >= 500 ? '接続を確認して、もう一度お試しください。'
+          : '共有リンクまたはパスコードを確認してください。');
+      } finally { if (attempt === authEpoch) { submit.disabled = false; submit.textContent = '手順書を表示する'; } }
   });
   addEventListener('hashchange', () => {
     const incoming = location.hash.startsWith('#token=') ? location.hash.slice(7) : '';
@@ -389,7 +796,8 @@ const SHARE_JS = `(() => {
     accessEpoch++; authEpoch++; accessController?.abort(); clearTimeout(expiryTimer); clearReader();
     grant = ''; deadline = 0; token = incoming; passcode.value = ''; auth.hidden = true; submit.disabled = false; start();
   });
-  passcode.addEventListener('keydown', event => { if (event.key === 'Enter' && !submit.disabled) submit.click(); });
+  passcode.addEventListener('input', () => showAuthError(''));
+  passcode.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing && !submit.disabled) submit.click(); });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') suspend(); else resume(); });
   let narrowReader = innerWidth <= 760;
   addEventListener('resize', () => { const next = innerWidth <= 760; if(next === narrowReader) return; narrowReader = next; const toc = document.querySelector('.reader-toc'); if(toc) toc.open = !next; });

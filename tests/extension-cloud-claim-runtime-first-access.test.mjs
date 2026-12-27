@@ -106,7 +106,7 @@ function externalPageHtml(extensionId = null) {
     if (!handoffId || !launchId) return;
     sent = true;
     try {
-      await chrome.runtime.sendMessage(id, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.page-ready", handoffId, launchId, action });
+      await chrome.runtime.sendMessage(id, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.page-ready", handoffId, launchId, action });
     } catch {
       sent = false;
     }
@@ -156,7 +156,7 @@ async function createRealStagingPage(context, url = STAGING_URL, { bootstrapEnab
       return;
     }
     if (requestUrl.pathname === "/api/onboarding/bootstrap") {
-      await route.fulfill({ status: 200, contentType: "application/json; charset=utf-8", body: JSON.stringify({ status: "ready", workspaceId: "runtime-workspace" }) });
+      await route.fulfill({ status: 200, contentType: "application/json; charset=utf-8", body: JSON.stringify({ status: "ready", workspaceId: "11111111-1111-4111-8111-111111111111" }) });
       return;
     }
     if (requestUrl.pathname === "/api/onboarding/claim-intents") {
