@@ -318,6 +318,7 @@
     scrollPositions.set(element, { x: element.scrollLeft, y: element.scrollTop });
   }
   let pendingScroll;
+  let latestDocumentScroll;
   let scrollTimer;
   let lastRouteChange;
   let lastScrollIntent;
@@ -345,6 +346,9 @@
     });
     pendingScroll = undefined;
     scrollPositions.set(pending.target, pending.position);
+    // The checkpoint was persisted. Replaying it now would consume the
+    // one-use frame of the very same scroll. Retry if acceptance is unknown.
+    if (pending.acknowledged) return scrollFlush;
     const transmit = async () => {
       return trackAction(event);
     };
@@ -378,6 +382,7 @@
     const direction = horizontal ? (deltaX < 0 ? "left" : "right") : (deltaY < 0 ? "up" : "down");
     const eventId = pendingScroll?.target === target ? pendingScroll.eventId : nextEventId();
     pendingScroll = { target, position, baseline, direction, eventId, at: Date.now() };
+    latestDocumentScroll = target === document ? pendingScroll : null;
     checkpoint(pendingScroll, captureEvent("scroll", document.documentElement, { eventId, at: pendingScroll.at, direction }));
     clearTimeout(scrollTimer);
     scrollTimer = setTimeout(() => { void flushScroll(); }, 250);
@@ -404,14 +409,14 @@
         typeof crypto.randomUUID !== "function" || typeof document.visibilityState !== "string") return null;
     let revision = 0;
     let ticket;
-    let selection;
+    let bracket;
     let timer;
     let disposed = false;
     let requestedUntil = 0;
     const invalidate = () => {
       revision += 1;
       ticket = null;
-      selection = null;
+      bracket = null;
       clearTimeout(timer);
     };
     const visible = () => !disposed && document.visibilityState === "visible";
@@ -572,7 +577,7 @@
       timer = setTimeout(invalidate, 7500);
     };
     const schedule = (wait = 180) => {
-      if (!visible() || selection || valid() || Date.now() > requestedUntil) return;
+      if (!visible() || bracket || valid() || Date.now() > requestedUntil) return;
       clearTimeout(timer);
       timer = setTimeout(async () => {
         if (!visible() || valid() || Date.now() > requestedUntil) return;
@@ -628,9 +633,9 @@
     addEventListener("pointerdown", pointerDown, true);
     request();
     return {
-      // Bracket the real selection photograph. Only a stable, unchanged
-      // scene can also describe the next click during the capture cooldown.
-      selectionFrame(eventId, phase) {
+      // Bracket the actual selection or document-scroll photograph. A
+      // second shot can be skipped only when the entire check still passes.
+      actionFrame(eventId, phase) {
         try {
           if (!visible()) return;
           if (phase === "before") {
@@ -638,11 +643,11 @@
             const fields = scene && stableControls();
             if (!fields) return;
             invalidate();
-            selection = { eventId, scene, fields };
+            bracket = { eventId, scene, fields };
             timer = setTimeout(changed, 1200);
-            return;
+            return true;
           }
-          const prior = selection;
+          const prior = bracket;
           if (phase !== "after" || !prior || prior.eventId !== eventId) return;
           if (observer.takeRecords().length || !prior.scene.unchanged() ||
               hasMovingContent() || !stableControls(prior.fields)) {
@@ -650,7 +655,7 @@
             return;
           }
           const token = crypto.randomUUID();
-          selection = null;
+          bracket = null;
           acceptScene(token, prior.scene, prior.fields);
           return token;
         } catch { changed(); }
@@ -771,6 +776,7 @@
   const removeRecordingListeners = ({ keepBeforeUnload = false } = {}) => {
     clickScene?.dispose();
     latestClick = null;
+    latestDocumentScroll = null;
     removeEventListener("click", click, true);
     removeEventListener("input", queueInput, true);
     removeEventListener("change", commitInput, true);
@@ -797,12 +803,19 @@
   addEventListener(HISTORY_EVENT, historyNavigation, true);
 
   globalThis.__mecchaManualRecorder = (command = "drain", eventId, phase) => {
+    if (command === "scroll-frame") {
+      const last = latestDocumentScroll;
+      if (!last || last.eventId !== eventId || last.position.x !== scrollX || last.position.y !== scrollY) return null;
+      const token = clickScene?.actionFrame(eventId, phase);
+      if (!token) return null;
+      return { viewport: { viewportWidth: innerWidth, viewportHeight: innerHeight, devicePixelRatio, scrollX, scrollY }, token };
+    }
     if (command === "click-target") {
       if (!latestClick || latestClick.eventId !== eventId || !latestClick.target?.isConnected) return null;
       const current = clickTargetRect(latestClick.target);
       if (!current || Object.keys(latestClick.rect).some(key => current[key] !== latestClick.rect[key])) return null;
       if (latestClick.target.tagName === "SELECT" && phase) {
-        return { rect: current, token: clickScene?.selectionFrame(eventId, phase) };
+        return { rect: current, token: clickScene?.actionFrame(eventId, phase) };
       }
       return current;
     }

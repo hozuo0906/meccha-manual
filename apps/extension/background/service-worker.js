@@ -393,13 +393,23 @@ async function assertCaptureTarget(session, expectedIdentity = null) {
   return current;
 }
 
-async function currentClickTarget(session, event, phase) {
+async function currentCaptureTarget(session, event, phase) {
   const selection = event?.kind === "input" && event.label === "選択欄";
-  if (!selection && (event?.kind !== "click" || event.clickTarget?.topFrame !== true)) return null;
+  const scroll = event?.kind === "scroll";
+  if (!selection && !scroll && (event?.kind !== "click" || event.clickTarget?.topFrame !== true)) return null;
   try {
     const [result] = await chrome.scripting.executeScript({ target: { tabId: session.tabId },
-      func: (eventId, pass) => globalThis.__mecchaManualRecorder?.("click-target", eventId, pass), args: [event.eventId, selection ? phase : null] });
+      func: (eventId, pass, scroll) => globalThis.__mecchaManualRecorder?.(scroll ? "scroll-frame" : "click-target", eventId, pass),
+      args: [event.eventId, selection || scroll ? phase : null, scroll] });
     const current = result?.result;
+    if (scroll) {
+      if (result?.frameId !== 0 || !result.documentId || !current?.viewport) return null;
+      const { viewportWidth, viewportHeight, devicePixelRatio, scrollX, scrollY } = current.viewport;
+      const viewport = { viewportWidth, viewportHeight, devicePixelRatio, scrollX, scrollY };
+      if (!Object.values(viewport).every(Number.isFinite) || viewportWidth <= 0 || viewportHeight <= 0 ||
+          devicePixelRatio <= 0 || devicePixelRatio > 8) return null;
+      return { viewport, documentId: result.documentId, token: current.token };
+    }
     if (selection) {
       const rect = normalizeCaptureEvent({ kind: "click", clickTarget: current?.rect || current }).clickTarget;
       return rect ? { rect, documentId: result.frameId === 0 ? result.documentId : null, token: current.token } : null;
@@ -455,7 +465,7 @@ async function takeScreenshot(session, assertCurrent = () => undefined, event) {
   assertCaptureCurrent();
   await assertCaptureTarget(session, initialIdentity);
   assertCaptureCurrent();
-  clickTarget = await currentClickTarget(session, event, "before");
+  clickTarget = await currentCaptureTarget(session, event, "before");
   assertCaptureCurrent();
   try { await chrome.storage.session.set({ [SCREENSHOT_TIMING_KEY]: { pending: true } }); }
   catch { throw new Error("SCREENSHOT_STORAGE_FAILED"); }
@@ -473,18 +483,20 @@ async function takeScreenshot(session, assertCurrent = () => undefined, event) {
   assertCaptureCurrent();
   await assertCaptureTarget(session, initialIdentity);
   assertCaptureCurrent();
-  const after = clickTarget && await currentClickTarget(session, event, "after");
+  const after = clickTarget && await currentCaptureTarget(session, event, "after");
   assertCaptureCurrent();
-  if (clickTarget && after && Object.keys(clickTarget.rect).every((key) => after.rect[key] === clickTarget.rect[key])) {
-    // Keep only the original pixels, not this selection's rectangle. The
-    // next step has its own annotation and its own image review.
+  const beforeBounds = clickTarget?.rect || clickTarget?.viewport;
+  const afterBounds = after?.rect || after?.viewport;
+  if (beforeBounds && afterBounds && Object.keys(beforeBounds).every((key) => afterBounds[key] === beforeBounds[key])) {
+    // Only the original pixels can be used for the next click. The two
+    // steps have separate annotations and independent image reviews.
     if (clickTarget.documentId && clickTarget.documentId === after.documentId &&
         typeof after.token === "string" && /^[0-9a-f-]{36}$/.test(after.token)) {
-      const { viewportWidth, viewportHeight, devicePixelRatio, scrollX, scrollY } = after.rect;
+      const { viewportWidth, viewportHeight, devicePixelRatio, scrollX, scrollY } = afterBounds;
       rememberPreparedClick(session, after.documentId, after.token,
         { viewportWidth, viewportHeight, devicePixelRatio, scrollX, scrollY }, dataUrl);
     }
-    return markClick(dataUrl, clickTarget.rect);
+    if (clickTarget.rect) return markClick(dataUrl, clickTarget.rect);
   }
   return dataUrl;
 }

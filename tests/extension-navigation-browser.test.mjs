@@ -196,6 +196,7 @@ async function readDraft(editor) {
     const { draftStore } = await import("../storage/draft-store.js");
     const draft = await draftStore.get(location.hash.slice(1));
     const images = [];
+    const originals = new Map();
     for (const image of draft.screenshots) {
       const bitmap = await createImageBitmap(await (await fetch(image.dataUrl)).blob());
       const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d", { willReadFrequently: true });
@@ -207,7 +208,9 @@ async function readDraft(editor) {
       const rect = image.annotations?.find((annotation) => annotation.type === "rectangle");
       const control = rect && [...ctx.getImageData(Math.round((rect.x + rect.width * 0.1) * bitmap.width),
         Math.round((rect.y + rect.height * 0.5) * bitmap.height), 1, 1).data].slice(0, 3);
-      images.push({ id: image.id, marker, adjacent, control, annotations: image.annotations || [] });
+      if (!originals.has(image.dataUrl)) originals.set(image.dataUrl, image.id);
+      images.push({ id: image.id, original: originals.get(image.dataUrl), marker, adjacent, control,
+        annotations: image.annotations || [] });
       bitmap.close();
     }
     return { images, steps: draft.steps };
@@ -223,7 +226,7 @@ function checkColor(image, name) {
 
 // Every scene starts with a real prepared shot. Neither the button's bounds
 // nor any DOM attribute changes between that shot and these visual updates.
-async function verifyVisualScenes({ target, live, ready, record }) {
+async function verifyVisualScenes({ target, live, ready, record, scrollDown }) {
   const prepare = async (stage) => {
     await target.mouse.move(430, 420);
     const previous = (await live()).lastShot;
@@ -251,9 +254,10 @@ async function verifyVisualScenes({ target, live, ready, record }) {
   const color = (selector) => target.locator(selector).evaluate((node) =>
     getComputedStyle(node).backgroundColor.match(/\d+/g).map(Number));
   await prepare("css");
+  await record("scroll before a CSS-only repaint", ["scroll"], scrollDown, "css");
   await target.evaluate(() => window.paint("cssChanged"));
   assert.deepEqual(await color("#marker"), colors.cssChanged);
-  await capture("CSSOM edit inside the ticket lifetime", "afterCss", "cssChanged");
+  await capture("CSSOM edit after a scroll invalidates the earlier image", "afterCss", "cssChanged");
 
   await prepare("adjacent");
   await target.mouse.move(219, 132);
@@ -443,7 +447,7 @@ async function restartDuringNavigation(context, worker, target) {
 async function verifyDraft(t, { images, steps, events, segments, origin, documentIds }) {
   const metadata = JSON.stringify([events, steps]);
   assert.equal(metadata.includes(canary) || metadata.includes(origin), false, "URL leaked into step metadata");
-  assert.doesNotMatch(metadata, /frameToken|selectionFrame|selectionPurpose|documentId/);
+  assert.doesNotMatch(metadata, /frameToken|selectionFrame|scrollFrame|actionFrame|selectionPurpose|documentId/);
   assert.ok(Object.values(syntheticFields).every((text) => !metadata.includes(text)), "Input values leaked into step metadata");
   assert.ok(documentIds.every((id) => !metadata.includes(id)), "Document identity leaked into step metadata");
   assert.deepEqual(steps.map((s) => s.eventId), events.map((e) => e.eventId));
@@ -452,6 +456,16 @@ async function verifyDraft(t, { images, steps, events, segments, origin, documen
   const byId = new Map(images.map((image) => [image.id, image]));
   const imageFor = (step) => byId.get(step.screenshotId);
   assert.ok(steps.every((step) => !step.screenshotId || imageFor(step)), "Step points to a missing image");
+  await t.test("scroll and following click keep independent image reviews and annotations", () => {
+    const scroll = imageFor(steps[0]);
+    const click = imageFor(steps[1]);
+    assert.notEqual(scroll.id, click.id);
+    assert.equal(scroll.original, click.original);
+    assert.equal(scroll.annotations.length, 0);
+    assert.equal(click.annotations.length, 1);
+    assert.equal(steps[0].imageState.status, "protected");
+    assert.equal(steps[1].imageState.status, "protected");
+  });
   assert.equal(steps.length, segments.reduce((sum, s) => sum + s.end - s.start, 0), "Unexpected events between actions");
   for (const segment of segments) {
     const group = steps.slice(segment.start, segment.end);
@@ -561,7 +575,14 @@ test("real MV3 keeps the pre-click scene and exactly one result per navigation",
       await target.mouse.wheel(0, 320);
       await target.waitForFunction(() => scrollY >= 200);
     };
-    await record("explicit wheel scroll", ["scroll"], scrollDown, "list");
+    let scrollShot;
+    await record("explicit wheel scroll", ["scroll"], async () => {
+      await scrollDown();
+      const state = await until(live, (value) => value?.events.length && !value.pending,
+        "No committed scroll photograph");
+      scrollShot = state.lastShot;
+    }, "list");
+    assert.equal((await live()).lastShot, scrollShot, "An unchanged scroll must not trigger a second photograph");
     await record("SPA push + replace + automatic return to top", ["click", "navigation"], click, "detail", "list");
     assert.equal(await target.evaluate(() => scrollY), 0);
     assert.equal(await documentId(), first);
@@ -634,7 +655,7 @@ test("real MV3 keeps the pre-click scene and exactly one result per navigation",
     await record("CSS-only hover movement", ["click", "navigation"],
       () => target.mouse.click(219, 132), "afterHover", "hover", true);
 
-    await verifyVisualScenes({ target, live, ready, record });
+    await verifyVisualScenes({ target, live, ready, record, scrollDown });
     await verifyDynamicScenes(t, { target, live, ready, record, click });
     await record("same-document navigation after worker restart", ["navigation"], async () => {
       worker = await restartDuringNavigation(context, worker, target);
