@@ -1,6 +1,6 @@
 import { icon } from "./editor-icons.js";
 import { createReaderZoom, paintReaderImage } from "./reader-zoom.js";
-import { placePracticeTarget, validPracticeRectangles } from "./reader-practice.js";
+import { placePracticeTarget, readerDetailBounds, validPracticeRectangles } from "./reader-practice.js";
 
 // Render only canvases near the reader. Never fall back to a raw image if
 // annotations or masks cannot be applied. Nothing leaves the extension.
@@ -160,13 +160,9 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     const canvas = section?.querySelector(".reader-visual[data-painted] canvas");
     if (!canvas || section.hidden) return;
     const target = exercising ? targets[targetIndex] : validPracticeRectangles(screenshotFor(draft.steps[current])?.annotations)[0];
-    if (!target) return;
-    const { width, height } = canvas;
-    const w = Math.max(190, Math.ceil(target.width * width + 44));
-    const h = Math.min(height, Math.max(94, Math.ceil(target.height * height + 74)));
-    if (w > width * .74 || h > w * .85) return;
-    const x = Math.max(0, Math.min(width - w, Math.round((target.x + target.width / 2) * width - w / 2)));
-    const y = Math.max(0, Math.min(height - h, Math.round(target.y * height - 51)));
+    const bounds = readerDetailBounds(canvas.width, canvas.height, target);
+    if (!bounds) return;
+    const { x, y, w, h } = bounds;
     const scale = Math.min(1, 1200 / w);
     detailImage.width = Math.round(w * scale);
     detailImage.height = Math.round(h * scale);

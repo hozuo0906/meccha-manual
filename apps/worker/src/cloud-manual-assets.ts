@@ -252,8 +252,14 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
 .manual-share-drawer h3 {font-size:22px;line-height:44px;margin:0 0 20px}
 .share-summary {display:grid;clear:both;gap:4px;background:var(--manual-canvas);border-radius:10px;padding:14px 16px;line-height:1.55}
 .share-summary span {font-size:13px;color:var(--manual-muted)}
-.share-feedback {border-radius:10px;padding:12px;background:var(--manual-canvas);font-size:14px}
+.share-feedback {border-radius:10px;padding:12px;background:var(--manual-canvas);font-size:14px;scroll-margin-block:8px;text-wrap:balance}
 .share-form {display:grid;gap:16px}
+#share-permissions {
+  margin:0;padding:10px 12px;border-radius:8px;background:var(--manual-mint);color:var(--manual-ink);
+  font-size:14px;line-height:1.55;text-wrap:balance;
+}
+#share-permissions strong {display:block;margin-bottom:3px;color:var(--manual-teal)}
+#share-permissions strong span {display:inline-block}
 .share-form label {display:grid;gap:6px;line-height:1.6;font-size:14px;font-weight:650;min-width:0}
 .share-form input:not([type=checkbox]),.share-link input {width:100%;min-height:46px;font-size:16px;font-weight:400}
 .share-form label:has(input[type=checkbox]) {display:flex;align-items:center;min-height:44px;gap:10px;font-weight:500;cursor:pointer}
@@ -333,6 +339,15 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
   .manual-share-drawer {padding:18px}
   .manual-share-drawer h3 {font-size:21px}
   .is-editing>.cloud-message:not([data-quiet=true]) {font-size:13px;padding:6px 12px}
+}
+@media(max-height:670px) {
+  .manual-share-drawer {padding-block:8px}
+  .manual-share-drawer h3 {margin-bottom:8px}
+  .manual-share-drawer .cloud-note {margin-block:8px;line-height:1.5}
+  .share-summary {padding:8px 12px;gap:2px}
+  .share-form {gap:8px}
+  .share-form label {gap:4px}
+  #share-permissions {padding-block:8px;line-height:1.5}
 }
 @media(max-width:520px) {
   .manual-step-heading {display:grid;grid-template-columns:minmax(0,1fr) auto}
@@ -491,7 +506,10 @@ export const CLOUD_MANUAL_JS = `(() => {
   async function issueShare(manualId, form) { if (!mode.canWrite || detailData?.permissions?.canEdit === false) return; if (saveInFlight) { setMessage("保存結果を確認してから共有してください。", "warning"); return; } if (shareBusy) { setMessage("別の共有操作を処理中です。完了後にお試しください。", "warning"); return; } if (shareIsActive()) return; if (activeCloudImageEditor || cloudImageBusy || pendingImageJobs.size) { setMessage("画像の編集・保存を完了してください。", "warning"); return; } if (dirty) { setMessage("未保存の変更があります。先に変更を保存してください。", "warning"); return; } const draftId = detailData?.draft?.id; const contentVersion = detailData?.draft?.contentVersion; const passcode = form.querySelector("[data-share-passcode]")?.value || ""; const expiry = form.querySelector("[data-share-expires]")?.value || ""; const confirmed = form.querySelector("[data-share-confirm]")?.checked === true; if (!validPasscode(passcode)) { setMessage("パスコードは12〜128文字、512バイト以内で入力してください。", "error"); return; } if (!confirmed) { setMessage("共有内容と期限を確認してから作成してください。", "error"); return; } const parsedExpiry = Date.parse(expiry); const expiresAt = Number.isFinite(parsedExpiry) ? new Date(parsedExpiry).toISOString() : ""; const max = Date.now() + 30 * 24 * 60 * 60 * 1000; if (!Number.isFinite(parsedExpiry) || parsedExpiry <= Date.now() || parsedExpiry > max) { setMessage("有効期限は現在から30日以内で指定してください。", "error"); return; } const serial = requestSerial; const request = { serial, manualId }; shareRequest = request; const pending = sharePending && sharePending.manualId === manualId && sharePending.draftId === draftId && sharePending.contentVersion === contentVersion ? sharePending : { manualId, draftId, contentVersion, body: { operationId: randomBase64Url(), token: randomBase64Url(), passcode, expiresAt, expectedDraftRevisionId: draftId, expectedContentVersion: contentVersion, confirmed: true } }; if (sharePending && pending === sharePending && (passcode !== pending.body.passcode || expiresAt !== pending.body.expiresAt || !confirmed)) { setMessage("前回の作成結果が不明です。前回と同じ内容で再試行してください。", "warning"); shareRequest = null; return; } sharePending = pending; let issued = false; shareBusy = true; try { const result = await json(shareEndpoint(manualId), { method: "POST", body: JSON.stringify(pending.body) }); if (serial !== requestSerial || detailData?.manual?.id !== manualId) return; shareToken = pending.body.token; shareState = { shareLinkId: result.shareLinkId, expiresAt: result.expiresAt, revokedAt: null, permission: result.permission, viewerPath: result.viewerPath || "/s/" }; sharePending = null; issued = true; setMessage("共有リンクを作成しました。作成時点の内容が共有されます。", "success"); } catch (error) { if (serial === requestSerial) { shareToken = null; if ([400, 403, 409].includes(error.status)) { sharePending = null; setMessage(error.message, "error"); } else setMessage("共有リンクの作成結果を確認できません。前回と同じ内容で再試行してください。", "warning"); } } finally { if (shareRequest === request) { shareBusy = false; shareRequest = null; if (issued) renderDetail(detailData); } } }
   function setMessage(text, kind = "") {
     const nearby = detail?.querySelector(".share-feedback");
-    if (nearby) { nearby.textContent = shareOpen ? text : ""; nearby.dataset.kind = kind; }
+    if (nearby) {
+      nearby.textContent = shareOpen ? text : ""; nearby.dataset.kind = kind;
+      if (shareOpen && (kind === "warning" || kind === "error")) nearby.scrollIntoView({block:"nearest"});
+    }
     message.textContent = text;
     message.className = ("cloud-message " + kind).trim();
     message.dataset.quiet = String(!kind && ["手順書を表示しています。", "続きから編集する手順書を選択してください。", "最初の手順書を、Chrome拡張から作成できます。"].includes(text));
@@ -740,8 +758,19 @@ export const CLOUD_MANUAL_JS = `(() => {
     const form = document.createElement("form"); form.className = "share-form"; form.noValidate = true;
     const passLabel = make("label", "パスコード（必須・12〜128文字）"); const pass = document.createElement("input"); pass.type = "password"; pass.setAttribute("aria-label","パスコード（12〜128文字）"); pass.required = true; pass.minLength = 12; pass.autocomplete = "new-password"; pass.dataset.codePointMax = "128"; pass.disabled = !canEdit || busy; pass.dataset.sharePasscode = "true"; passLabel.append(pass);
     const expiryLabel = make("label", "有効期限（最大30日・" + Intl.DateTimeFormat().resolvedOptions().timeZone + "）"); const expiry = document.createElement("input"); expiry.type = "datetime-local"; expiry.required = true; expiry.value = shareExpiryInputValue(7); expiry.min = shareExpiryInputValue(0); expiry.max = shareExpiryInputValue(30); expiry.disabled = !canEdit || busy; expiry.dataset.shareExpires = "true"; expiryLabel.append(expiry);const expiryText=make("span","","expiry-preview");expiryText.setAttribute("aria-live","polite");const showExpiry=()=>{const value=new Date(expiry.value);expiryText.textContent=Number.isNaN(value.getTime())?"日時を入力してください":new Intl.DateTimeFormat("ja-JP",{year:"numeric",month:"long",day:"numeric",hour:"2-digit",minute:"2-digit",timeZoneName:"short"}).format(value)+"まで";};expiry.addEventListener("input",showExpiry);showExpiry();expiryLabel.append(expiryText);
-    const confirmLabel = make("label", ""); const confirm = document.createElement("input"); confirm.type = "checkbox"; confirm.required = true; confirm.disabled = !canEdit || busy; confirm.dataset.shareConfirm = "true"; confirmLabel.append(confirm, document.createTextNode("共有する内容と有効期限を確認しました"));
-    const issue = make("button", "共有リンクを作成", "primary"); issue.type = "submit"; issue.disabled = !canEdit || busy; form.append(passLabel, expiryLabel, confirmLabel, issue); form.addEventListener("submit", (event) => { event.preventDefault(); issueShare(data.manual.id, form); }); panel.append(make("p", "作成時に保存済みの内容を共有します。後から編集した内容は反映されません。", "cloud-note"), form); return panel;
+    const notice = make("p", ""); notice.id = "share-permissions";
+    const permissions = make("strong", "");
+    permissions.append(make("span", "相手は編集できません。"), make("span", "PDF保存・印刷は可能です。"));
+    notice.append(permissions, "共有を停止しても、保存済みのPDFや印刷物は回収できません。");
+    const confirmLabel = make("label", ""); const confirm = document.createElement("input");
+    confirm.type = "checkbox"; confirm.required = true; confirm.disabled = !canEdit || busy; confirm.dataset.shareConfirm = "true";
+    confirm.setAttribute("aria-describedby", notice.id);
+    confirmLabel.append(confirm, document.createTextNode("共有する内容と有効期限を確認しました"));
+    const issue = make("button", "共有リンクを作成", "primary"); issue.type = "submit"; issue.disabled = !canEdit || busy;
+    form.append(passLabel, expiryLabel, notice, confirmLabel, issue);
+    form.addEventListener("submit", (event) => { event.preventDefault(); issueShare(data.manual.id, form); });
+    panel.append(make("p", "リンク作成後の変更は反映されません。", "cloud-note"), form);
+    return panel;
   }
   let activeCloudImageEditor = null;
   const pendingImageJobs = new Map();
@@ -1186,7 +1215,7 @@ export const CLOUD_MANUAL_JS = `(() => {
         }
       } else {
         const images = editorState.steps.filter(step => imageUrlFor(step)).length;
-        summary.append(make("strong", editorState.title || "名称未設定"), make("span", editorState.steps.length + " 手順　画像 " + images + " 枚　閲覧専用"));
+        summary.append(make("strong", editorState.title || "名称未設定"), make("span", editorState.steps.length + " 手順　画像 " + images + " 枚"));
       }
     };
     const showShare = open => {
@@ -1446,7 +1475,7 @@ export const CLOUD_MANUAL_JS = `(() => {
       shareState = shareResult.state;
       shareMetaError = shareResult.error;
       renderDetail(data);
-      setMessage(shareOpen ? "共有範囲・期限・パスコードを確認してください。" : "手順書を表示しています。");
+      setMessage(shareOpen ? "" : "手順書を表示しています。");
       return true;
     } catch (error) {
       if (serial !== requestSerial) return;

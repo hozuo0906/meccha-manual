@@ -8,6 +8,18 @@ export function validPracticeRectangles(annotations) {
     item.x + item.width <= 1 && item.y + item.height <= 1);
 }
 
+// Prefer enough context to include a field label above the control. The
+// rectangle is relative to the final cropped, annotated pixels in both readers.
+export function readerDetailBounds(width, height, target) {
+  if (!target || !width || !height) return null;
+  const w = Math.max(190, Math.ceil(target.width * width + 44));
+  const h = Math.min(height, Math.max(94, Math.ceil(target.height * height + 74)));
+  if (w > width * .74 || h > w * .85) return null;
+  const x = Math.max(0, Math.min(width - w, Math.round((target.x + target.width / 2) * width - w / 2)));
+  const y = Math.max(0, Math.min(height - h, Math.round(target.y * height - 51)));
+  return { x, y, w, h };
+}
+
 export function placePracticeTarget(canvas, rect, label, advance) {
   const box = canvas.parentElement;
   const hit = document.createElement("button");
