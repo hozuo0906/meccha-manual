@@ -450,8 +450,20 @@ export const ONBOARDING_JS = `(() => {
     if (!saved.ok || !saved.state) return markRecoveryProbe(context);
     const matching = saved.state.entries.find((entry) => entry.handoffId === context.handoffId);
     if (!matching) return markRecoveryProbe(context);
-    const canWrite = reply.status === "finalize-pending" && Number.isFinite(Date.parse(reply.expiresAt || "")) && Date.parse(reply.expiresAt) > Date.now();
-    Object.assign(matching, { operationId: reply.operationId, claimIntentId: reply.claimIntentId, draftFingerprint: reply.draftFingerprint, claimStatus: reply.status, state: reply.status === "expired" ? "expired" : canWrite ? "active" : "recovery", ...(reply.expiresAt ? { recoveryExpiresAt: reply.expiresAt } : {}), ...(reply.manualId ? { manualId: reply.manualId } : {}) });
+    if (hasRecoveryIdentity(matching) && (matching.operationId !== reply.operationId || matching.claimIntentId !== reply.claimIntentId ||
+        matching.draftFingerprint !== reply.draftFingerprint || (matching.manualId && reply.manualId && matching.manualId !== reply.manualId))) {
+      throw new Error("CLAIM_RESULT_INVALID");
+    }
+    // The Web tab stores the server's receipt before notifying the extension.
+    // If that notification was interrupted, keep recovery read-only.
+    const hasReceipt = matching.claimStatus === "completion-pending" || matching.claimStatus === "completed";
+    const claimStatus = hasReceipt && reply.status === "finalize-pending" ? "completion-pending" : reply.status;
+    const canWrite = claimStatus === "finalize-pending" && Date.parse(reply.expiresAt) > Date.now();
+    Object.assign(matching, {
+      operationId: reply.operationId, claimIntentId: reply.claimIntentId, draftFingerprint: reply.draftFingerprint,
+      claimStatus, state: claimStatus === "expired" ? "expired" : canWrite ? "active" : "recovery",
+      recoveryExpiresAt: reply.expiresAt, ...(reply.manualId ? { manualId: reply.manualId } : {})
+    });
     if (!persistState(saved.state)) return markRecoveryProbe(context);
     capturedContext = matching;
     return matching;
@@ -530,7 +542,11 @@ export const ONBOARDING_JS = `(() => {
   function confirmedPdfReference(context, manualId, ref) {
     const entry = metadataForContext(context);
     if (!entry || entry.outputAction !== "export_pdf" || entry.requestedAction !== "export_pdf" ||
-        entry.launchId !== context.launchId || entry.extensionId !== context.extensionId || !hasRecoveryIdentity(entry) ||
+        entry.launchId !== context.launchId || entry.extensionId !== context.extensionId) throw new Error("CLOUD_REFERENCE_INCOMPLETE");
+    return confirmedClaimReference(entry, manualId, ref);
+  }
+  function confirmedClaimReference(entry, manualId, ref) {
+    if (!hasRecoveryIdentity(entry) ||
         !validClaimIntentId(manualId) || ref?.manualId !== manualId || !validClaimIntentId(ref.workspaceId) ||
         !validClaimIntentId(ref.revisionId) || !/^[a-f0-9]{32}$/.test(ref.contentVersion || "") ||
         !validCreatedAt(ref.updatedAt) || new Date(ref.updatedAt).toISOString() !== ref.updatedAt ||
@@ -587,16 +603,20 @@ export const ONBOARDING_JS = `(() => {
     return true;
   }
   async function reconcileFinalize(context, extensionId, metadata) {
-    const pendingReceipt = (context.resultOnly || context.outputAction === "export_pdf") && metadata?.claimStatus === "completion-pending";
+    // A replacement tab has no authenticated receipt. A local completion
+    // record is never permission to deliver a file or resend the draft.
+    const pendingReceipt = metadata?.claimStatus === "completion-pending";
+    if (pendingReceipt && !hasRecoveryIdentity(metadata)) throw new Error("CLAIM_RESULT_INVALID");
     if (!(pendingReceipt || metadata?.claimStatus === "finalize-pending" || metadata?.claimStatus === "expired") || typeof metadata.claimIntentId !== "string") return false;
     const statusUrl = "/api/onboarding/claims/" + encodeURIComponent(metadata.claimIntentId) + "?operationId=" + encodeURIComponent(context.operationId);
     const response = await fetch(statusUrl, {
       method: "GET",
       credentials: "same-origin",
       cache: "no-store",
+      redirect: "error",
       headers: { Accept: "application/json", "X-Requested-With": "XMLHttpRequest" }
     });
-    if (response.status === 401 && (context.resultOnly || context.outputAction === "export_pdf")) {
+    if (response.status === 401) {
       message("ログイン後に前回の保存状況を確認します。");
       setButton("ログイン画面を開いています…", true);
       redirectToProductLogin();
@@ -605,11 +625,12 @@ export const ONBOARDING_JS = `(() => {
     let result = null;
     try { result = await response.json(); } catch {}
     if (context.resultOnly && (hashNavigationPending || location.hash || metadataForContext(context)?.launchId !== context.launchId)) throw new Error("CLAIM_RESULT_INVALID");
-    if (context.resultOnly && (response.status === 403 || response.status === 404)) throw new Error("前回と同じアカウントでログインしてから、保存結果を確認してください。");
-    if (context.resultOnly && (result?.status === "claimed" || result?.status === "completed") &&
-        (result.status !== "completed" || !result.cloudRef || result.cloudRef.manualId !== result.manualId)) throw new Error("CLAIM_RESULT_INVALID");
+    if (response.status === 403 || response.status === 404) throw new Error("前回と同じアカウントでログインしてから、保存結果を確認してください。");
     if (response.ok && (result?.status === "claimed" || result?.status === "completed") && typeof result.manualId === "string") {
-      await completePending(context, extensionId, result.manualId, result.cloudRef);
+      const verifyReceipt = pendingReceipt || context.resultOnly || context.outputAction === "office";
+      if (verifyReceipt && result.status !== "completed") throw new Error("CLAIM_RESULT_INVALID");
+      const ref = verifyReceipt ? confirmedClaimReference(metadata, result.manualId, result.cloudRef) : result.cloudRef;
+      await completePending(context, extensionId, result.manualId, ref);
       return true;
     }
     if (pendingReceipt) throw new Error("CLAIM_RESULT_INVALID");
@@ -667,9 +688,6 @@ export const ONBOARDING_JS = `(() => {
     }
     const existing = metadataForContext(context);
     if (existing?.claimStatus === "completed" && existing.manualId) return showClaimSuccess(context, existing.manualId);
-    // A replacement PDF tab has only the extension's recovery identity. Fetch
-    // the authoritative claim result instead of recreating or resending it.
-    if (existing?.claimStatus === "completion-pending" && existing.manualId && context.outputAction !== "export_pdf") return completePending(context, extensionId, existing.manualId);
     const reconciliation = await reconcileFinalize(context, extensionId, existing);
     if (reconciliation === true) return true;
     if (reconciliation?.status === "pending" && (context.state !== "active" || !operationFresh(context))) throw new Error("同じ保存操作の結果を確認中です。元の下書きは保持したまま、新しい保存は開始していません。");

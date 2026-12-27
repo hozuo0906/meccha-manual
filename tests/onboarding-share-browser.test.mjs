@@ -66,6 +66,118 @@ test("guest share claim returns to manual sharing settings without auto-issuing 
   }
 });
 
+test("pending saves resume the same authenticated status check, including Office in a replacement tab", { timeout: 75_000 }, async (t) => {
+  const origin = "https://manual.test", destination = origin + "/onboarding/continue";
+  const handoffId = "H".repeat(43), extensionId = "a".repeat(32), launchId = "L".repeat(43);
+  const operationId = "O".repeat(43), draftFingerprint = "d".repeat(64);
+  const id = n => "00000000-0000-4000-8000-" + String(n).padStart(12, "0");
+  const claimIntentId = id(1), manualId = id(2);
+  const cloudRef = { workspaceId: id(3), manualId, revisionId: id(4), updatedAt: new Date().toISOString(), contentVersion: "a".repeat(32) };
+  const browser = await chromium.launch({ channel: "chromium", headless: true });
+  try {
+    for (const [action, officeFormat, status, protocol, webReceipt] of [
+      ["save", undefined, "finalize-pending", 2],
+      ["share", undefined, "finalize-pending", 1],
+      ["save", undefined, "completion-pending", 1],
+      ["share", undefined, "completion-pending", 2],
+      ["office", "docx", "finalize-pending", 2],
+      ["office", "pptx", "completion-pending", 2],
+      ["office", "docx", "completion-pending", 1],
+      ["office", "pptx", "finalize-pending", 2, true]
+    ]) await t.test([officeFormat || action, webReceipt ? "cached receipt" : status, "v" + protocol].join(" "), async () => {
+      const page = await browser.newPage({ locale: "ja-JP" });
+      page.setDefaultTimeout(8_000);
+      const expiresAt = new Date(Date.now() + 120_000).toISOString();
+      const identity = { operationId, claimIntentId, draftFingerprint };
+      const hash = new URLSearchParams({ handoff: handoffId, extensionId, launchId, action, ...identity,
+        ...(officeFormat && { officeFormat }), ...(protocol === 2 && { claimProtocol: "2" }) });
+      const messages = [], calls = [], failures = [];
+      let response = 401, receipt = { status: "completed", manualId, cloudRef };
+      const completions = () => messages.filter(message => message.type === "handoff.completed");
+      try {
+        page.on("download", () => failures.push("browser download"));
+        page.on("pageerror", error => failures.push(error.message));
+        await page.exposeFunction("sendToExtension", (recipient, message) => {
+          messages.push(message);
+          if (recipient !== extensionId || message.schema !== "meccha-manual/cloud-claim-v" + protocol ||
+              message.handoffId !== handoffId || message.action !== action || message.officeFormat !== officeFormat ||
+              ((officeFormat || message.type === "handoff.page-ready") && message.launchId !== launchId)) failures.push("wrong handoff");
+          switch (message.type) {
+            case "handoff.page-ready": return { ok: true, status: "ready", expiresAt, extensionId, draftFingerprint, officeFormat };
+            case "handoff.recovery": return { ok: true, status, ...identity, expiresAt, ...(status === "completion-pending" && { manualId }) };
+            case "handoff.begin": return { ok: true, status: "active", operationId, expiresAt };
+            case "handoff.completed": return message.cloudRef?.manualId === manualId
+              ? { ok: true, status: "completed" } : { ok: false, error: "RECOVERY_IDENTITY_REQUIRED" };
+            default: failures.push(message.type); return { ok: false };
+          }
+        });
+        await page.addInitScript(() => { globalThis.chrome = { runtime: { sendMessage: (...args) => globalThis.sendToExtension(...args) } }; });
+        await page.route("**/*", route => {
+          const request = route.request();
+          const url = new URL(request.url());
+          if (url.origin !== origin || request.method() !== "GET") { failures.push("unexpected request"); return route.abort(); }
+          if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<p id="synthetic-login">ログイン</p>' });
+          if (url.pathname === "/onboarding/continue") return route.fulfill({ contentType: "text/html", body: renderOnboardingContinuePage({ bootstrapEnabled: true }) });
+          if (url.pathname === "/assets/onboarding.js") return route.fulfill({ contentType: "application/javascript", body: ONBOARDING_JS });
+          if (url.pathname === "/assets/onboarding.css") return route.fulfill({ contentType: "text/css", body: ONBOARDING_CSS });
+          if (url.pathname.startsWith("/api/")) {
+            calls.push(url.pathname + url.search);
+            return route.fulfill({ status: response, json: response === 200 ? receipt : {} });
+          }
+          return route.fulfill({ status: 204 });
+        });
+        await page.goto(destination + "#" + hash);
+        const button = page.locator("#bootstrap");
+        const notice = page.locator("#status");
+        await button.click();
+        await page.locator("#synthetic-login, #status.error, #status.success").waitFor();
+        assert.equal(calls.length, 1, "recovery requires an authenticated receipt");
+        assert.equal(completions().length, 0);
+        assert.equal(page.url(), origin + "/?return=%2Fonboarding%2Fcontinue", "401 resumes login in this tab without draft or operation data in the URL");
+        // The Web tab may have persisted the successful POST just before
+        // notifying the extension failed. Its older state must not reopen a write.
+        if (webReceipt) await page.evaluate(ref => {
+          const key = "meccha-manual:onboarding-operation";
+          const state = JSON.parse(sessionStorage.getItem(key));
+          Object.assign(state.entries[0], { claimStatus: "completion-pending", workspaceId: ref.workspaceId, manualId: ref.manualId, cloudRef: ref });
+          sessionStorage.setItem(key, JSON.stringify(state));
+        }, cloudRef);
+        await page.goto(destination);
+        assert.equal(page.url(), destination);
+        for (const code of [403, 404]) {
+          response = code;
+          await button.click();
+          await notice.filter({ hasText: "前回と同じアカウント" }).waitFor();
+          assert.equal(completions().length, 0);
+        }
+        response = 200;
+        const invalid = status === "completion-pending" || webReceipt ? [
+          { status: "pending" },
+          { status: "completed", manualId },
+          { status: "completed", manualId: id(8), cloudRef: { ...cloudRef, manualId: id(8) } }
+        ] : [];
+        if (webReceipt) invalid.push({ status: "completed", manualId, cloudRef: { ...cloudRef, revisionId: id(9) } });
+        for (const value of invalid) {
+          receipt = value;
+          await button.click();
+          await page.locator("#status.error").waitFor();
+          assert.equal(completions().length, 0, "a different or incomplete claim cannot replace the original receipt");
+          assert.deepEqual(failures, [], "a completion record cannot become permission to prepare a new write");
+        }
+        receipt = { status: "completed", manualId, cloudRef };
+        await button.evaluate(element => { element.click(); element.click(); });
+        await page.locator("#status.success").waitFor();
+        assert.equal(completions().length, 1);
+        assert.deepEqual(completions()[0].cloudRef, cloudRef);
+        for (const [key, value] of Object.entries(identity)) assert.equal(completions()[0][key], value);
+        assert.equal(await button.innerText(), officeFormat ? "編集画面を開く" : action === "share" ? "共有設定を開く" : "保存した手順書を開く");
+        assert.deepEqual(calls, Array(4 + invalid.length).fill("/api/onboarding/claims/" + claimIntentId + "?operationId=" + operationId));
+        assert.deepEqual(failures, []);
+      } finally { await page.close(); }
+    });
+  } finally { await browser.close(); }
+});
+
 test("PDF returns once to the confirmed cloud revision and fails closed on missing media or a changed revision", { timeout: 90_000 }, async () => {
   const origin = "https://manual.test";
   const handoffId = "H".repeat(43), launchId = "L".repeat(43), extensionId = "a".repeat(32);

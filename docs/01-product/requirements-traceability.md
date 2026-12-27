@@ -10,7 +10,7 @@ Status: Accepted
 | FR-004、005、009、022、NFR-004、ADR-0040 | 手順の整理・取消・選択複製・文案の追記、画像の確認、差し替え中の操作と欠落時の扱い、切り抜き・図形のキーボード操作、端末プレビューと拡大後の入力復帰、タブ間の競合からの保護。[UX原則](../02-ux/experience-principles.md) | extension-editor-browser、extension-sidepanel-browser、annotation-redaction-export |
 | FR-001、004、012～014、022、ADR-0032 | [導入案内](../02-ux/onboarding.md)、権限に応じた編集、共有先の閲覧、印刷時の画像エラー | product-auth-browser、cloud-manual-ui-browser、cloud-manual-uiux-browser、cloud-manual-tools-browser、share-viewer-browser、all-screen-quality-browser |
 | FR-024、ADR-0040 | [Word・PowerPoint 出力](../05-api/manual-local-office-export-api.md)の文と画像の配置、Web での個人領域・保存版・権限の再照合 | office-export、extension-office-export-browser、cloud-office-export-browser、extension-cloud-save-runtime-browser、office-auth-runtime-browser |
-| FR-002～005、012、014、024、MVP-AC-007、013、019、ADR-0032、0038、0040、DEC-120、121 | [拡張とWebの互換性、確認した保存先への固定、前回結果の照会、PDF 印刷への復帰](../05-api/guest-onboarding-and-claim-api.md) | cloud-manual-c、extension-cloud-claim、extension-cloud-claim-runtime、onboarding-ui-browser、onboarding-share-browser、extension-cloud-save-runtime-browser、office-auth-runtime-browser |
+| FR-002～005、012、014、024、MVP-AC-007、013、019、ADR-0032、0038、0040、DEC-120、121 | [拡張とWebの互換性、確認した保存先への固定、ログイン切れ・タブを閉じた後の前回結果の照会、PDF 印刷への復帰](../05-api/guest-onboarding-and-claim-api.md) | cloud-manual-c、extension-cloud-claim、extension-cloud-claim-runtime、onboarding-ui-browser、onboarding-share-browser、extension-cloud-save-runtime-browser、office-auth-runtime-browser |
 
 テスト名は `tests/` からの相対名で末尾の `.test.mjs` を省略。[実施範囲と限界](../09-delivery/brave-recording-2026-12-27.md)も参照する。
 
