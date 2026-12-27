@@ -896,7 +896,7 @@ test("onboarding confirms summaries before new or resumed transmissions, support
       await begin(fixture, action, format);
       await page.locator("#save-summary:not([hidden])").waitFor();
       assert.equal(await page.locator(".intro").textContent(), action === "office"
-        ? "ログイン後に内容と保存先を確認します。手順書を保存すると、拡張機能がこの端末でファイルを作成します。"
+        ? "ログイン後に内容とワークスペース（手順書を保存する場所です）を確認します。手順書を保存すると、拡張機能がこの端末でファイルを作成します。"
         : "ログインを確認したあと、手順書をワークスペース（手順書を保存する場所です）に保存します。");
       assert.equal((await page.locator("body").innerText()).split("手順書を保存する場所です").length - 1, 1);
       assert.doesNotMatch(await page.locator("#save-summary").innerText(), /ワークスペース|手順書を保存する場所です/u);

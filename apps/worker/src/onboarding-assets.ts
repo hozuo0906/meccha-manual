@@ -66,7 +66,7 @@ export const ONBOARDING_JS = `(() => {
   function message(text, kind = "") { status.textContent = text; status.className = ("notice " + kind).trim(); }
   if (fragmentRequestedAction === "office" && validOfficeFormat(fragmentRequestedOfficeFormat)) {
     document.querySelector("h1")?.replaceChildren((fragmentRequestedOfficeFormat === "docx" ? "Word" : "PowerPoint") + " ファイルの作成");
-    document.querySelector(".intro")?.replaceChildren("ログイン後に内容と保存先を確認します。手順書を保存すると、拡張機能がこの端末でファイルを作成します。");
+    document.querySelector(".intro")?.replaceChildren("ログイン後に内容とワークスペース（手順書を保存する場所です）を確認します。手順書を保存すると、拡張機能がこの端末でファイルを作成します。");
     document.querySelector(".action-note")?.replaceChildren("作成したファイルはブラウザのダウンロード一覧で確認できます。");
     document.querySelector(".eyebrow")?.replaceChildren("Office出力");
   } else if (fragmentAction === "export_pdf" && fragmentRequestedAction === "export_pdf") {

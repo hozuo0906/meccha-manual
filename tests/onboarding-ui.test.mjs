@@ -109,7 +109,7 @@ test("onboarding HTML explains workspace only once in the intro", () => {
 });
 
 test("Office intro replacement includes the workspace explanation once", () => {
-  assert.ok(ONBOARDING_JS.includes('document.querySelector(".intro")?.replaceChildren("ログイン後に内容と保存先を確認します。手順書を保存すると、拡張機能がこの端末でファイルを作成します。")'));
+  assert.ok(ONBOARDING_JS.includes('document.querySelector(".intro")?.replaceChildren("ログイン後に内容とワークスペース（手順書を保存する場所です）を確認します。手順書を保存すると、拡張機能がこの端末でファイルを作成します。")'));
   assert.equal(ONBOARDING_JS.split("手順書を保存する場所です").length - 1, 1);
 });
 
