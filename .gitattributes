@@ -1,2 +1,4 @@
 # Cloudflare D1 remote migration parsing requires LF for trigger statements.
 migrations/*.sql text eol=lf
+# Workflow contract tests and inline shell here-documents expect LF on all hosts.
+.github/workflows/*.yml text eol=lf

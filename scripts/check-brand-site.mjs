@@ -119,7 +119,7 @@ for (const app of Array.isArray(appRegistry) ? appRegistry : []) {
   }
 }
 
-const headers = await readFile(path.join(siteRoot, "_headers"), "utf8");
+const headers = (await readFile(path.join(siteRoot, "_headers"), "utf8")).replace(/\r\n/g, "\n");
 for (const header of ["Content-Security-Policy:", "Permissions-Policy:", "Referrer-Policy:", "X-Content-Type-Options:"]) {
   if (!headers.includes(header)) errors.push(`_headers: missing ${header}`);
 }
