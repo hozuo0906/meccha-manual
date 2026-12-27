@@ -30,6 +30,7 @@ async function transact(mode, action) {
 }
 
 export const draftStore = {
+  add: (draft) => transact("readwrite", (store) => store.add(structuredClone(draft))),
   get: (id) => transact("readonly", (store) => store.get(id)),
   put: (draft) => transact("readwrite", (store) => store.put(structuredClone(draft))),
   list: () => transact("readonly", (store) => store.getAll())

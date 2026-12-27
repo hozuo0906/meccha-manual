@@ -174,6 +174,76 @@ async function withLocalReader(count, run) {
   }
 }
 
+test("copying selected steps keeps the original and never reuses its cloud destination or excluded images", { timeout: 35_000 }, async () => {
+  await withLocalReader(5, async (page, id) => {
+    const click = (selector) => page.locator(selector).click();
+    const read = () => page.evaluate(async () => (await import("/storage/draft-store.js")).draftStore.list());
+    await page.evaluate(async (draftId) => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      const draft = await draftStore.get(draftId);
+      draft.steps.forEach((step, i) => {
+        step.kind = ["click", "navigation", "scroll", "input", "navigation"][i];
+        step.at = i * 500;
+        step.privateTestValue = "should-not-be-copied";
+      });
+      draft.screenshots[0].privacyReview = { reviewRequired: true, reasonCodes: ["manual_image_review"] };
+      draft.steps[0].privacyReview = draft.screenshots[0].privacyReview;
+      draft.cloudRef = { manualId: "not-a-destination" };
+      draft.liveHandoff = { id: "test" };
+      draft.steps[3].screenshotId = draft.steps[0].screenshotId;
+      await draftStore.put(draft);
+    }, id);
+    await page.reload();
+    await page.locator("#steps li").first().waitFor();
+    const [original] = await read();
+    await click(".description-details summary");
+    await click("#copyDraft");
+    await click("#copyNone");
+    assert.equal(await page.locator("#saveCopy").isDisabled(), true);
+    await click("#copyMain");
+    assert.equal(await page.locator("#copyCount").textContent(), "3 / 5手順");
+    await page.locator("#copyName").fill("練習用の抜粋");
+    await page.setViewportSize({ width: 320, height: 640 });
+    assert.equal(await page.locator("#copyDialog").evaluate((node) => node.scrollWidth <= node.clientWidth), true);
+    await page.evaluate(async () => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      const add = draftStore.add;
+      draftStore.add = async (value) => {
+        draftStore.add = add;
+        throw new Error("synthetic quota");
+      };
+    });
+    await click("#saveCopy");
+    await page.locator("#copyError").waitFor();
+    assert.deepEqual(await read(), [original]);
+    assert.equal(await page.locator("#copyChoices input:checked").count(), 3);
+    await click("#saveCopy");
+    await page.locator("#openCopy").waitFor();
+    const all = await read();
+    assert.equal(all.length, 2);
+    assert.deepEqual(all.find((entry) => entry.id === id), original);
+    const copy = all.find((entry) => entry.id !== id);
+    assert.equal(copy.title, "練習用の抜粋");
+    assert.deepEqual(copy.steps.map((step) => step.order), [1,2,3]);
+    assert.deepEqual(copy.steps.map((step) => step.instruction), ["手順 1", "手順 4", "手順 5"]);
+    assert.equal(copy.cloudRef, undefined);
+    assert.equal(copy.liveHandoff, undefined);
+    assert.equal(JSON.stringify(copy).includes("should-not-be-copied"), false);
+    assert.equal(copy.screenshots.length, 2);
+    assert.notEqual(copy.screenshots[0].id, original.screenshots[0].id);
+    assert.deepEqual(copy.screenshots[0].masks, original.screenshots[0].masks);
+    assert.equal(copy.steps[0].screenshotId, copy.steps[1].screenshotId);
+    assert.equal(copy.screenshots[0].privacyReview.reviewRequired, true);
+    const popup = page.waitForEvent("popup");
+    await click("#openCopy");
+    const next = await popup;
+    await next.locator("#steps li").first().waitFor();
+    assert.equal(await next.locator("#title").inputValue(), copy.title);
+    assert.equal(await next.locator("#steps li").count(), 3);
+    await next.locator("[data-confirm-image]").waitFor();
+  });
+});
+
 test("the tablet tools are reachable without covering the step menu or scrolling content", { timeout: 30_000 }, async () => {
   await withLocalReader(2, async (page) => {
     for (const width of [769, 900, 1024, 1150]) {
@@ -235,6 +305,15 @@ test("review advances only after a confirmed image is saved and never approves t
   });
 });
 
+function assertOpaqueMask(pixel) {
+  // Brave's canvas readback can shift each RGB channel by one level.
+  // Never allow transparency, and keep exact channel checks in Chromium.
+  const tolerance = /(?:^|[\\/])brave(?:\.exe)?$/i.test(process.env.MECCHA_TEST_CHROME_PATH || "") ? 1 : 0;
+  assert.equal(pixel[3], 255);
+  assert.ok([17, 24, 39].every((value, index) => Math.abs(pixel[index] - value) <= tolerance),
+    "the visible crop must show the solid mask instead of the light source image");
+}
+
 test("phone single-step view crops the protected canvas and drops the close-up when navigating", { timeout: 25_000 }, async () => {
   await withLocalReader(2, async (page, draftId) => {
     await page.evaluate(async (id) => {
@@ -257,7 +336,7 @@ test("phone single-step view crops the protected canvas and drops the close-up w
       const y = Math.floor(canvas.height / 2);
       return [...canvas.getContext("2d").getImageData(x, y, 1, 1).data];
     });
-    assert.deepEqual(pixel, [17, 24, 39, 255]);
+    assertOpaqueMask(pixel);
     await page.locator("#readerNext").click();
     assert.equal(await detail.count(), 0);
     await page.locator("#readerPrev").click();
@@ -268,6 +347,36 @@ test("phone single-step view crops the protected canvas and drops the close-up w
     await detail.waitFor();
     await page.locator("#readerMode").click();
     assert.equal(await detail.count(), 0);
+  });
+});
+
+test("a short penultimate step remains the edit target at the reader's scroll limit", { timeout: 25_000 }, async () => {
+  await withLocalReader(8, async (page, draftId) => {
+    await page.evaluate(async (id) => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      const draft = await draftStore.get(id);
+      for (const step of draft.steps.slice(-2)) {
+        delete step.screenshotId;
+        step.imageState = { status: "none", version: 1, attempts: 0 };
+      }
+      draft.screenshots = draft.screenshots.slice(0, -2);
+      await draftStore.put(draft);
+    }, draftId);
+    await page.reload();
+    const frames = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
+    await page.locator("#previewManual").click();
+    await page.locator("#readerSteps [data-painted]").first().waitFor();
+    await page.locator("#readerToc button").nth(6).click();
+    await frames();
+    assert.equal(await page.locator("#readerPosition").textContent(), "手順 7 / 8");
+    await page.locator("#editFromPreview").click();
+    assert.equal(await page.locator("#detail article").getAttribute("data-step-id"), "step-7");
+    await page.locator("#previewManual").click();
+    await frames();
+    assert.equal(await page.locator("#readerPosition").textContent(), "手順 7 / 8");
+    await page.locator("#readerScroll").evaluate((node) => { node.scrollTop = 0; });
+    await frames();
+    assert.equal(await page.locator("#readerPosition").textContent(), "手順 1 / 8");
   });
 });
 
@@ -284,7 +393,7 @@ test("the local reader displays only painted pixels, preserves the selected step
     assert.equal(await page.locator("#readerToc [aria-current]").textContent(), "3. 設定画面を開きます。");
     assert.equal(await page.locator("#readerSteps .reader-context").textContent(), "入力内容を確認します。");
     assert.equal(await page.locator("#readerSteps img").count(), 0, "no original bitmap is embedded");
-    assert.deepEqual(await blackout("#readerSteps section[data-index='2'] canvas"), [17, 24, 39, 255]);
+    assertOpaqueMask(await blackout("#readerSteps section[data-index='2'] canvas"));
     await click("#readerMode");
     assert.equal(await page.locator("#readerSteps section:visible").count(), 1);
     await page.keyboard.press("ArrowRight");
@@ -299,7 +408,7 @@ test("the local reader displays only painted pixels, preserves the selected step
         assert.ok(Math.abs(w / height - 16 / 9) < .05, "a landscape screenshot must not sit in a tall empty frame");
       }
       await click("#readerSteps section:visible .reader-enlarge");
-      assert.deepEqual(await blackout("#zoomCanvas"), [17, 24, 39, 255], "zoom never reveals covered pixels");
+      assertOpaqueMask(await blackout("#zoomCanvas"));
       await click("#zoomBigger");
       await page.keyboard.press("ArrowRight");
       assert.equal(await page.locator("#readerPosition").textContent(), "手順 4 / 11", "pan must not advance a step");
@@ -351,6 +460,11 @@ test("step cleanup is opt-in, excludes edited or final screens and is reversible
     assert.deepEqual(await ids(), original);
     await click("#organizeSteps");
     await page.locator("#cleanupChoices input").last().uncheck();
+    assert.equal(await page.locator("#cleanupResult").textContent(), "12手順 → 11手順");
+    await page.locator("#cleanupChoices button").first().click();
+    await page.locator("#step-step-2").waitFor();
+    await click("#organizeSteps");
+    assert.equal(await page.locator("#cleanupChoices input").last().isChecked(), false, "inspecting a step must retain exclusions");
     assert.equal(await page.locator("#cleanupResult").textContent(), "12手順 → 11手順");
     await click("#applyCleanup");
     await page.locator("#saveState[data-state=saved]").waitFor();
@@ -2084,6 +2198,126 @@ test("image upload keeps transparency, isolates shared replacements, and rejects
     server.closeAllConnections?.();
     await new Promise((resolveServer) => server.close(resolveServer));
   }
+});
+
+async function withPendingSharedReplacement(run) {
+  await withLocalReader(2, async (page, draftId) => {
+    const replacement = await page.evaluate(async (id) => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      const draft = await draftStore.get(id);
+      for (const image of draft.screenshots) image.privacyReview = { reviewRequired: true, reasonCodes: ["manual_image_review"] };
+      const copy = structuredClone(draft.steps[0]);
+      copy.id = "copy";
+      draft.steps.splice(1, 0, copy);
+      draft.steps.forEach((step, index) => { step.order = index + 1; });
+      await draftStore.put(draft);
+      return draft.screenshots[1].dataUrl.split(",")[1];
+    }, draftId);
+    await page.reload();
+    await page.evaluate(() => {
+      const decode = globalThis.createImageBitmap;
+      globalThis.createImageBitmap = async (...args) => {
+        globalThis.createImageBitmap = decode;
+        const bitmap = await decode(...args);
+        const failed = await new Promise((release) => { globalThis.releaseReplacement = release; });
+        if (failed) { bitmap.close(); throw new Error("synthetic decode failure"); }
+        return bitmap;
+      };
+    });
+    await page.locator("#step-step-1 .image-upload-panel input").setInputFiles({
+      name: "replacement.png", mimeType: "image/png", buffer: Buffer.from(replacement, "base64")
+    });
+    await page.waitForFunction(() => typeof globalThis.releaseReplacement === "function");
+    await run(page, draftId);
+  });
+}
+
+test("a shared image cannot be confirmed until its replacement finishes on the other step", { timeout: 25_000 }, async () => {
+  await withPendingSharedReplacement(async (page, draftId) => {
+    await selectStep(page, "step-2");
+    await page.locator('#detail canvas[data-preview-rendered="true"]').waitFor();
+    assert.equal(await page.locator("[data-confirm-image]").isEnabled(), true, "an unrelated image remains reviewable");
+    await selectStep(page, "copy");
+    await page.locator('#detail canvas[data-preview-rendered="true"]').waitFor();
+    const advance = page.locator("[data-confirm-next]");
+    assert.equal(await advance.isDisabled(), true);
+    assert.equal(await page.locator("[data-confirm-image]").isDisabled(), true);
+    assert.match(await page.locator("#detail .image-state-actions").textContent(), /差し替え中/);
+    await advance.dispatchEvent("click");
+    assert.equal(await page.locator("#detail article").getAttribute("data-step-id"), "copy");
+    await page.locator("#step-copy textarea").fill("別手順で編集中の説明");
+    await page.evaluate(() => globalThis.releaseReplacement());
+    await page.locator("#step-copy [data-confirm-next]:enabled").waitFor();
+    assert.equal(await page.locator("#step-copy textarea").evaluate((node) => node === document.activeElement), true);
+    assert.equal((await readScreenshot(page, draftId)).privacyReview.reviewRequired, true, "review still requires an explicit click");
+    await advance.click();
+    await page.locator("#step-step-2").waitFor();
+    await page.reload();
+    const stored = await page.evaluate(async (id) => (await import("/storage/draft-store.js")).draftStore.get(id), draftId);
+    const [target, copy, other] = stored.steps;
+    assert.notEqual(target.screenshotId, "image-1");
+    assert.equal(target.imageState.status, "protected");
+    assert.equal(stored.screenshots.find((image) => image.id === target.screenshotId).privacyReview.reviewRequired, true);
+    assert.equal(copy.screenshotId, "image-1");
+    assert.equal(copy.instruction, "別手順で編集中の説明");
+    assert.equal(copy.imageState.status, "ready");
+    assert.equal(stored.screenshots.find((image) => image.id === other.screenshotId).privacyReview.reviewRequired, true);
+  });
+});
+
+test("a shared image can be reviewed after a failed replacement without dismissing that failure", { timeout: 25_000 }, async () => {
+  await withPendingSharedReplacement(async (page, draftId) => {
+    await selectStep(page, "copy");
+    await page.getByText(/同じ画像を使う別の手順で差し替え中/).waitFor();
+    await page.evaluate(() => globalThis.releaseReplacement(true));
+    await page.locator("#step-copy [data-confirm-image]:enabled").click();
+    await page.locator("#step-copy .next-review").waitFor();
+    await selectStep(page, "step-1");
+    await page.locator(".image-upload-message[data-state=error]").waitFor();
+    const stored = await page.evaluate(async (id) => (await import("/storage/draft-store.js")).draftStore.get(id), draftId);
+    assert.equal(stored.steps[0].screenshotId, "image-1");
+    assert.equal(stored.steps[0].imageState.status, "failed");
+    assert.equal(stored.steps[1].imageState.status, "ready");
+    assert.equal(stored.screenshots.length, 2);
+  });
+});
+
+test("a shared image can be replaced again from the copy without reselecting it", { timeout: 25_000 }, async () => {
+  await withPendingSharedReplacement(async (page, draftId) => {
+    await selectStep(page, "copy");
+    await page.getByText(/同じ画像を使う別の手順で差し替え中/).waitFor();
+    await page.evaluate(() => globalThis.releaseReplacement());
+    await page.locator("#step-copy [data-confirm-next]:enabled").waitFor();
+    const old = await readScreenshot(page, draftId);
+    const source = await readScreenshot(page, draftId, "image-2");
+    await page.locator("#step-copy .image-upload-panel input").setInputFiles({
+      name: "second.png", mimeType: "image/png", buffer: Buffer.from(source.dataUrl.split(",")[1], "base64")
+    });
+    await page.locator("#step-copy [data-confirm-next]:enabled").waitFor();
+    const replaced = await readScreenshot(page, draftId);
+    assert.ok(replaced.dataUrl !== old.dataUrl, "the file chosen on the copy must also persist");
+    assert.equal(replaced.privacyReview.reviewRequired, true);
+  });
+});
+
+test("a shared image edit cannot invalidate a pending replacement on another step", { timeout: 25_000 }, async () => {
+  await withPendingSharedReplacement(async (page, draftId) => {
+    await openImageEditor(page, "copy");
+    await page.locator('[data-editor-tool="text"]').click();
+    await dragCanvas(page, page.locator("#imageEditorCanvas"), .15, .18, .15, .18);
+    await page.locator("[data-editor-text]").fill("複製先の注釈");
+    await page.locator("[data-editor-save]").click();
+    await page.locator("#imageEditorDialog").waitFor({ state: "hidden" });
+    await page.evaluate(() => globalThis.releaseReplacement());
+    await page.locator("#step-copy [data-confirm-next]:enabled").waitFor();
+    const stored = await page.evaluate(async (id) => (await import("/storage/draft-store.js")).draftStore.get(id), draftId);
+    assert.notEqual(stored.steps[0].screenshotId, "image-1");
+    const fresh = stored.screenshots.find((entry) => entry.id === stored.steps[0].screenshotId);
+    assert.deepEqual(fresh.annotations, []);
+    const shared = stored.screenshots.find((entry) => entry.id === "image-1");
+    assert.equal(shared.annotations.some((entry) => entry.text === "複製先の注釈"), true);
+    assert.equal(shared.privacyReview.reviewRequired, true);
+  });
 });
 
 test("image upload enforces draft image count and total capacity", { timeout: 20_000 }, async () => {

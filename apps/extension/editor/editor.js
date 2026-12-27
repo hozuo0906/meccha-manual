@@ -1,5 +1,5 @@
 import { createManualPreview } from "./manual-preview.js";
-import { createStepCleanup } from "./step-cleanup.js";
+import { createStepCleanup, createDraftCopy } from "./step-cleanup.js";
 import { icon } from "./editor-icons.js";
 import { addStep, deleteStep, moveStep, updateStepInstruction } from "./draft-model.js";
 import { createImageEditor } from "./image-editor.js";
@@ -105,6 +105,15 @@ const cleanup = createStepCleanup({
     render();
     document.querySelector("#undo").focus({ preventScroll: true });
     await persist(ids.size + "件の画面を外して、この端末に保存しました。");
+  }
+});
+createDraftCopy({
+  draft, snapshot, imageStatus, screenshotFor,
+  isBusy: () => Boolean(pendingImages.size || imageDialog.open || outputGate.open || outputPreflight || officeExportInFlight || localWriteFailed),
+  async save(copy) {
+    await persistQueue;
+    if (localWriteFailed) throw new Error("SOURCE_SAVE_FAILED");
+    return draftStore.add(copy);
   }
 });
 const preview = createManualPreview({
@@ -219,6 +228,7 @@ function updateImageSummary() {
   reviewButton.hidden = unresolved.length === 0 || (unresolved.length === 1 && unresolved[0].id === selectedStepId);
   reviewButton.disabled = imageDialog.open;
   previewButton.disabled = imageDialog.open || !draft.steps.length || pendingImages.size > 0;
+  document.querySelector("#copyDraft").disabled = imageDialog.open || !draft.steps.length || pendingImages.size > 0;
   addStepButton.disabled = imageDialog.open || draft.steps.length >= 200;
   const navigation = document.querySelector("#stepNavigation");
   navigation.classList.toggle("is-editing-image", imageDialog.open);
@@ -532,6 +542,28 @@ function imageUploadError(error, replacing = false) {
   return replacing ? "画像を差し替えられませんでした。元の内容は変更されていません。もう一度お試しください。" : "画像を追加できませんでした。元の内容は変更されていません。もう一度お試しください。";
 }
 
+function hasPendingReplacement(step) {
+  return pendingImages.has(step.id) || Boolean(step.screenshotId && draft.steps.some(
+    (entry) => entry.screenshotId === step.screenshotId && pendingImages.has(entry.id)
+  ));
+}
+
+function syncImageReview(canvas) {
+  const area = canvas?.closest(".screenshot-area");
+  const guidance = area?.querySelector("[data-review-guidance]");
+  if (!guidance) return;
+  const step = draft.steps.find((entry) => entry.id === canvas.dataset.stepId);
+  if (!step) return;
+  const waiting = hasPendingReplacement(step);
+  const message = !waiting ? guidance.dataset.reviewGuidance : pendingImages.has(step.id)
+    ? "画像を差し替え中です。保存後に新しい画像を確認してください。"
+    : "同じ画像を使う別の手順で差し替え中です。完了後にこの画像を確認してください。";
+  if (guidance.textContent !== message) guidance.textContent = message;
+  for (const control of area.querySelectorAll("[data-confirm-image], [data-confirm-next]")) {
+    control.disabled = waiting || canvas.dataset.previewRendered !== "true";
+  }
+}
+
 async function drawPreview(canvas, screenshot) {
   const generation = (previewGenerations.get(canvas) || 0) + 1;
   previewGenerations.set(canvas, generation);
@@ -548,7 +580,7 @@ async function drawPreview(canvas, screenshot) {
     }
     canvas.style.visibility = "visible"; canvas.dataset.previewRendered = "true";
     canvas.setAttribute("aria-label", "記録した画面。クリックして画像を調整");
-    for (const control of canvas.closest(".screenshot-area")?.querySelectorAll("[data-confirm-image], [data-confirm-next]") || []) control.disabled = false;
+    syncImageReview(canvas);
   } catch {
     if (previewGenerations.get(canvas) !== generation || !canvas.isConnected) return;
     const step = draft.steps.find((entry) => entry.id === canvas.dataset.stepId);
@@ -589,6 +621,8 @@ async function openImageEditor(step, initialTool = "select") {
           candidateScreenshot.privacyReview = reviewAfterImageChange(candidateScreenshot.privacyReview);
           candidate.steps.filter((entry) => entry.screenshotId === candidateScreenshot.id).forEach((entry) => {
             entry.privacyReview = structuredClone(candidateScreenshot.privacyReview);
+            // A replacement on a different copy owns that step's queued version.
+            if (pendingImages.has(entry.id) || uploadFailures.has(entry.id)) return;
             entry.imageState = { ...(entry.imageState || {}), status: "protected", reason: null, attempts: entry.imageState?.attempts || 0, version: (entry.imageState?.version || 0) + 1 };
           });
         }
@@ -663,6 +697,8 @@ function renderScreenshot(step) {
       confirm.disabled = true;
       const guidance = document.createElement("span");
       guidance.textContent = keepOriginal ? "差し替え前の画像を表示中です。" : "公開できない情報が写っていないか確認してください。";
+      guidance.dataset.reviewGuidance = guidance.textContent;
+      guidance.setAttribute("role", "status");
       const actions = document.createElement("div");
       actions.className = "review-actions";
       actions.append(confirm);
@@ -693,14 +729,17 @@ function renderScreenshot(step) {
   return area;
 }
 
-function createUploadPanel(step, screenshot) {
+function createUploadPanel(renderedStep, screenshot) {
   const panel = document.createElement("div"); panel.className = screenshot ? "image-upload-panel image-replace" : "image-upload-panel";
   const hint = document.createElement("span"); hint.textContent = screenshot ? "この画像の注釈と追加の保護設定は引き継がれません。適用後は取り消せます。PNG・JPEG・WebP、10MB以下。" : "PNG・JPEG・WebP、10MB以下。追加後に画像の内容を確認してください。";
   const uploadButton = button(screenshot ? "画像を選び直す" : "画像を選ぶ", () => fileInput.click());
   const fileInput = document.createElement("input"); fileInput.type = "file"; fileInput.accept = [...ACCEPTED_IMAGE_TYPES].join(","); fileInput.tabIndex = -1; fileInput.setAttribute("aria-hidden", "true");
   const message = document.createElement("p"); message.className = "image-upload-message"; message.hidden = true; message.setAttribute("role", "status");
   fileInput.addEventListener("change", () => {
-    const file = fileInput.files?.[0]; if (!file || pendingImages.has(step.id)) return;
+    // A completed replacement on another step may have cloned the draft.
+    const step = draft.steps.find((entry) => entry.id === renderedStep.id);
+    const file = fileInput.files?.[0];
+    if (!file || !step || step.screenshotId !== renderedStep.screenshotId || pendingImages.has(step.id)) return;
     const before = snapshot(); const priorState = structuredClone(step.imageState);
     const version = (step.imageState?.version || 0) + 1;
     step.imageState = { status: "queued", reason: null, attempts: (step.imageState?.attempts || 0) + 1, version };
@@ -709,6 +748,7 @@ function createUploadPanel(step, screenshot) {
     const pending = new Promise((resolve) => { resolvePending = resolve; });
     // Register before the first asynchronous file read, not just before IDB.
     pendingImages.set(step.id, { promise: pending, version });
+    syncImageReview(detail.querySelector(".screenshot-canvas"));
     renderListOnly(); updateImageSummary();
     const stillCurrent = () => draft.steps.find((entry) => entry.id === step.id)?.imageState?.version === version;
     (async () => {
@@ -748,6 +788,9 @@ function createUploadPanel(step, screenshot) {
         resolvePending(); fileInput.value = ""; uploadButton.disabled = false;
         const current = draft.steps.find((entry) => entry.id === step.id);
         if (current && selectedStepId === step.id) { renderStepArticle(current); if (shouldRestoreFocus) detail.querySelector(succeeded ? ".image-edit-button" : ".image-upload-panel button")?.focus({ preventScroll: true }); }
+        else if (screenshot && draft.steps.some((entry) => entry.id === selectedStepId && entry.screenshotId === screenshot.id)) {
+          syncImageReview(detail.querySelector(".screenshot-canvas"));
+        }
         renderListOnly(); updateImageSummary();
         if (!localWriteFailed) {
           const processing = pendingImages.size > 0;
@@ -757,7 +800,7 @@ function createUploadPanel(step, screenshot) {
       }
     })();
   });
-  const failure = uploadFailures.get(step.id);
+  const failure = uploadFailures.get(renderedStep.id);
   if (failure) { message.hidden = false; message.dataset.state = "error"; message.textContent = failure.message; }
   panel.append(hint, uploadButton, fileInput, message); return panel;
 }
@@ -765,7 +808,7 @@ function createUploadPanel(step, screenshot) {
 async function confirmImage(step, advance = false) {
   const currentStep = draft.steps.find((entry) => entry.id === step.id);
   const shown = detail.querySelector(".screenshot-canvas");
-  if (!currentStep || pendingImages.has(currentStep.id) || currentStep.id !== selectedStepId ||
+  if (!currentStep || hasPendingReplacement(currentStep) || currentStep.id !== selectedStepId ||
       shown?.dataset.previewRendered !== "true" || shown.dataset.stepId !== currentStep.id ||
       currentStep.screenshotId !== step.screenshotId || currentStep.imageState?.version !== step.imageState?.version) return;
   remember(); const screenshot = screenshotFor(currentStep);
@@ -775,6 +818,8 @@ async function confirmImage(step, advance = false) {
   if (screenshot?.privacyReview) screenshot.privacyReview.reviewRequired = false;
   const linkedSteps = screenshot ? draft.steps.filter((entry) => entry.screenshotId === screenshot.id) : [currentStep];
   for (const linkedStep of linkedSteps) {
+    // Reviewing the shared source cannot resolve another step's failed replacement.
+    if (linkedStep.id !== currentStep.id && (uploadFailures.has(linkedStep.id) || linkedStep.imageState?.status === "failed")) continue;
     if (linkedStep.privacyReview) linkedStep.privacyReview.reviewRequired = false;
     setImageState(linkedStep, "ready");
   }

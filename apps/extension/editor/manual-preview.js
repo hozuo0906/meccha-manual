@@ -19,6 +19,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
   const handles = new WeakMap();
   let current = 0;
   let frame = 0;
+  let explicitPosition = null;
   let single = false;
   let generation = 0;
   const position = get("readerPosition");
@@ -137,13 +138,22 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     showDetail();
     const offset = body.children[index].getBoundingClientRect().top - scroll.getBoundingClientRect().top + scroll.scrollTop;
     scroll.scrollTop = single || index === 0 ? 0 : Math.max(0, offset - 16);
+    // Several short steps can share the same clamped position at the bottom.
+    // Keep the explicit choice until the reader actually moves away from it.
+    explicitPosition = single ? null : { top: scroll.scrollTop, atEnd: atEnd() };
+  }
+  function atEnd() {
+    return scroll.scrollTop > 0 && scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 2;
   }
   function trackScroll() {
     frame = 0;
     if (!dialog.open || single || !body.childElementCount) return;
+    if (explicitPosition && (Math.abs(explicitPosition.top - scroll.scrollTop) < 1 ||
+      (explicitPosition.atEnd && atEnd()))) return;
+    explicitPosition = null;
     const rect = scroll.getBoundingClientRect();
     let index = 0;
-    if (scroll.scrollTop > 0 && scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 2) {
+    if (atEnd()) {
       index = body.childElementCount - 1;
     } else {
       for (const section of body.children) {
@@ -237,7 +247,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     if (id) onEdit(id);
   });
   dialog.addEventListener("keydown", (event) => {
-    if (event.altKey || event.metaKey || event.ctrlKey || event.isComposing) return;
+    if (event.target === picker || event.altKey || event.metaKey || event.ctrlKey || event.isComposing) return;
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     event.preventDefault();
     go(current + (event.key === "ArrowLeft" ? -1 : 1));
@@ -247,6 +257,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     observer.disconnect();
     cancelAnimationFrame(frame);
     frame = 0;
+    explicitPosition = null;
     body.querySelectorAll("canvas").forEach(release);
     body.replaceChildren();
     contents.replaceChildren();

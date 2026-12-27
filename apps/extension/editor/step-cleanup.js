@@ -23,6 +23,7 @@ export function createStepCleanup({ draft, screenshotFor, imageStatus, isBusy, c
   const list = dialog.querySelector("#cleanupChoices");
   const result = dialog.querySelector("#cleanupResult");
   const apply = dialog.querySelector("#applyCleanup");
+  let keep = new Set();
   const candidates = () => intermediateScreens(draft.steps, screenshotFor, imageStatus);
   const selected = () => new Set([...list.querySelectorAll("input:checked")].map((box) => box.value));
   const update = () => {
@@ -37,6 +38,7 @@ export function createStepCleanup({ draft, screenshotFor, imageStatus, isBusy, c
     const screens = candidates();
     if (!screens.length) return;
     closePanels();
+    dialog.returnValue = "";
     list.replaceChildren();
     for (const step of screens) {
       const before = draft.steps[step.order - 2];
@@ -46,7 +48,7 @@ export function createStepCleanup({ draft, screenshotFor, imageStatus, isBusy, c
       const box = document.createElement("input");
       box.type = "checkbox";
       box.value = step.id;
-      box.checked = true;
+      box.checked = !keep.has(step.id);
       const text = document.createElement("span");
       const number = document.createElement("strong");
       number.textContent = "手順 " + step.order;
@@ -59,7 +61,8 @@ export function createStepCleanup({ draft, screenshotFor, imageStatus, isBusy, c
       view.textContent = "見る";
       view.setAttribute("aria-label", "手順" + step.order + "を編集画面で見る");
       view.addEventListener("click", () => {
-        dialog.close();
+        keep = new Set([...list.querySelectorAll("input:not(:checked)")].map((item) => item.value));
+        dialog.close("inspect");
         show(step.id);
       });
       item.append(label, view);
@@ -68,6 +71,7 @@ export function createStepCleanup({ draft, screenshotFor, imageStatus, isBusy, c
     update();
     dialog.showModal();
   });
+  dialog.addEventListener("close", () => { if (dialog.returnValue !== "inspect") keep.clear(); });
   list.addEventListener("change", update);
   apply.addEventListener("click", async () => {
     if (!dialog.open || isBusy()) return;
@@ -88,4 +92,136 @@ export function createStepCleanup({ draft, screenshotFor, imageStatus, isBusy, c
       trigger.querySelector("span").textContent = count + "件";
     }
   };
+}
+
+// The input is the same limited snapshot as undo. Keep masks, annotations
+// and review state intact, but never inherit a cloud reference or handoff.
+function copySelection(saved, displayMode, selected, title) {
+  const now = new Date().toISOString();
+  const imageIds = new Map();
+  const steps = saved.steps.filter((step) => selected.has(step.id)).map((step, index) => {
+    const copy = { ...step, id: crypto.randomUUID(), order: index + 1 };
+    if (step.screenshotId) {
+      if (!imageIds.has(step.screenshotId)) imageIds.set(step.screenshotId, crypto.randomUUID());
+      copy.screenshotId = imageIds.get(step.screenshotId);
+    }
+    return copy;
+  });
+  const screenshots = saved.screenshots.filter((image) => imageIds.has(image.id))
+    .map((image) => ({ ...image, id: imageIds.get(image.id) }));
+  if (!steps.length || steps.length !== selected.size || screenshots.length !== imageIds.size) {
+    throw new Error("DRAFT_SELECTION_CHANGED");
+  }
+  return {
+    id: crypto.randomUUID(), title, description: saved.description, displayMode,
+    createdAt: now, updatedAt: now, steps, screenshots,
+    ...(saved.branding ? { branding: saved.branding } : {}),
+    editorState: { selectedStepId: steps[0].id, zoom: 1 }
+  };
+}
+
+export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, isBusy, save }) {
+  const byId = (id) => document.getElementById(id);
+  const trigger = byId("copyDraft");
+  const dialog = byId("copyDialog");
+  const list = byId("copyChoices");
+  const form = byId("copyForm");
+  const done = byId("copyDone");
+  const name = byId("copyName");
+  const submit = byId("saveCopy");
+  const error = byId("copyError");
+  const link = byId("openCopy");
+  let saving = false;
+  const choices = () => new Set([...list.querySelectorAll("input:checked")].map((control) => control.value));
+  function update() {
+    const count = choices().size;
+    byId("copyCount").textContent = count + " / " + draft.steps.length + "手順";
+    submit.disabled = saving || !count || !name.value.trim() || Array.from(name.value.trim()).length > 64;
+  }
+  function select(which) {
+    for (const box of list.querySelectorAll("input")) box.checked = which === "all" || (which === "main" && box.dataset.main === "true");
+    update();
+  }
+  trigger.addEventListener("click", () => {
+    if (saving || dialog.open || !draft.steps.length) return;
+    trigger.closest("details").open = false;
+    form.hidden = false;
+    done.hidden = error.hidden = true;
+    link.removeAttribute("href");
+    name.value = Array.from(byId("title").value.trim() || "無題の手順書").slice(0, 60).join("") + "のコピー";
+    list.replaceChildren();
+    draft.steps.forEach((step, index) => {
+      const item = document.createElement("li");
+      const label = document.createElement("label");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.value = step.id;
+      box.checked = true;
+      box.dataset.main = String(!["scroll", "navigation"].includes(step.kind) || index === draft.steps.length - 1);
+      const caption = document.createElement("span");
+      caption.textContent = step.order + ". " + (step.instruction?.trim().split(/\r?\n/)[0] || "説明なし");
+      label.append(box, caption);
+      const state = imageStatus(step);
+      if (state !== "ready" || !screenshotFor(step)) {
+        const status = document.createElement("small");
+        status.textContent = screenshotFor(step) ? "要確認" : "画像なし";
+        label.append(status);
+      }
+      item.append(label);
+      list.append(item);
+    });
+    update();
+    dialog.setAttribute("aria-labelledby", "copyTitle");
+    dialog.showModal();
+    name.select();
+  });
+  byId("copyAll").addEventListener("click", () => select("all"));
+  byId("copyNone").addEventListener("click", () => select("none"));
+  byId("copyMain").addEventListener("click", () => select("main"));
+  list.addEventListener("change", update);
+  name.addEventListener("input", update);
+  byId("cancelCopy").addEventListener("click", () => dialog.close());
+  byId("closeCopy").addEventListener("click", () => dialog.close());
+  link.addEventListener("click", () => dialog.close());
+  dialog.addEventListener("cancel", (event) => { if (saving) event.preventDefault(); });
+  dialog.addEventListener("close", () => {
+    list.replaceChildren();
+    document.querySelector(".description-details summary")?.focus({ preventScroll: true });
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!dialog.open || saving || form.hidden || submit.disabled) return;
+    if (isBusy()) {
+      error.textContent = "元の下書きの保存を確認してから、もう一度お試しください。";
+      error.hidden = false;
+      return;
+    }
+    const ids = choices();
+    const controls = [...form.elements];
+    saving = true;
+    error.hidden = true;
+    for (const control of controls) control.disabled = true;
+    submit.textContent = "複製中…";
+    try {
+      const copy = copySelection(snapshot(), draft.displayMode, ids, name.value.trim());
+      await save(copy);
+      byId("copySummary").textContent = copy.title + "（" + copy.steps.length + "手順）";
+      form.hidden = true;
+      done.hidden = false;
+      dialog.setAttribute("aria-labelledby", "copyDoneTitle");
+      link.href = "editor.html#" + copy.id;
+      link.focus();
+    } catch (failure) {
+      error.textContent = failure?.message === "DRAFT_SELECTION_CHANGED"
+        ? "手順か画像が見つかりません。元の手順書を確認し、もう一度選んでください。"
+        : "複製できませんでした。元の手順書は残っています。端末の空き容量を確認して再試行してください。";
+      error.hidden = false;
+    } finally {
+      saving = false;
+      for (const control of controls) control.disabled = false;
+      submit.textContent = "複製する";
+      update();
+      if (!error.hidden) submit.focus();
+    }
+  });
 }
