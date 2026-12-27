@@ -610,6 +610,29 @@ function showDraftError(button, message) {
   draftOpenError.hidden = false;
 }
 
+// Holding Enter must not activate the newly focused shortcut or reopen a tab.
+for (const control of [finish, openRecording, drafts]) {
+  control.addEventListener("keydown", event => {
+    if (event.key === "Enter" && event.repeat && !event.isComposing) event.preventDefault();
+  });
+}
+
+// Only track the active retry. Keep the button and the explanation together
+// below the search bar, which can wrap or become sticky after a resize.
+function keepDraftRetryVisible() {
+  if (draftOpenError.hidden) return;
+  if (document.activeElement === draftOpenError) draftOpenError.scrollIntoView({ block: "nearest" });
+  if (!failedDraftButton || document.activeElement !== failedDraftButton) return;
+  const toolbar = draftSection.querySelector(".draft-toolbar");
+  const inset = getComputedStyle(toolbar).position === "sticky" ? toolbar.offsetHeight : 0;
+  const top = failedDraftButton.getBoundingClientRect().top;
+  const bottom = draftOpenError.getBoundingClientRect().bottom;
+  if (top < inset + 8 || bottom > window.innerHeight - 8) {
+    window.scrollBy({ top: Math.min(top - inset - 8, (top + bottom - inset - window.innerHeight) / 2) });
+  }
+}
+window.addEventListener("resize", keepDraftRetryVisible);
+
 function createDraftCard(id) {
   const card = document.createElement("article");
   card.className = "draft-card";
@@ -631,7 +654,10 @@ function createDraftCard(id) {
 
 function renderDrafts(items = []) {
   const previous = new Map([...drafts.children].map(card => [card.dataset.draftId, card]));
-  const focused = document.activeElement?.dataset?.draftId ? document.activeElement : null;
+  // While a button is busy it may still be active in Chromium. Let withError
+  // finish the retry, never move Enter to the next draft if this one disappears.
+  const active = document.activeElement;
+  const focused = active?.dataset?.draftId && !active.disabled ? active : null;
   const toolbarBottom = Math.max(0, draftFinder.getBoundingClientRect().bottom);
   const anchor = focused || (window.scrollY > 0 ? [...previous.values()].find(card => {
     const bounds = card.getBoundingClientRect();
@@ -1057,7 +1083,7 @@ async function withError(action, fallback, button, pendingLabel) {
       if (!liveSection.hidden) liveSection.focus();
       else if (button.getClientRects().length) {
         button.focus({ preventScroll: true });
-        if (failedDraftButton === button) button.scrollIntoView({ block: "center" });
+        keepDraftRetryVisible();
       } else if (!draftOpenError.hidden) draftOpenError.focus();
     } else if (hadFocus && focusUnclaimed && button === openRecording && statusOverride) {
       status.focus?.();

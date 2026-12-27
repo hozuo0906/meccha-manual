@@ -89,7 +89,7 @@ async function withBusy(button, label, action) {
         if (openDraft.disabled) draftOpenError.focus();
         else {
           openDraft.focus();
-          if (!draftOpenError.hidden) draftOpenError.scrollIntoView({ block: "nearest" });
+          keepDraftRetryVisible();
         }
       } else if (status.textContent.includes("編集画面を開けません")) status.focus?.();
       else if (!button.hidden && !button.disabled && button.getClientRects?.().length) button.focus({ preventScroll: true });
@@ -193,6 +193,25 @@ async function showFinishFailureOutcome() {
   status.setAttribute?.("data-tone", "error");
   status.textContent = finishFailureMessage(current, statusAvailable, draftsState);
 }
+
+// Holding Enter must not activate the newly focused shortcut or reopen a tab.
+for (const control of [finish, openRecording, openDraft]) {
+  control.addEventListener("keydown", event => {
+    if (event.key === "Enter" && event.repeat && !event.isComposing) event.preventDefault();
+  });
+}
+
+// A disabled button can retain focus until layout. focus() alone may leave
+// the button below the newly inserted message, especially after resizing.
+function keepDraftRetryVisible() {
+  if (draftOpenError.hidden) return;
+  if (document.activeElement === draftOpenError) draftOpenError.scrollIntoView({ block: "nearest" });
+  if (document.activeElement !== openDraft || openDraft.disabled) return;
+  if (recentDraft.getBoundingClientRect().top < 8 || openDraft.getBoundingClientRect().bottom > window.innerHeight - 8) {
+    openDraft.scrollIntoView({ block: "end" });
+  }
+}
+globalThis.addEventListener?.("resize", keepDraftRetryVisible);
 
 function clearDraftError() {
   draftOpenError.hidden = true;

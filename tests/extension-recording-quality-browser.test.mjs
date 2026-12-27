@@ -148,8 +148,16 @@ for (const surface of ["popup", "sidepanel"]) {
         id: "other-" + i, title: "経費申請の確認 " + i, steps: [{}], updatedAt: "2026-12-01T00:00:00Z"
       }));
     });
-    await page.locator("#finish").press("Enter");
-    await latest.waitFor();
+    await page.waitForSelector("#finish:enabled");
+    await page.locator("#finish").focus();
+    await page.keyboard.down("Enter");
+    await page.waitForSelector("#openRecording:enabled:focus");
+    async function releaseHeldEnter() {
+      await page.keyboard.down("Enter"); // key repeat while the original press is still held
+      await page.keyboard.up("Enter");
+    }
+    await releaseHeldEnter();
+    assert.deepEqual(await page.evaluate(() => fixture.openedIds), ["synthetic-draft"]);
     async function selectOther() {
       await page.locator("#jumpDrafts").click();
       if (surface === "popup") {
@@ -161,25 +169,41 @@ for (const surface of ["popup", "sidepanel"]) {
       await listAction.focus();
     }
     await selectOther();
-    await page.evaluate(() => { fixture.tabsUnavailable = true; });
-    await page.keyboard.press("Enter");
+    await page.evaluate(() => {
+      fixture.tabsUnavailable = true;
+      fixture.attempted = [];
+      fixture.beforeOpen = id => fixture.attempted.push(id);
+    });
+    await page.keyboard.down("Enter");
     await page.waitForFunction(() => !document.querySelector("#jumpDrafts").disabled &&
       (document.activeElement?.id === "status" || document.querySelector("#draftOpenError:not([hidden])")));
     assert.ok(await listAction.evaluate(button => button === document.activeElement), "retry must stay with the failed choice, not the recent recording");
+    await releaseHeldEnter();
+    assert.deepEqual(await page.evaluate(() => fixture.attempted), ["other-3"]);
     assert.match(await notice.innerText(), /開けません/);
     assert.equal(await listAction.getAttribute("aria-describedby"), "draftOpenError");
-    for (const [width, height] of [[280, 360], [320, 480]]) {
-      await page.setViewportSize({ width, height });
+    async function checkRetry() {
       await checkLayout(page);
+      assert.ok(await listAction.evaluate(button => document.activeElement === button));
       for (const el of [notice, listAction]) assert.ok(await el.evaluate(node => {
         const rect = node.getBoundingClientRect();
         return rect.top >= 0 && rect.bottom <= innerHeight && node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
       }), "the retry and its explanation stay in view");
     }
+    await checkRetry();
+    await page.setViewportSize({ width: 320, height: 480 });
+    await checkRetry();
+    for (const [width, height] of [[280, 320], [390, 720], [480, 280], [320, 480]]) {
+      await page.setViewportSize({ width, height });
+      // Check the first frame after the resize event, without a settling delay.
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve())));
+      await checkRetry();
+    }
     await page.screenshot({ path: resolve(evidence, `${surface}-list-retry.png`) });
     await page.evaluate(() => { fixture.tabsUnavailable = false; });
-    await page.keyboard.press("Enter");
+    await page.keyboard.down("Enter");
     await page.waitForFunction(() => fixture.editorOpens === 2 && !document.querySelector("#openRecording").disabled);
+    await releaseHeldEnter();
     assert.deepEqual(await page.evaluate(() => fixture.openedIds), ["synthetic-draft", "other-3"]);
     assert.equal(await notice.isVisible(), false);
     await latest.press("Enter");
@@ -509,6 +533,60 @@ for (const surface of ["popup", "sidepanel"]) {
     await page.close();
   }));
 }
+
+test("sidepanel never redirects a failed choice to the next draft, even on an immediate failure", { timeout: 30_000 }, async () => withBrowser(async (browser, base) => {
+  const page = await browser.newPage({ viewport: { width: 280, height: 360 }, reducedMotion: "reduce" });
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const chosen = page.locator('#drafts button[data-draft-id="chosen"]');
+  const notice = page.locator("#draftOpenError");
+  // Short lists lack a search field. Losing focus to the first remaining
+  // button can otherwise make the user's next Enter open a different draft.
+  for (const count of [2, 3, 4, 7]) {
+    await page.goto(base + "/sidepanel/sidepanel.html?scenario=review");
+    await page.evaluate(count => {
+      fixture.otherDrafts = Array.from({ length: count - 1 }, (_, i) => ({
+        id: i ? "other-" + i : "chosen", title: "経費申請の確認 " + i, steps: [{}]
+      }));
+    }, count);
+    await page.locator("#finish").press("Enter");
+    await page.waitForSelector("#openRecording:enabled");
+    await page.locator("#jumpDrafts").click();
+    await chosen.focus();
+    await page.evaluate(pause => {
+      fixture.tabsUnavailable = true;
+      fixture.beforeOpen = id => { fixture.drafts = fixture.drafts.filter(item => item.id !== id); };
+      if (pause) {
+        const open = chrome.tabs.create;
+        chrome.tabs.create = async options => {
+          await new Promise(resolve => { fixture.continueOpen = resolve; });
+          return open(options);
+        };
+      }
+    }, count === 7);
+    await page.keyboard.press("Enter");
+    if (count === 7) {
+      await page.waitForFunction(() => !!fixture.continueOpen);
+      await page.locator("#draftSearch").fill("経費申請 ２");
+      await page.evaluate(() => fixture.continueOpen());
+    }
+    await notice.waitFor();
+    assert.match(await notice.innerText(), /一覧にありません/);
+    await page.evaluate(() => { fixture.tabsUnavailable = false; fixture.beforeOpen = null; });
+    if (count === 7) {
+      assert.equal(await page.evaluate(() => document.activeElement.id), "draftSearch");
+      assert.equal(await page.locator("#draftSearch").inputValue(), "経費申請 ２");
+    } else {
+      assert.ok(await notice.evaluate(node => {
+        const rect = node.getBoundingClientRect();
+        return document.activeElement === node && rect.top >= 0 && rect.bottom <= innerHeight;
+      }), "a vanished draft leaves visible, non-actionable feedback");
+      await page.keyboard.press("Enter");
+    }
+    assert.deepEqual(await page.evaluate(() => fixture.openedIds), ["synthetic-draft"]);
+  }
+  assert.deepEqual(errors, []);
+}));
 
 test("sidepanel distinguishes saved raw images from reviewed images and aligns the recorded click", { timeout: 30_000 }, async () => withBrowser(async (browser, base) => {
   const page = await browser.newPage({ viewport: { width: 360, height: 720 }, reducedMotion: "reduce" });

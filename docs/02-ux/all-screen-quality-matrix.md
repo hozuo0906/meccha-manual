@@ -6,7 +6,7 @@ Status: Accepted
 
 | 画面 | 失敗・復帰を含む確認 | 対応試験 |
 |---|---|---|
-| 記録と下書き | 0件、4件以上、変換途中、検索0件、過去手順を読んでいる間の新着、画像読込失敗の保持、終了時の下書き ID 照合、別の下書きの開き直しと消失 | extension-sidepanel-browser、extension-recording-quality-browser、extension-release-blockers |
+| 記録と下書き | 0件、4件以上、変換途中、検索0件、過去手順を読んでいる間の新着、画像読込失敗の保持、終了時の下書き ID 照合、別の下書きの開き直し、画面回転後の再試行、消失時と Enter 長押し時の誤操作防止、待機中の検索入力 | extension-sidepanel-browser、extension-recording-quality-browser、extension-release-blockers |
 | 拡張編集 | 全角入力、複数語、空の検索結果、200手順、画像変更直後の文と順序、高さの低い画面での画像と確認欄、二重押下とキー長押し、拡大の戻り先、動き軽減・強制配色 | extension-editor-browser |
 | Web 一覧・編集 | 更新順とタイトル順、絞り込み、手順切替、未保存の入力、未保存から PDF への復帰、競合と失敗、狭い幅の操作、読み取り専用とサンプルの出力制限 | cloud-manual-uiux-browser、sample-manual-import-browser、manual-sample-browser |
 | 読者 | 同一手順の複数の枠、長い説明、最後の未操作表示、再開、回転と拡大、失敗した画像への移動と再読込、共有の拒否 | extension-reader-ux-browser、share-viewer-browser |
@@ -26,7 +26,7 @@ PR #280の品質fixtureを、無加工画像・利用者確認（ADR-0040）と�
 | popup / sidepanel | idle/recording/paused/finish_failed/reinjection_failed/cancel_failed/restore、busy・連打・44px・focus、状態/一覧/画像読込失敗、編集を開けない場合の下書き復旧 | extension-recording-quality-browser、extension-sidepanel-browser |
 | 記録一覧 | 実scroll領域の末尾追従、過去手順閲覧中のanchor保持、画像読込失敗表示 | extension-recording-quality-browser、extension-sidepanel-browser |
 | 端末editor | 17/20復帰、目次だけのscroll、短い画面、保存失敗・retry、下書き欠落/読込障害、原本を空データで置換しない | extension-editor-browser |
-| cloud一覧 / editor | 初回loading/error/retry、再失敗後の再試行ボタンへのfocus復帰（待機中に別要素へ移動したfocusは維持）、空/検索0件、閲覧専用、画像編集・拡大・keyboard・選択rail・狭幅 | cloud-manual-ui-browser、cloud-manual-uiux-browser、cloud-manual-tools-browser、all-screen-quality-browser |
+| cloud一覧 / editor | 初回loading/error/retry、再失敗後の再試行ボタンへのfocus復帰（待機中に別要素へ移動したfocusは維持）、空/検索0件、閲覧専用、画像編集・黒塗り後の PNG の不透明度・拡大・keyboard・選択rail・狭幅 | cloud-manual-ui-browser、cloud-manual-uiux-browser、cloud-manual-tools-browser、all-screen-quality-browser |
 | サンプルeditor（段階B） | 認証不要・6手順／3同梱画像・サンプル・保存不可／離脱時消失の明示、文章編集・手順追加（200件）／削除／並べ替え・undo／redo・破棄確認付きfixture読み直し、保存登録案内・共有／出力／画像編集／branding禁止・API read／write 0回、1366/1024/390px、keyboard編集・画像拡大とEscape復帰 | manual-sample.test、manual-sample-browser |
 | 製品認証 / 保存復帰 | provider表示、ChatGPT既定OFF、login・loading/error、handoff期限切れの原本復旧、設定利用不能の再確認 | all-screen-quality-browser、product-auth-browser、onboarding-ui-browser |
 | Teamメンバー管理（DEC-114） | ownerだけの移管ボタン、対象・自身admin降格のconfirm／取消、保存中の排他、成功後の一覧再取得と旧ownerのボタン消去、結果不明時の自動再送禁止 | app-auth、product-auth-browser、m3-http-d1、d1-workspace、d1-binding |

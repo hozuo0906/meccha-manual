@@ -162,7 +162,7 @@ label { display: block; margin-bottom: 8px; font-size: .875rem; font-weight: 700
 .draft-card button:hover { text-decoration: underline; text-underline-offset: 3px; }
 .draft-open-error { position: relative; margin-top: 8px; padding: 8px 10px; border-radius: 6px; color: #903324; background: #fff1ee; font-size: .875rem; scroll-margin-block: 8px; }
 .draft-card .draft-open-error { grid-column: 1 / -1; margin-top: 0; color: #903324; font-size: .875rem; }
-.draft-card button[aria-describedby="draftOpenError"] { background: var(--teal); color: white; }
+.draft-card button[aria-describedby="draftOpenError"] { align-self: end; background: var(--teal); color: white; }
 .local-note { font-size: .75rem; margin-top: 10px; }
 
 /* The live summary remains above a single, independently scrollable timeline. */
