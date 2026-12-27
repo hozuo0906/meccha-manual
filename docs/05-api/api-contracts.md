@@ -4,7 +4,11 @@ Status: Accepted
 
 ## 拡張内の操作記録・画像確認（DEC-119）
 
-記録用の内部メッセージ、遷移前の画像の有効範囲、操作文と画像の違い、記録終了後の確認は[操作記録と編集の契約](extension-recording-and-review.md)に従う。HTTP の新規経路や Product Event は追加しない。クラウド移行と認証の契約は[ゲストオンボーディング](guest-onboarding-and-claim-api.md)を維持する。
+記録用の内部メッセージ、遷移前の画像の有効範囲、操作文と画像の違い、記録終了後の確認は[操作記録と編集の契約](extension-recording-and-review.md)に従う。HTTP の新規経路や Product Event は追加しない。クラウド移行と認証の契約は[ゲストオンボーディング](guest-onboarding-and-claim-api.md)に従う。
+
+## 保存先と出力の再開（DEC-120）
+
+新規保存時に確認した個人ワークスペースをサーバーで照合する。既存の保存結果を確認するだけの経路では本文や画像を再送しない。PDF は認証済みの既存 API で同じ保存結果と版を取得し、Web 上の印刷プレビューへ戻る。ブラウザの印刷画面でファイルの保存を確定する。
 
 ## 登録後サンプル投入とD1アーカイブ（段階D、DEC-115）
 
@@ -141,7 +145,7 @@ Status: Accepted
 |---|---|
 | `GET /health/config` | Cloudflare Access / D1 API移行契約。`service_token` actorだけを許可し、Access JWTなし・不正・`access_user` actorを拒否する。業務データやsecret値を返さない |
 | `POST /api/onboarding/bootstrap` | [Guest onboarding / claim API](guest-onboarding-and-claim-api.md)。検証済みhuman actorだけがPersonal Workspaceを冪等に準備する |
-| `POST /api/onboarding/claim-intents` | [Guest onboarding / claim API](guest-onboarding-and-claim-api.md)。bootstrap済みactor／Personal Workspaceへ短命intentを固定する |
+| `POST /api/onboarding/claim-intents` | [Guest onboarding / claim API](guest-onboarding-and-claim-api.md)。新規は確認した `expectedWorkspaceId` が必須。本人の有効な個人ワークスペースに固定し、更新時は既存の `target.workspaceId` に固定する |
 | `PUT /api/onboarding/claim-intents/{claimIntentId}/assets/{assetSlot}` | [Guest onboarding / claim API](guest-onboarding-and-claim-api.md)。same-origin authenticated binary PUTでbounded screenshotをstagingする |
 | `POST /api/onboarding/claims/{claimIntentId}` | [Guest onboarding / claim API](guest-onboarding-and-claim-api.md)。staged asset manifestを再検証してguest draftを冪等にclaimする |
 | Chrome Extension editorのOffice出力 | [端末Office出力契約](manual-local-office-export-api.md)。APIへ送信せず、`buildDocx`／`buildPptx`の`Uint8Array`を端末downloadする |

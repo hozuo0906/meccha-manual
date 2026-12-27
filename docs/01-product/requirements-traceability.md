@@ -10,6 +10,7 @@ Status: Accepted
 | FR-004、005、009、022、NFR-004、ADR-0040 | 手順の整理・取消・選択複製、画像の確認と欠落時の扱い、切り抜き、端末プレビュー、タブ間の競合からの保護。[UX原則](../02-ux/experience-principles.md) | extension-editor-browser、extension-sidepanel-browser、annotation-redaction-export |
 | FR-001、004、012～014、022、ADR-0032 | [導入案内](../02-ux/onboarding.md)、権限に応じた編集、共有先の閲覧、印刷時の画像エラー | product-auth-browser、cloud-manual-ui-browser、cloud-manual-uiux-browser、cloud-manual-tools-browser、share-viewer-browser、all-screen-quality-browser |
 | FR-024、ADR-0040 | [Word・PowerPoint 出力](../05-api/manual-local-office-export-api.md)の文と画像の配置 | office-export、extension-office-export-browser、cloud-office-export-browser、extension-cloud-save-runtime-browser、office-auth-runtime-browser |
+| FR-002～005、012、014、024、MVP-AC-007、013、019、ADR-0032、0038、0040、DEC-120 | [確認した保存先への固定、前回結果の照会、PDF 印刷への復帰](../05-api/guest-onboarding-and-claim-api.md) | cloud-manual-c、extension-cloud-claim、onboarding-ui-browser、onboarding-share-browser、extension-cloud-save-runtime-browser、office-auth-runtime-browser |
 
 テスト名は `tests/` からの相対名で末尾の `.test.mjs` を省略。[実施範囲と限界](../09-delivery/brave-recording-2026-12-27.md)も参照する。
 
@@ -91,7 +92,7 @@ Chrome拡張first、guest-first onboarding、PC/スマホ/タブレットrespons
 | FR-011 | Chrome Extension editor | local draft generator / claim | guest local draft, manual_revisions after claim | ADR-0009, ADR-0031, ADR-0032, ADR-0035, ADR-0036, ADR-0038 | MVP-AC-005, 006, 010、`tests/extension-editor-browser.test.mjs`、`tests/extension-image-annotations.test.mjs`、`tests/extension-release-blockers.test.mjs`の終了結果不明・復元優先案内、保存成功後の編集画面／下書き一覧二重障害からの再表示案内、ブランド／保存状態／reduced-motion確認 | Extension MVP / EPIC-05/06 |
 | FR-012 | Output gate / Share | `POST/GET/DELETE /api/workspaces/{workspaceId}/manuals/{manualId}/share-links` after auth+claim; explicit expiry/passcode and immutable snapshot CAS | `share_links`, `share_grants`, published `manual_revisions` | ADR-0005, ADR-0008, ADR-0028, ADR-0034 | MVP-AC-012, AC-030, AC-031, `tests/share-link-backend.test.mjs` | MVP / EPIC-08 |
 | FR-013 | Public share viewer / 20手順の位置復帰・前後移動・画像拡大 | `POST /s/api/resolve`, `POST /s/api/content`, `GET /s/api/assets/{assetId}` under narrow `/s/` prefix; visibility/pageshowで再検証、再読込は元リンクから再認証 | `share_links`, `share_grants`, private R2 proxy; opaque published step UUIDと手順indexのみ端末へ保持 | ADR-0005, ADR-0006, ADR-0008, ADR-0034 | AC-030, AC-031, `tests/share-link-backend.test.mjs`, `tests/share-viewer-browser.test.mjs`（mock API、実認可とは別） | MVP / EPIC-08 |
-| FR-014 | Output gate / PDF | PDF export API after auth+claim | exports / entitlements when enabled | ADR-0032, ADR-0033 | MVP-AC-007, 013, 019、PDF export tests | MVP / EPIC-08 |
+| FR-014 | 出力前の確認、PDF・印刷プレビュー | 認証後の claim と確定結果の再取得、同じ版の画像を描画してブラウザの印刷画面へ | 既存の claim、手順書、画像。共有やサーバー側の PDF 保存を伴わない | ADR-0032、ADR-0033、DEC-120 | MVP-AC-007、013、019、office-auth-runtime-browser、onboarding-share-browser | MVP / EPIC-08 |
 | FR-015 | Guide Me | replay APIs | - | - | AC-040 | DEFERRED / EPIC-08 |
 | FR-016 | Chrome Extension mode selector | local responsive window control | local capture mode only | ADR-0031 | MVP-AC-003, 015 | MVP / Extension MVP |
 | FR-017 | Analytics | product/share event APIs | product events / share analytics | ADR-0030 | `docs/05-api/product-events.md`, MVP-AC-017, 018 | NEXT / EPIC-11 |

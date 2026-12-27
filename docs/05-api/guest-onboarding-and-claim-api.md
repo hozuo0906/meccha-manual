@@ -58,7 +58,7 @@ extensionはsender origin、handoffId、完了対象local draftを再検証し�
 
 ### handoff準備完了通知
 
-拡張機能は保存先準備画面をinactive tabで開く。fragmentには必須の`handoff`、`extensionId`、`launchId`を置き、選択した`action`（share時）と、結果回収時だけ必要な`operationId`、`claimIntentId`、`draftFingerprint`を追加する。本文、画像、credential、共有tokenはfragmentへ入れない。ページの準備が完了したら、Web pageは`handoff.page-ready`を送信する。拡張側はsender originと`/onboarding/continue`、top-level frame、sender tab ID、launchId、output action、保存済みdraft fingerprintの存在・64桁hex形式、TTL、自動activate期限を検証し、backgroundはpageReadyAtだけをready recordへ記録する。現activeなeditorがrun／launch／tab／期限を再検証し、同じWeb Lock内で一度だけ対象tabをactivateしてactivatedAtを保存する。tabs.update開始後のactivating中は取消・Esc・新しいhandoff開始を受け付けず、失敗時だけpreparedへ戻して再試行する。handoff作成時のdraft fingerprint照合と、claim本体で行うrequest fingerprint検証は別の境界として扱う。launch／tab／準備状態はlaunchごとのready recordへclaim metadataとは別に保存し、claimのoperationやintentを上書きしない。ready recordの検証と更新はhandoff単位のWeb Lockで直列化し、自動activateは8秒以内の一度だけに限定する。古いlaunchId、別tab、別origin、期限切れ、保存済みdraft fingerprintの不在または形式不正、利用者が閉じたattemptは副作用なしで拒否する。Accessログイン画面などでpage-readyを受信できない場合、拡張機能はtimeout後に自動activateを許可せず、利用者の明示操作で対象tabを表示する。cancelまたは準備失敗時は、自分が作成した未遷移のblank tab（URLとpending URLが既知のblank）のみ閉じ、利用者が別ページへ移動したtab、URL不明のtab、準備済みまたは既存回収のtabは保持する。page-ready messageには本文、画像、credential、共有tokenを含めず、拡張機能はそれらをログへ記録しない。
+拡張機能は保存先準備画面をinactive tabで開く。fragmentには必須の`handoff`、`extensionId`、`launchId`を置き、選択した`action`（共有、PDF または Office。Office では `officeFormat` も必須）と、結果回収時だけ必要な`operationId`、`claimIntentId`、`draftFingerprint`を追加する。結果照会専用の場合に限り `resultOnly=1` を付ける。本文、画像、credential、共有tokenはfragmentへ入れない。ページの準備が完了したら、Web pageは`handoff.page-ready`を送信する。拡張側はsender originと`/onboarding/continue`、top-level frame、sender tab ID、launchId、output action、保存済みdraft fingerprintの存在・64桁hex形式、TTL、自動activate期限を検証し、backgroundはpageReadyAtだけをready recordへ記録する。現activeなeditorがrun／launch／tab／期限を再検証し、同じWeb Lock内で一度だけ対象tabをactivateしてactivatedAtを保存する。tabs.update開始後のactivating中は取消・Esc・新しいhandoff開始を受け付けず、失敗時だけpreparedへ戻して再試行する。handoff作成時のdraft fingerprint照合と、claim本体で行うrequest fingerprint検証は別の境界として扱う。launch／tab／準備状態はlaunchごとのready recordへclaim metadataとは別に保存し、claimのoperationやintentを上書きしない。ready recordの検証と更新はhandoff単位のWeb Lockで直列化し、自動activateは8秒以内の一度だけに限定する。古いlaunchId、別tab、別origin、期限切れ、保存済みdraft fingerprintの不在または形式不正、利用者が閉じたattemptは副作用なしで拒否する。Accessログイン画面などでpage-readyを受信できない場合、拡張機能はtimeout後に自動activateを許可せず、利用者の明示操作で対象tabを表示する。cancelまたは準備失敗時は、自分が作成した未遷移のblank tab（URLとpending URLが既知のblank）のみ閉じ、利用者が別ページへ移動したtab、URL不明のtab、準備済みまたは既存回収のtabは保持する。page-ready messageには本文、画像、credential、共有tokenを含めず、拡張機能はそれらをログへ記録しない。
 
 ## 1. Self-service bootstrap
 
@@ -145,13 +145,18 @@ request:
 ```json
 {
   "operationId": "opaque-random-id",
-  "assetCount": 5
+  "assetCount": 5,
+  "expectedWorkspaceId": "11111111-1111-4111-8111-111111111111"
 }
 ```
 
 manual本文、画像、対象URLをintent作成時に送らない。
 
 serverは短命なclaim intentを発行し、認証済みactorとworkspaceへ固定する。
+
+新規保存時は `bootstrap` で確認した本人の個人ワークスペースの UUID を `expectedWorkspaceId` として送る。これは認可を付与する値ではない。Worker と D1 で、現在の主体が作成した有効な個人ワークスペース、本人の有効な owner membership、identity、操作の一致を検証する。初回、同一操作の再送、同時作成の再読込に適用する。未指定や不正な型・形式は 400、別アカウントや別の保存先は 403 で止める。画像と本文は送信しない。
+
+既存手順書の更新では `target` の `workspaceId`、`manualId`、`revisionId`、`expectedUpdatedAt` を使う。別途 `expectedWorkspaceId` があれば一致を求める。確認前後で新規と更新が変わった場合や更新先の識別子・版が変わった場合は送信を止める。既存の権限確認と競合検出を維持する。
 
 response:
 
@@ -227,9 +232,9 @@ claim requestでは画像byteを再送せず、staged reference manifestだけ�
 - 同じactor、workspace、claimIntentId、operationId、request fingerprint、asset slotのretryは同じobject keyを使う。別keyへ再uploadしてmanualやassetを二重生成しない。
 - R2 put前にD1が同じ固定identityの`reserved`行をatomicに確保し、100MiB上限を予約へ適用する。再upload前にD1のclaim/asset記録を照合する。R2 put成功後に`staged`へ遷移し、R2 putまたはHEADの結果が不明な場合は予約を保持して、同じkey／digest／固定metadataのretryでreconcileする。mismatchはfail closedにして上書きしない。
 - finalize結果が不明な場合は、同じ認証主体が`GET /api/onboarding/claims/{claimIntentId}?operationId=...`で`pending`、`expired`、`completed`（completed時は同じ`manualId`）を照会できる。queryは`operationId`だけを受け付け、他workspace／actor／operationはfail closedする。`completed`は元TTL経過後も保存済み結果だけを返し、新しいwriteを行わない。
-- finalize POSTの直前に、拡張機能は`handoff.finalize-pending` external messageで同じ`handoffId`に`operationId`、`claimIntentId`、draft fingerprintを保存する。これは既存finalizeの結果回収identityであり、期限後のprepare、asset upload、claim-intent作成、finalize再送を許可する権限ではない。拡張機能の保存状態が`finalize-pending`のhandoffだけが、期限後にGETで`completed`を照合し、同じ`manualId`の`handoff.completed`を送信できる。
+- finalize POSTの直前に、拡張機能は`handoff.finalize-pending` external messageで同じ`handoffId`に`operationId`、`claimIntentId`、draft fingerprintを保存する。これは既存finalizeの結果回収identityであり、期限後のprepare、asset upload、claim-intent作成、finalize再送を許可する権限ではない。拡張機能の保存状態が`finalize-pending` または `completion-pending` の handoffが、期限後にGETで`completed`を照合し、同じ`manualId`の`handoff.completed`を送信できる。
 - `handoff.completed`の原本削除契約はADR-0038で更新した。完了identityを`completion-pending`へ先に耐久保存し、local原本を保持したまま確定cloudRefを付与する。転送中の編集と選択を保持し、次の保存は同じmanualの期待revisionをtargetに指定する。metadata保存やIndexedDBの技術障害では既存の未確定状態を維持し、同じidentityで再試行する。詳細は`unified-editor-storage-api.md`を参照する。
-- `handoff.recovery`は副作用のない照会で、拡張機能は`status`、`operationId`、`claimIntentId`、`draftFingerprint`、元の`expiresAt`、完了済みの場合だけ`manualId`を返す。Webは再訪時刻でTTLを延長せず、返された元の`expiresAt`を期限判定の正本として扱う。通信失敗、不正な応答、未知statusは結果不明として停止し、明示的な`RECOVERY_NOT_FOUND`だけを元のoperationの通常flowへ戻る根拠とする。期限切れoperationのidentityは再発行しない。
+- `handoff.recovery`は副作用のない照会で、拡張機能は`status`、`operationId`、`claimIntentId`、`draftFingerprint`、元の`expiresAt`、完了済みの場合だけ`manualId`を返す。Webは再訪時刻でTTLを延長せず、返された元の`expiresAt`を期限判定の正本として扱う。通信失敗、不正な応答、未知statusは結果不明として停止し、通常の保存では明示的な`RECOVERY_NOT_FOUND`だけを元のoperationの通常flowへ戻る根拠とする。結果照会専用の起動では通常の保存に移らない。期限切れoperationのidentityは再発行しない。
 - 初回のbootstrap、claim intent作成、asset PUTより前に、Webは`handoff.begin` external messageを一度送信する。拡張機能はhandoffごとに`chrome.storage.local`のoperation identityを排他的に確定し、既存identityの再訪では同じ`operationId`と元の`expiresAt`をread-onlyで返す。同じhandoffを複数タブで開始した場合も、全てのcloud writeはこのcanonical operationIdを使い、期限後に新しいidentityを発行しない。
 - D1のcompleted claimは確定済みmanualIdと全asset slot／digest／object keyを対応づける。completed再送はその同じmanualIdとasset集合を返し、新しいmanual、assetまたはobject keyを作らない。
 - incomplete claimの予約・staged objectの自動cleanupはC sliceの対象外とする。R2 putまたはHEADの結果不明時は予約を保持し、遅延したputが容量制限を越えないようにする。
@@ -238,7 +243,7 @@ claim requestでは画像byteを再送せず、staged reference manifestだけ�
 
 再送復旧を壊さないため、検証順序を固定する。
 
-1. 現在のAccess actorとworkspaceを認証・認可する。
+1. 現在のAccess actorとworkspaceを認証・認可する。 本文を読む前に対象 intent を認可し、本文読込中の権限変更に備えて読込後にも照合する。完了済みの再送にも適用する。
 2. claimIntentIdに既存の`completed`結果があるか確認する。
 3. `completed`で、同一actor + workspace + claimIntentId + operationId + request fingerprintなら、intentが消費済みまたは元TTL経過後でも保存済みの同じ`manualId`を200で返す。新しいwriteを行わない。
 4. `completed`だがoperationIdまたはfingerprintが異なる場合は409で拒否する。
@@ -276,11 +281,27 @@ bootstrap + claim成功後にWebアプリ側または拡張機能側で同じact
 
 `share` はADR-0008の期限・パスコード・権限範囲を必須とする。
 
+### PDF の再開（DEC-120）
+
+- `export_pdf` では実行 action と利用者が選んだ action が同一で、Office 形式を持たず、拡張 ID・起動 ID・送信元タブが一致する場合にだけ進める。画像確認、認証、保存先準備、本文の確認、保存完了の拡張への通知が先に必要。
+- 保存直前にタブの `sessionStorage` の既存操作へ、各手順の画像有無を表す `pdfImageMap`（0/1 の文字列、1～200桁）、ブランディング指定時は `pdfLogoId`（UUID または null）だけを追加する。完了通知の成功後に限り `pdfRequestedAt`（ミリ秒）を記録し、`/manuals#export_pdf` へ遷移する。本文と画像は記録しない。
+- 受信側は fragment と一時情報を消費する。起動からの操作期限内で通知後60秒以内の通常遷移だけを対象とする。再読込・履歴移動、他の保存先・サンプル、期限切れ、確認情報の欠けた復旧では自動表示しない。
+- 認証済み GET で完了結果を再取得し、ワークスペース、手順書、版、更新時刻、内容の版、各手順の画像有無とロゴを照合する。すべての画像を取得・描画してから印刷操作を有効にする。手順の正規化済み参照先だけをリンクにし、本文から URL を抽出しない。
+- 印刷ボタンからの出力時にも版と閲覧権限を確認する。401・403 では保護された表示を閉じる。版変更や通信障害を保存成功として扱わない。共有リンクは作らず、印刷ダイアログの確定や PDF ファイルの実保存はブラウザで行う。
+
+### 前回の結果だけを確認する場合（DEC-120）
+
+- 未確定の保存があり、下書きが変更された、ファイルの出力先・形式が異なる、または元の操作が期限切れの場合に、拡張で前回の保存結果の確認を選べる。保存・共有の同じ版に対する既存の復帰を維持する。
+- 元の action と形式、拡張 ID、操作 ID、intent、fingerprint を固定し、別の起動 ID とタブで照会する。ready record の `resultOnly: true` と `checkUntil`（照会用の最長15分）、Web 側の `resultOnly=1` を照合する。元の書込み期限は延長しない。読み取り専用の `handoff.recovery` では起動 ID と `resultOnly: true` が必須で、応答でも同じ区分と識別子を確認する。
+- 保存結果の GET が `completed` なら同じ対象の完了通知を記録し、`expired` なら期限切れの確定結果を照合する。`pending` と結果不明のときは下書きと操作を保持して再確認する。新規 bootstrap、本文の取得、画像転送、保存の再送、Office のダウンロード、印刷、共有設定への移動は行わない。確認後は編集画面で利用者が改めて出力を選ぶ。
+
 ## エラー契約
 
 | 状態 | HTTP | client動作 |
 |---|---:|---|
 | Access未認証 | 401 | 認証導線へ |
+| 新規の保存先が未指定または形式不正 | 400 | 最新の編集画面から保存先を確認し直す |
+| 確認した保存先と現在の本人の保存先が違う | 403 | 送信を止め、ログイン中のアカウントを確認する |
 | human actorではない | 403 | 続行不可 |
 | 未登録humanの非bootstrap API | 403 | bootstrapだけを許可 |
 | disabled/retired identity | 403 | 自動復活せずサポート案内 |
