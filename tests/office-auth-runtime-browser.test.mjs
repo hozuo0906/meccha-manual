@@ -399,6 +399,13 @@ test("actual MV3 Office claims use product-auth Google and ChatGPT sessions", { 
           officeFormat
         });
         assert.deepEqual(wrongLaunchReply, { ok: false, error: "OFFICE_RETURN_REJECTED" }, "a return for another launch must be rejected");
+        const currentIntent = await getStorage(worker, officeIntentStorageKey(draft.id));
+        await setStorage(worker, officeIntentStorageKey(draft.id), { ...currentIntent, launchId: "X".repeat(43) });
+        const staleOfficeTab = await sendExternalMessage(page, extensionId, {
+          schema: "meccha-manual/cloud-claim-v2", type: "handoff.office-return", handoffId, launchId, officeFormat
+        });
+        assert.deepEqual(staleOfficeTab, { ok: false, error: "OFFICE_RETURN_REJECTED" }, "a valid old tab cannot spend a newer launch's intent");
+        await setStorage(worker, officeIntentStorageKey(draft.id), currentIntent);
         assert.deepEqual(await worker.evaluate(() => globalThis.__officeReturnReceiptEvents || []), [], "rejected returns must not issue an Office receipt");
         assert.equal((await getStorage(worker, handoffStorageKey(handoffId)))?.officeReturnReceipt, undefined, "rejected returns must not persist an Office receipt");
         let resolveDownload;
@@ -524,6 +531,96 @@ test("opening and cancelling cloud save in a second tab preserves a single authe
     assert.equal((await getStorage(worker, handoffKey)).officeReturnReceipt, undefined);
     assert.equal(downloads.length, 1, "the two editors and the return action must share a single download");
     for (const page of [editor, second]) assert.equal(await page.locator("#draftConflict").isVisible(), false);
+  } finally {
+    await closeContext(context);
+    fixture.restoreFetch();
+    await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => undefined);
+  }
+});
+
+test("cancelling a timed-out Office tab cannot consume a second launch of the same handoff", { timeout: 120_000 }, async () => {
+  const fixture = await createFixture("google");
+  const profile = profilePath(await mkdtemp(join(tmpdir(), "meccha-manual-office-runtime-")));
+  let context;
+  try {
+    let worker, extensionId;
+    ({ context, worker, extensionId } = await openExtension(profile));
+    const routes = { onboardingReferers: [] };
+    await installStagingRoutes(context, fixture, "google", routes);
+    // Only the first page fails to signal readiness. Let the extension's
+    // actual timeout elapse instead of editing its timers or stored records.
+    await context.route(STAGING_ORIGIN + "/assets/onboarding.js*", route => route.abort("timedout"), { times: 1 });
+    const id = "office-retry-after-timeout";
+    await putDraft(worker, {
+      id, title: "予約の確認", description: "合成テスト", updatedAt: "2026-10-03T00:00:00.000Z",
+      steps: [{ id: "step1", order: 1, instruction: "日時を確認します。", imageState: { status: "none", reason: null, attempts: 0, version: 1 } }],
+      screenshots: []
+    });
+    const downloads = [];
+    const firstFile = Promise.withResolvers();
+    context.on("page", page => page.on("download", file => { downloads.push(file); firstFile.resolve(file); }));
+    async function launchWord() {
+      const editor = await context.newPage();
+      await editor.goto(`chrome-extension://${extensionId}/editor/editor.html#${id}`);
+      await editor.locator(".header-office-actions > summary").click();
+      await editor.locator("#exportWord").click();
+      routes.newTab = context.waitForEvent("page", { timeout: 15_000 });
+      const [onboarding] = await Promise.all([routes.newTab, editor.locator("#startRegistration:enabled").click()]);
+      return { editor, onboarding };
+    }
+    const intentKey = officeIntentStorageKey(id);
+    const old = await launchWord();
+    await old.editor.locator("#activateHandoff:visible").waitFor({ timeout: 20_000 });
+    const original = await getStorage(worker, intentKey);
+    const previousLaunch = new URLSearchParams(new URL(old.onboarding.url()).hash.slice(1)).get("launchId");
+    const previousKey = handoffReadyStorageKey(original.handoffId, previousLaunch);
+    assert.equal((await getStorage(worker, previousKey)).activationPolicy, "manual");
+    const current = await launchWord();
+    const page = current.onboarding;
+    await page.locator("#bootstrap:enabled").click();
+    await page.locator('#product-auth-buttons a[href^="/api/auth/google/start"]').click();
+    await page.waitForURL(STAGING_ORIGIN + "/onboarding/continue");
+    const resume = page.getByRole("button", { name: "保存を再開する" });
+    if (await resume.isVisible()) await resume.click();
+    await page.getByRole("button", { name: "保存先を準備する" }).click();
+    const confirm = page.getByRole("button", { name: "この内容で保存する" });
+    await confirm.waitFor();
+    const activeIntent = await getStorage(worker, intentKey);
+    const currentLaunch = await page.evaluate(() => JSON.parse(sessionStorage.getItem("meccha-manual:onboarding-operation")).entries[0].launchId);
+    assert.equal(activeIntent.handoffId, original.handoffId, "a retry reuses the same unexpired handoff");
+    assert.notEqual(currentLaunch, previousLaunch);
+    assert.equal(original.launchId, previousLaunch);
+    assert.equal(activeIntent.launchId, currentLaunch);
+    assert.equal((await getStorage(worker, handoffReadyStorageKey(original.handoffId, currentLaunch))).activationPolicy, "auto");
+    assert.equal((await getStorage(worker, previousKey)).activationPolicy, "cancelled");
+    const oldPrepare = await sendExternalMessage(old.onboarding, extensionId, {
+      schema: "meccha-manual/cloud-claim-v2", type: "handoff.prepare", handoffId: original.handoffId,
+      action: "office", officeFormat: "docx", launchId: previousLaunch
+    });
+    assert.equal(oldPrepare?.ok, false, "the superseded tab cannot prepare a second transfer");
+
+    await old.editor.bringToFront();
+    await old.editor.locator("#cancelOutput").click();
+    await old.editor.locator("#outputGate").waitFor({ state: "hidden" });
+    // Wait behind the asynchronous cancellation in the same draft lock.
+    await old.editor.evaluate(async draftId => (await import("./handoff.js")).withHandoffDraftLock(draftId, () => true), id);
+    const afterCancellation = await getStorage(worker, intentKey);
+    assert.equal(downloads.length, 0, "the new launch is still awaiting confirmation");
+    await page.bringToFront();
+    await confirm.click();
+    await waitForCompleted(worker, handoffStorageKey(original.handoffId));
+    assert.equal(fixture.database.prepare("SELECT COUNT(*) AS n FROM manuals").get().n, 1);
+    assert.deepEqual(afterCancellation, activeIntent, "the older cancellation must leave the current launch's Office intent intact");
+    const file = await Promise.race([
+      firstFile.promise,
+      new Promise((_, reject) => setTimeout(() => reject(new Error("No download for the confirmed retry")), 30_000).unref())
+    ]);
+    assert.match(file.suggestedFilename(), /\.docx$/u);
+    assert.equal(await file.failure(), null);
+    assert.equal(await getStorage(worker, intentKey), null);
+    await page.getByRole("button", { name: "編集画面を開く" }).click();
+    await page.locator("#status").filter({ hasText: "編集画面を開きました" }).waitFor();
+    assert.equal(downloads.length, 1, "the retry and its return action download only once");
   } finally {
     await closeContext(context);
     fixture.restoreFetch();

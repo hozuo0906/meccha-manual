@@ -434,7 +434,22 @@ async function refreshCloudReference(reference) {
 
 async function saveOfficeIntent(intent) {
   if (!chrome.storage?.local?.set) throw new Error("OFFICE_INTENT_STORAGE_UNAVAILABLE");
-  await chrome.storage.local.set({ [officeIntentKey]: intent });
+  // The draft lock protects this intent. Retire a previous tab of the
+  // same transfer under its ready lock when replacing the local request.
+  const previous = (await chrome.storage.local.get(officeIntentKey))?.[officeIntentKey];
+  if (previous?.handoffId === intent.handoffId && previous.launchId && previous.launchId !== intent.launchId) {
+    await withHandoffReadyLock(intent.handoffId, async () => {
+      const key = handoffReadyStorageKey(intent.handoffId, previous.launchId);
+      const ready = (await chrome.storage.local.get(key))?.[key];
+      const updates = { [officeIntentKey]: intent };
+      if (ready?.handoffId === intent.handoffId && ready.launchId === previous.launchId) {
+        updates[key] = { ...ready, activationPolicy: "cancelled", activationDeadlineAt: new Date().toISOString() };
+      }
+      await chrome.storage.local.set(updates);
+    });
+  } else {
+    await chrome.storage.local.set({ [officeIntentKey]: intent });
+  }
   pendingOfficeResume = intent;
 }
 
@@ -442,7 +457,12 @@ async function readOfficeIntent() {
   if (!chrome.storage?.local?.get) return null;
   const value = (await chrome.storage.local.get(officeIntentKey))?.[officeIntentKey];
   if (!value || value.draftId !== id || !validOfficeFormat(value.officeFormat) || typeof value.handoffId !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(value.handoffId) || !/^[a-f0-9]{64}$/.test(value.draftFingerprint || "") || !Number.isFinite(Date.parse(value.expiresAt || ""))) return null;
-  if (Date.parse(value.expiresAt) <= Date.now()) { await chrome.storage.local.remove(officeIntentKey); return null; }
+  // A startup read can race with a new output request in another tab.
+  // Never delete a key based on a read outside the shared draft lock.
+  if (Date.parse(value.expiresAt) <= Date.now()) {
+    void clearOfficeIntentForRun(value);
+    return null;
+  }
   pendingOfficeResume = value;
   return value;
 }
@@ -454,6 +474,7 @@ async function clearOfficeIntent() {
 
 async function consumeOfficeReturnReceipt(metadata, intent) {
   if (!metadata?.officeReturnReceipt || !intent || typeof chrome.runtime?.sendMessage !== "function") return null;
+  if (intent.launchId !== undefined && metadata.officeReturnReceipt.launchId !== intent.launchId) return null;
   const reply = await chrome.runtime.sendMessage({
     schema: "meccha-manual/cloud-claim-v2",
     type: "handoff.office-return-consume",
@@ -473,6 +494,7 @@ async function resumeOfficeAfterClaim(metadata) {
     // the download.
     const intent = await readOfficeIntent();
     if (!intent || intent.handoffId !== metadata.handoffId || intent.officeFormat !== metadata.officeFormat || intent.draftFingerprint !== metadata.draftFingerprint) return;
+    if (metadata.officeReturnReceipt && intent.launchId !== undefined && metadata.officeReturnReceipt.launchId !== intent.launchId) return;
     await verifyCurrentRevision();
     if (Date.parse(metadata.expiresAt || "") <= Date.now() || await fingerprintDraft(draft) !== intent.draftFingerprint) {
       setOfficeExportStatus("認証後に手順書が変更されたため、Office出力を中止しました。最新の内容で再試行してください。", "warning");
@@ -1535,9 +1557,16 @@ function cancelHandoffRun(run) {
 
 async function clearOfficeIntentForRun(run) {
   try {
-    await withHandoffDraftLock(draft.id, async () => {
+    return await withHandoffDraftLock(draft.id, async () => {
       const current = (await chrome.storage.local.get(officeIntentKey))?.[officeIntentKey];
-      if (current?.handoffId === run.handoffId) await chrome.storage.local.remove(officeIntentKey);
+      // A retry can legitimately use the same handoff. Only the launch
+      // that issued the current request is allowed to cancel it.
+      if (current?.handoffId === run.handoffId && current.launchId === run.launchId &&
+          (!run.expiresAt || current.expiresAt === run.expiresAt)) {
+        await clearOfficeIntent();
+        return true;
+      }
+      return false;
     });
   } catch {
     // A competing run keeps its newer intent when the shared lock is unavailable.
@@ -1563,7 +1592,7 @@ async function cleanupProvisionalHandoffTab(run) {
 
 async function openHandoffTab(origin, metadata, recovery, outputAction, officeFormat, run) {
   if (!isActiveHandoffRun(run)) throw new Error("HANDOFF_CANCELLED");
-  const launchId = createHandoffAttemptId();
+  const launchId = run.launchId;
   const tab = await chrome.tabs.create({ url: "about:blank", active: false });
   if (!Number.isInteger(tab?.id)) throw new Error("HANDOFF_TAB_UNAVAILABLE");
   run.tabId = tab.id;
@@ -1584,7 +1613,6 @@ async function openHandoffTab(origin, metadata, recovery, outputAction, officeFo
       !["operationId", "claimIntentId", "draftFingerprint", "outputAction", "officeFormat"].every(key => latest[key] === metadata[key]))) throw new Error("PREVIOUS_RESULT_CHANGED");
   run.handoffId = base.handoffId;
   if (!latest) await saveHandoffMetadata(base);
-  run.launchId = launchId;
   const readyKey = handoffReadyStorageKey(base.handoffId, launchId);
   await withHandoffReadyLock(base.handoffId, async () => {
     if (!isActiveHandoffRun(run)) {
@@ -1746,11 +1774,12 @@ async function startOutput(outputAction, officeFormat = undefined) {
       const metadata = recovery || createHandoffMetadata(draft.id, outputAction, Date.now(), extensionId, draft.updatedAt, draftFingerprint, officeFormat);
       if (metadata.draftFingerprint !== draftFingerprint && !prior) throw new Error("DRAFT_CHANGED");
       run.handoffId = metadata.handoffId;
+      run.launchId = createHandoffAttemptId();
       if (prior?.outputAction === "office") {
         const intent = await readOfficeIntent();
         if (intent?.handoffId === prior.handoffId) await clearOfficeIntent();
       } else if (!prior && outputAction === "office") {
-        await saveOfficeIntent({ draftId: draft.id, handoffId: metadata.handoffId, officeFormat, draftFingerprint, expiresAt: metadata.expiresAt });
+        await saveOfficeIntent({ draftId: draft.id, handoffId: metadata.handoffId, launchId: run.launchId, officeFormat, draftFingerprint, expiresAt: metadata.expiresAt });
       }
       if (!isActiveHandoffRun(run)) throw new Error("HANDOFF_CANCELLED");
       const opened = await openHandoffTab(origin, metadata, recovery, prior ? prior.outputAction : outputAction, prior ? prior.officeFormat : officeFormat, run);
@@ -1869,7 +1898,7 @@ void (async () => {
   await resumeCompletedOfficeStartup(metadata, {
     resume: resumeOfficeAfterClaim,
     clear: async () => {
-      await clearOfficeIntent();
+      if (!await clearOfficeIntentForRun(intent)) return;
       setOfficeExportStatus("認証済みセッションを確認するため、Office出力をもう一度選択してください。", "warning");
     }
   });

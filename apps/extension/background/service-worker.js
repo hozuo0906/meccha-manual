@@ -1222,6 +1222,9 @@ async function handleOfficeReturn(message, sender) {
     const intentKey = `meccha-manual:office-intent:${metadata.draftId}`;
     const intent = (await chrome.storage.local.get(intentKey))?.[intentKey];
     const pendingIntent = intent?.draftId === metadata.draftId && intent.handoffId === metadata.handoffId && intent.officeFormat === metadata.officeFormat && intent.draftFingerprint === metadata.draftFingerprint && intent.expiresAt === metadata.expiresAt;
+    if (pendingIntent && intent.launchId !== undefined && intent.launchId !== message.launchId) {
+      return { ok: false, error: "OFFICE_RETURN_REJECTED" };
+    }
     if (pendingIntent && !validOfficeReturnReceipt(metadata.officeReturnReceipt, metadata, message.launchId)) {
       const now = Date.now();
       const expiresAt = new Date(Math.min(Date.parse(metadata.expiresAt), now + OFFICE_RETURN_RECEIPT_TTL_MS)).toISOString();
