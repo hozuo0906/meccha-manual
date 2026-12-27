@@ -48,6 +48,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
   let targetsByStep = [];
   const pressed = new Set();
   let route = "all";
+  let pausedStep = null;
 
   function firstRemainingStep() {
     return targetsByStep.findIndex((items, index) =>
@@ -73,7 +74,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     const canvas = section?.querySelector(".reader-visual canvas");
     const target = targets[targetIndex];
     const last = current === draft.steps.length - 1;
-    const fallback = last ? "「練習を終える」を押してください。" : "「次へ」を押してください。";
+    const fallback = last ? "「結果を見る」を押してください。" : "「次へ」を押してください。";
     if (!target || !canvas || section.hidden) {
       prompt.textContent = "内容を確認して" + fallback;
       return;
@@ -132,7 +133,8 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
   function setPractice(active) {
     exercising = active;
     practice.setAttribute("aria-pressed", String(active));
-    const label = active ? "練習を終了" : "操作を練習";
+    const label = active ? "閲覧に戻る" : pausedStep !== null ? "練習を再開" : "操作を練習";
+    practice.toggleAttribute("data-resume", !active && pausedStep !== null);
     practice.setAttribute("aria-label", label);
     practice.querySelector("span").textContent = label;
     practice.querySelector(".ui-icon")?.replaceWith(icon(active ? "close" : "play"));
@@ -249,8 +251,8 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     prev.disabled = index === 0;
     const last = index === draft.steps.length - 1;
     next.disabled = last && !exercising;
-    next.lastChild.textContent = exercising && last ? "練習を終える" : "次へ";
-    next.setAttribute("aria-label", exercising && last ? "練習を終える" : "次の手順");
+    next.lastChild.textContent = exercising && last ? "結果を見る" : "次へ";
+    next.setAttribute("aria-label", exercising && last ? "結果を見る" : "次の手順");
     const link = contents.children[index]?.querySelector("button");
     contents.querySelector("[aria-current]")?.removeAttribute("aria-current");
     if (!link) return;
@@ -389,11 +391,18 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
   }, { passive: true });
   mode.addEventListener("click", () => { setMode(!single); go(current); });
   practice.addEventListener("click", () => {
-    if (!exercising) priorMode = single;
-    setPractice(!exercising);
-    setMode(exercising || priorMode);
-    if (exercising) startPractice();
-    else go(current);
+    if (exercising) {
+      pausedStep = pressed.size && pressed.size < progress.max ? current : null;
+      setPractice(false);
+      setMode(priorMode);
+      go(current);
+      return;
+    }
+    priorMode = single;
+    setPractice(true);
+    setMode(true);
+    if (pausedStep === null) startPractice();
+    else go(pausedStep);
   });
   get("practiceReplay").addEventListener("click", startPractice);
   get("practiceResume").addEventListener("click", () => {
@@ -427,6 +436,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     if (row) contents.querySelector('[aria-current="step"]')?.focus({ preventScroll: true });
   });
   function clear() {
+    pausedStep = null;
     setPractice(false);
     targets = [];
     targetsByStep = [];

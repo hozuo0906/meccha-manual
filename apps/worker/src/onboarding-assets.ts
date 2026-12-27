@@ -520,6 +520,24 @@ export const ONBOARDING_JS = `(() => {
     }
     try { confirmedClaimReference(context, context.manualId, context.cloudRef); return true; } catch { return false; }
   }
+  function offerManualList(text, kind) {
+    message(text, kind);
+    setButton("手順書の一覧を開く");
+    button.onclick = () => { if (!navigationChanged()) location.href = "/manuals"; };
+    return true;
+  }
+  function showPastReceipt(context) {
+    // Completed transfers cannot restore a launch. Never reuse a stale
+    // reference to select a manual, request sharing or restart an output.
+    root.dataset.completed = "true";
+    const heading = operationFresh(context) ? "保存先を確認してください" : "この画面の有効期限が切れました";
+    document.title = "保存結果の確認 | めっちゃマニュアル";
+    root.querySelector?.(".eyebrow")?.replaceChildren("保存結果の確認");
+    root.querySelector?.("h1")?.replaceChildren(heading);
+    button.removeEventListener("click", bootstrap);
+    const hint = context.outputAction === "office" ? "ファイルはブラウザのダウンロード一覧で確認できます。" : "";
+    return offerManualList(hint + "保存に使ったアカウントで手順書の一覧を確認してください。", "warning");
+  }
   function showClaimSuccess(context, manualId) {
     const isOffice = (context?.requestedAction || context?.outputAction) === "office";
     const isShare = (context?.requestedAction || context?.outputAction) === "share";
@@ -531,15 +549,14 @@ export const ONBOARDING_JS = `(() => {
     root.querySelector?.("h1")?.replaceChildren("手順書を保存しました");
     button.removeEventListener("click", bootstrap);
     if (context.outputAction === "export_pdf") {
-      message("一覧から内容を確認して「PDF・印刷プレビュー」を開いてください。", "success");
-      setButton("手順書の一覧を開く");
-      button.onclick = () => { location.href = "/manuals"; };
-      return true;
+      return offerManualList("一覧から内容を確認して「PDF・印刷プレビュー」を開いてください。", "success");
     }
     if (isOffice) {
       message("ブラウザのダウンロード一覧にファイルがない場合は「編集画面を開く」を押して、作成結果を確認してください。", "success");
       setButton("編集画面を開く", false);
       button.onclick = async () => {
+        if (navigationChanged()) return;
+        if (!operationFresh(context)) return showPastReceipt(context);
         button.disabled = true;
         try {
           if (navigationChanged() || !validExtensionId(extensionIdFor(context))) throw new Error("OFFICE_RETURN_REJECTED");
@@ -558,6 +575,7 @@ export const ONBOARDING_JS = `(() => {
     setButton(isShare ? "共有設定を開く" : "保存した手順書を開く");
     button.onclick = () => {
       if (navigationChanged()) return;
+      if (!operationFresh(context)) return showPastReceipt(context);
       if (isShare) { location.href = "/manuals?shareManualId=" + encodeURIComponent(manualId); return; }
       const saved = readSaved();
       const entry = saved.state && metadataFor(saved.state);
@@ -956,6 +974,8 @@ export const ONBOARDING_JS = `(() => {
     } else if (canRedisplayReceipt(context)) {
       // A refresh can restore the completed screen, never the output itself.
       showClaimSuccess(context, context.manualId);
+    } else if (!hasFragment && context?.claimStatus === "completed") {
+      showPastReceipt(context);
     } else if (!hasFragment) {
       message(recovery ? "保存状況を確認するには、ボタンを押してください。元の下書きはこの端末に残っています。" : "保存を再開するには、ボタンを押してください。元の下書きはこの端末に残っています。");
       setButton(recovery ? "保存状況を確認する" : "保存を再開する");

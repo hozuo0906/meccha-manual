@@ -230,3 +230,73 @@ test("cloud library, step navigation, edit history, delayed save and complete pr
     assert.deepEqual(errors, []);
   } finally { held.resolve(); await browser.close(); }
 });
+
+test("published-only manuals can print after both access checks, but a changed or missing revision blocks printing", {timeout: 60_000}, async () => {
+  const origin = "https://manual.test";
+  const api = "/api/workspaces/workspace-preview/manuals";
+  const manual = {id: "guide", title: "公開済みの手順書", currentDraftRevisionId: null, currentPublishedRevisionId: "published"};
+  const draft = {id: "published", state: "published", title: manual.title, updatedAt: "v1", contentVersion: "a".repeat(32)};
+  const saved = {manual, draft, permissions:{canEdit:false}, steps:[{id:"step", position:1, type:"action", title:"予約を開く", instruction:"日付を確認します。"}]};
+  const browser = await chromium.launch({channel:"chromium", headless:true});
+  try {
+    const page = await browser.newPage({viewport:{width:1366,height:900}, locale:"ja-JP", reducedMotion:"reduce"});
+    page.setDefaultTimeout(7000);
+    let latest = saved, reads = 0;
+    await page.addInitScript(() => { window.prints = 0; window.print = () => { window.prints++; }; });
+    await page.route("**/*", route => {
+      const url = new URL(route.request().url());
+      if (url.origin !== origin || route.request().method() !== "GET") return route.abort();
+      if (url.pathname === "/manuals") return route.fulfill({contentType:"text/html", body:renderCloudManualsPage({workspaceId:"workspace-preview"})});
+      if (url.pathname === "/assets/cloud-manual.css") return route.fulfill({contentType:"text/css", body:CLOUD_MANUAL_CSS});
+      if (url.pathname === "/assets/cloud-manual.js") return route.fulfill({contentType:"application/javascript", body:CLOUD_MANUAL_JS});
+      if (url.pathname === "/assets/editor-tools.js") return route.fulfill({contentType:"application/javascript", body:EDITOR_TOOLS_JS});
+      if (url.pathname === api) return route.fulfill({json:{manuals:[manual]}});
+      if (url.pathname === api + "/guide/share-links") return route.fulfill({json:{share:null}});
+      if (url.pathname === api + "/guide") {
+        reads++;
+        return route.fulfill(latest ? {json:latest} : {status:403, json:{}});
+      }
+      return route.abort();
+    });
+    const button = name => page.getByRole("button", {name,exact:true});
+    const print = button("PDF / 印刷");
+    const openPreview = async () => {
+      latest = saved;
+      await button(manual.title).click();
+      await button("PDF・印刷プレビュー").click();
+      await page.locator('.manual-print-preview[data-print-ready="true"], .manual-print-toolbar .cloud-image-error').waitFor();
+      assert.equal(await print.isEnabled(), true, await page.locator(".manual-print-toolbar [role=status]").innerText());
+    };
+    await page.goto(origin + "/manuals");
+    await openPreview();
+    assert.equal(await page.locator(".manual-print-document h1").innerText(), manual.title);
+    await print.click();
+    await page.waitForFunction(() => window.prints === 1);
+    assert.equal(reads, 3, "手順書を開く時、プレビュー表示前、印刷直前に読み直す");
+    await page.keyboard.press("Escape");
+    await button("手順書一覧").click();
+    for (const changed of [
+      {manual:{...manual, currentPublishedRevisionId:"other"}},
+      {manual:{...manual, currentPublishedRevisionId:null}},
+      {manual:{...manual, currentDraftRevisionId:"new-draft"}},
+      {manual:{...manual, currentDraftRevisionId:undefined}},
+      {manual:{id:manual.id, title:manual.title}},
+      {draft:{...draft, state:"draft"}},
+      {draft:{...draft, contentVersion:"b".repeat(32)}}
+    ]) {
+      await openPreview();
+      latest = {...saved, ...changed};
+      await print.click();
+      await page.getByText(/保存した版を確認できません/u).waitFor();
+      assert.equal(await print.isDisabled(), true);
+      assert.equal(await page.locator(".manual-print-document").isHidden(), true);
+      await button("一覧に戻る").click();
+    }
+    await openPreview();
+    latest = null;
+    await print.click();
+    await page.getByText(/認証または閲覧権限を確認できない/u).waitFor();
+    assert.equal(await page.locator(".manual-print-preview").count(), 0);
+    assert.equal(await page.evaluate(() => window.prints), 1);
+  } finally { await browser.close(); }
+});

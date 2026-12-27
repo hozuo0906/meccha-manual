@@ -1133,6 +1133,16 @@ test("preview practice follows the painted rectangles across sizes, keeps masks 
     await page.locator("#practiceReplay").click();
     await page.locator("#readerToc button").last().click();
     await target.press("Enter");
+    assert.equal(await button.getAttribute("aria-label"), "閲覧に戻る");
+    await button.click();
+    assert.equal(await button.getAttribute("aria-label"), "練習を再開");
+    await page.locator("#readerToc button").first().click();
+    await button.click();
+    await where(3);
+    await target.waitFor();
+    assert.equal(await page.locator("#practiceProgress").evaluate(el => el.value), 1);
+    assert.match(await target.getAttribute("aria-label"), /2.*2/, "switching to reading does not discard the first tap");
+    assert.equal(await page.locator("#readerNext").getAttribute("aria-label"), "結果を見る");
     await page.locator("#readerNext").click();
     await page.locator("#practiceDone").waitFor();
     assert.equal(await page.locator("#practiceDone > span").isVisible(), false);

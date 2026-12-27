@@ -126,6 +126,34 @@ async function verifySavedDestination(page, button, ref, messages) {
   }
 }
 
+async function verifyEndedReceipt(page, destination, isOffice, messages, calls) {
+  // Exercise the real receipt in the existing tab. Do not manufacture another
+  // launch or change the stored deadline to make the previous one work.
+  const key = "meccha-manual:onboarding-operation";
+  const snapshot = () => page.evaluate(key => JSON.parse(sessionStorage.getItem(key)).entries[0], key);
+  const entry = await snapshot();
+  const original = new Date();
+  const count = [messages.length, calls.length];
+  const button = page.locator("#bootstrap");
+  assert.equal(entry.claimStatus, "completed");
+  const list = new URL("/manuals", destination).href;
+  await page.route(list, route => route.fulfill({ contentType: "text/html", body: "一覧" }), { times: 1 });
+  await page.clock.setFixedTime(new Date(Date.parse(entry.recoveryExpiresAt) + 1_000));
+  await button.click();
+  assert.equal(await button.innerText(), "手順書の一覧を開く", "the completed page can also expire while open");
+  await page.reload();
+  assert.equal(await button.innerText(), "手順書の一覧を開く");
+  assert.match(await page.locator("#status").innerText(), isOffice ? /ダウンロード一覧/ : /保存に使ったアカウント/);
+  const after = await snapshot();
+  assert.equal(after.recoveryExpiresAt, entry.recoveryExpiresAt);
+  assert.equal(after.claimStatus, "completed");
+  await button.click();
+  assert.equal(page.url(), list, "no stale share, automatic output or detail link");
+  assert.deepEqual([messages.length, calls.length], count, "no expired transfer or recovery");
+  await page.clock.setFixedTime(original);
+  await page.goto(destination);
+}
+
 test("pending saves resume the same authenticated status check, including Office in a replacement tab", { timeout: 75_000 }, async (t) => {
   const origin = "https://manual.test", destination = origin + "/onboarding/continue";
   const handoffId = "H".repeat(43), extensionId = "a".repeat(32), launchId = "L".repeat(43);
@@ -235,6 +263,7 @@ test("pending saves resume the same authenticated status check, including Office
         assert.deepEqual(calls, Array(4 + invalid.length).fill("/api/onboarding/claims/" + claimIntentId + "?operationId=" + operationId));
         assert.equal(await page.locator("h1").innerText(), "手順書を保存しました");
         assert.equal(await page.locator(".prep:visible, .flow:visible, .boundary:visible, .intro:visible").count(), 0);
+        if (protocol === 2 && !webReceipt) await verifyEndedReceipt(page, destination, officeFormat, messages, calls);
         if (action === "share") {
           await page.reload();
           assert.match(await notice.innerText(), /この保存操作では共有リンクを発行していません/);

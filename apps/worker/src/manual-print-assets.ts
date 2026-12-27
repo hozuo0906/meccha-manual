@@ -68,8 +68,14 @@ export const MANUAL_PRINT_JS = `
       (pdfLogoId === undefined || (logoId ?? null) === pdfLogoId);
   }
   function samePrintSource(data, snapshot) {
-    return data?.manual?.id === snapshot.manual.id && (data.manual.workspaceId === undefined || data.manual.workspaceId === workspaceId) &&
-      (data.manual.currentDraftRevisionId === undefined || data.manual.currentDraftRevisionId === snapshot.draft.id) &&
+    // The detail API returns the displayed revision in draft, even for published-only manuals.
+    const manual = data?.manual;
+    const revisionId = manual?.currentDraftRevisionId === null && data.draft?.state === "published"
+      ? manual.currentPublishedRevisionId : manual?.currentDraftRevisionId;
+    const pointersOmitted = manual?.currentDraftRevisionId === undefined && manual?.currentPublishedRevisionId === undefined &&
+      snapshot.manual.currentDraftRevisionId === undefined && snapshot.manual.currentPublishedRevisionId === undefined;
+    return manual?.id === snapshot.manual.id && (manual.workspaceId === undefined || manual.workspaceId === workspaceId) &&
+      (pointersOmitted || revisionId === snapshot.draft.id) && data.draft?.state === snapshot.draft.state &&
       snapshot.draft.id && data.draft?.id === snapshot.draft.id && snapshot.draft.updatedAt && data.draft.updatedAt === snapshot.draft.updatedAt &&
       snapshot.draft.contentVersion && data.draft.contentVersion === snapshot.draft.contentVersion &&
       data.branding?.versionId === snapshot.branding?.versionId && data.branding?.logoId === snapshot.branding?.logoId &&

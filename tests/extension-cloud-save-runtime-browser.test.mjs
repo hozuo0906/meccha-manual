@@ -340,10 +340,10 @@ test("actual MV3 coordinator completes authenticated Office docx and pptx claims
 
 const interruptedClaims = [
   { from: "exportPdf", to: "exportPdf", edit: true },
-  { from: "exportPdf", to: "share", edit: true, completionPending: true },
+  { from: "exportPdf", to: "share", edit: true, completionPending: true, image: "review" },
   { from: "exportWord", to: "exportPdf" },
-  { from: "save", to: "exportPdf", edit: true },
-  { from: "share", to: "exportWord", edit: true },
+  { from: "save", to: "exportPdf", edit: true, image: "missing" },
+  { from: "share", to: "exportWord", edit: true, image: "review" },
   { from: "exportWord", to: "exportPowerPoint" },
   { from: "exportPdf", to: "exportPdf", expired: true, pending: true }
 ];
@@ -403,13 +403,17 @@ async function verifyInterruptedClaim(t, scenario, index) {
     });
     const actionByControl = { exportPdf: "export_pdf", exportWord: "office", exportPowerPoint: "office", save: "save", share: "share" };
     const statusCheck = "前回の保存結果を確認する";
-    const openGate = async (editor, control) => {
+    const openGate = async (editor, control, expectReview = false) => {
       if (control.startsWith("export")) {
         const menu = editor.locator(".header-office-actions");
         if (!await menu.evaluate(node => node.open)) await menu.locator("summary").click();
       }
       await editor.locator("#" + control).click();
-      const start = editor.locator("#outputGate[open] " + (control === "share" ? "#startShare" : "#startRegistration") + ":enabled");
+      const start = editor.locator("#outputGate[open] " + (control === "share" ? "#startShare" : "#startRegistration") + (expectReview ? ":disabled" : ":enabled"));
+      if (expectReview) {
+        await editor.locator("#gateStatus").filter({ hasText: "確認が必要な手順" }).waitFor();
+        await editor.locator("#outputIssues button").waitFor();
+      }
       await start.waitFor({ timeout: 10_000 }).catch(async cause => {
         const status = await editor.locator("#gateStatus").textContent();
         const issues = await editor.locator("#outputIssues").textContent();
@@ -420,6 +424,11 @@ async function verifyInterruptedClaim(t, scenario, index) {
     const launch = async (editor, control, resultsOnly) => {
       const start = await openGate(editor, control);
       assert.equal(await start.innerText() === statusCheck, resultsOnly, control + " recovery label");
+      if (resultsOnly && scenario.image) {
+        assert.equal(await editor.locator("#outputIssues button").count(), 0);
+        assert.equal(await editor.locator("#outputSummaryTitle:visible, #outputSummary:visible").count(), 0);
+        assert.doesNotMatch(await editor.locator("#gateStatus").innerText(), /手順を選んで|画像の問題/);
+      }
       handoffTab = context.waitForEvent("page", { timeout: 10_000 });
       const [page] = await Promise.all([handoffTab, start.click()]);
       page.setDefaultTimeout(10_000);
@@ -478,9 +487,36 @@ async function verifyInterruptedClaim(t, scenario, index) {
       await editor.locator("#title").fill(editedTitle);
       await editor.waitForFunction(async ({ key, title }) => (await (await import("../storage/draft-store.js")).draftStore.get(key))?.title === title, { key: id, title: editedTitle });
     }
+    if (scenario.image) {
+      const replacement = await readDraft();
+      if (scenario.image === "missing") replacement.screenshots = [];
+      else {
+        replacement.screenshots[0].masks = [];
+        replacement.screenshots[0].privacyReview = { reviewRequired: true, reasonCodes: ["manual_image_review"] };
+      }
+      await putDraft(worker, replacement);
+      await editor.reload();
+      await editor.locator("#steps button").first().waitFor();
+    }
     const before = await readDraft();
     assert.equal((await fingerprintDraft(before)) !== previous.draftFingerprint, Boolean(scenario.edit));
     const apiStart = requests.length;
+    if (scenario.from === "exportWord" && scenario.to === "exportPdf") {
+      const start = await openGate(editor, scenario.to);
+      assert.equal(await start.innerText(), statusCheck);
+      const intentKey = officeIntentStorageKey(id);
+      const intent = await getStorage(worker, intentKey);
+      assert.equal(intent?.handoffId, previous.handoffId);
+      // Another tab learned that the previous operation expired. A completion
+      // event would instead let the original editor consume a valid export.
+      await setStorage(worker, key, { ...previous, status: "expired" });
+      await start.click();
+      await editor.locator("#gateStatus").filter({ hasText: "前回の保存状況が変わりました" }).waitFor();
+      assert.deepEqual(await getStorage(worker, intentKey), intent, "a stale check must not clear the Office intent");
+      assert.equal(requests.length, apiStart);
+      await editor.locator("#cancelOutput").click();
+      await setStorage(worker, key, previous);
+    }
     const recovery = await launch(editor, scenario.to, true);
     assert.equal(await recovery.locator("#bootstrap").innerText(), statusCheck);
     const resumed = await readSession(recovery);
@@ -552,8 +588,9 @@ async function verifyInterruptedClaim(t, scenario, index) {
     assert.equal(await getStorage(worker, officeIntentStorageKey(id)), null);
     await recovery.close();
     await editor.bringToFront();
-    const fresh = await openGate(editor, scenario.to);
-    assert.notEqual(await fresh.innerText(), statusCheck, "the latest local edit can be submitted on a new explicit request");
+    const fresh = await openGate(editor, scenario.to, Boolean(scenario.image));
+    assert.notEqual(await fresh.innerText(), statusCheck);
+    assert.equal(await fresh.isDisabled(), Boolean(scenario.image), "the next real output must still check the new images");
     await editor.locator("#cancelOutput").click();
     await editor.close();
     assert.equal(fixture.database.prepare("SELECT COUNT(*) AS count FROM claim_intents").get().count, 1);

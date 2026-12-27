@@ -248,11 +248,13 @@ output gateは、編集内容を確認してから保存先の準備画面へ進
 
 ## Cクラウド保存スライス
 
-0.1.2の拡張機能は、handoff fragmentに拡張機能IDを添えてstaging Webへ渡す。Webはfragmentを読み取った直後にURLから除去し、extension ID、handoff、operation、claim intent、workspace等のmetadataだけを同一タブのsessionStorageへ保持する。古いextension IDなしhandoffはbootstrapの成功を手順書保存と表示せず、0.1.2の拡張機能からやり直す案内を出す。
+現在の限定配布版は [保存・復帰の契約](../05-api/guest-onboarding-and-claim-api.md) に従う。拡張 0.2.0 は対応する Web を確認してから進める。古い Web には原稿を渡さない。保存先の準備が済んだだけでは、保存成功の表示を出さない。
 
-認証済みWebは外部messageで拡張機能へ`handoff.prepare`を依頼し、手順書の許可されたtitle／description／stepだけを受け取る。画像は`handoff.asset.start`と順序付き`handoff.asset.chunk`で受け取り、拡張機能内でマスクを焼き込んだPNGだけを同一originのclaim APIへ送る。raw screenshot、capture event、対象URL、credentialは外部message、DOM、URL、Web storage、ログへ複製しない。全asset uploadが成功した後、claim intentの結果を照会できる`finalize-pending`を保存してclaim finalizeを行い、同じoperation・内容fingerprint・asset slotでpendingを安全に再送する。claim完了identityを`completion-pending`へ耐久保存してから削除を試み、削除直前のCASで下書きが変わっていた場合は変更後の下書きを残したまま完了状態を保存する。技術的な保存障害は編集済みとは扱わず、既存の未確定状態（`finalize-pending`または`completion-pending`）を維持して同じidentityを再試行する。通常のCAS成功時だけ下書きを削除し、完了結果の確認後に新しいhandoffを開始できる。
-「保存した手順書を開く」を押すと、今のワークスペースの一覧で確認できた手順書を開く。削除やアカウントの切替などで一致しないときは、別の手順書を選ばずに一覧と対処方法を示す。一覧を再読み込みしたときも選択は繰り返さない。保存完了直後の画面を再読み込みしても、同じタブに有効な完了記録があれば再度保存することなく操作を続けられる。 完了画面は準備中の案内を消し、保存完了と次の操作を表示する。共有目的の保存では、この保存でリンクを発行していないことを示す。既にあるリンクの状態は共有設定で確認する。
+認証済みWebは外部messageで拡張機能へ`handoff.prepare`を依頼し、手順書の許可されたtitle／description／stepだけを受け取る。画像は`handoff.asset.start`と順序付き`handoff.asset.chunk`で受け取り、拡張機能内でマスクを焼き込んだPNGだけを同一originのclaim APIへ送る。raw screenshot、capture event、対象URL、credentialは外部message、DOM、URL、Web storage、ログへ複製しない。全asset uploadが成功した後、claim intentの結果を照会できる`finalize-pending`を保存してclaim finalizeを行い、同じoperation・内容fingerprint・asset slotでpendingを安全に再送する。完了情報を端末で確定し、元の下書きを保持したまま保存した版の参照を記録する（ADR-0038）。保存中に原稿が変わっていても、後から加えた編集は残す。端末への記録に失敗した場合は、既存の未確定状態（`finalize-pending` または `completion-pending`）のまま同じ結果を照会する。
+「保存した手順書を開く」を押すと、今のワークスペースの一覧で確認できた手順書を開く。削除やアカウントの切替などで一致しないときは、別の手順書を選ばずに一覧と対処方法を示す。一覧を再読み込みしたときも選択は繰り返さない。保存完了直後の画面を再読み込みしても、同じタブに有効な完了記録があれば再度保存することなく操作を続けられる。完了画面は準備中の案内を消し、保存完了と次の操作を表示する。共有目的の保存では、この保存でリンクを発行していないことを示す。既にあるリンクの状態は共有設定で確認する。
+操作期限を過ぎた完了画面では、同じ操作を繰り返さずに手順書の一覧へ進める。Office ではダウンロード一覧も案内する。
 
+前回の保存結果だけを確認する場合、現在編集中の画像の確認や修復は求めない。その原稿を送信しないこと、前回と同じアカウントで確認することを示す。今の画像に要確認項目があれば、改めて保存や出力を行う前に解決する。
 
 保存後は`/manuals`でworkspace所属の手順書一覧を表示し、選択した手順書を再表示する。編集はowner以上のserver認可を前提に、title／descriptionを表示中versionの`expectedUpdatedAt`で保存する。409の競合時はサーバーの値をフォームへ上書きせず、入力値を保持して再読込を案内する。表示値は`textContent`でDOMへ挿入する。
 

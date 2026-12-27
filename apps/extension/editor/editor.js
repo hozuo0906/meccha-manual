@@ -65,7 +65,7 @@ let outputInFlight = false;
 let pendingHandoffTabId = null;
 let activeHandoffAttempt = null;
 let handoffRunGeneration = 0;
-let previousResultId = null;
+let previousResult = null;
 // Selection and magnification are per-tab view state. A reader moving
 // through an old tab must never write the entire draft back to IndexedDB.
 const initialView = history.state?.draftId === id ? history.state : draft.editorState;
@@ -229,7 +229,7 @@ const writing = createWritingReview({
 });
 const improveOutput = document.getElementById("writingFromOutput");
 improveOutput.addEventListener("click", () => {
-  if (outputInFlight || outputPreflight || previousResultId || activeHandoffAttempt) return;
+  if (outputInFlight || outputPreflight || previousResult || activeHandoffAttempt) return;
   outputGate.close("writing");
 });
 const preview = createManualPreview({
@@ -1280,10 +1280,18 @@ document.querySelector("#retrySave").addEventListener("click", () => {
 window.addEventListener("beforeunload", (event) => { if (writing.hasUnsavedText() || localWriteFailed || pendingImages.size || queuedWrites > 0) { event.preventDefault(); event.returnValue = ""; } });
 
 function renderOutputSummary() {
+  outputGate.toggleAttribute("data-result-only", Boolean(previousResult));
+  const issues = document.querySelector("#outputIssues");
+  issues.replaceChildren();
+  if (previousResult) {
+    improveOutput.hidden = true;
+    updateRegistrationAvailability();
+    return;
+  }
   document.querySelector("#outputSummaryTitle").textContent = title.value || "無題の手順書";
   const unresolved = unresolvedSteps(); const images = draft.steps.filter((step) => step.screenshotId && imageStatus(step) !== "none").length;
   document.querySelector("#outputSummary").textContent = !draft.steps.length ? "手順がまだありません" : `${draft.steps.length}手順・画像${images}枚${unresolved.length ? `・要確認${unresolved.length}件` : "・画像準備完了"}`;
-  const issues = document.querySelector("#outputIssues"); issues.replaceChildren();
+
   for (const step of unresolved) {
     issues.append(button(`手順${step.order}を確認する：${imageLabel(step)}`, () => {
       if (outputInFlight || activeHandoffAttempt) return;
@@ -1294,7 +1302,7 @@ function renderOutputSummary() {
       status.textContent = "手順" + step.order + "の画像を確認してください。すべての画像を確認した後で、元の確認画面に戻れます。";
     }, "secondary"));
   }
-  if (!draft.steps.length && !previousResultId && !activeHandoffAttempt) {
+  if (!draft.steps.length && !activeHandoffAttempt) {
     issues.append(button("最初の手順を追加する", () => {
       if (outputInFlight || activeHandoffAttempt || draft.steps.length) return;
       rememberOutputIntent();
@@ -1303,7 +1311,7 @@ function renderOutputSummary() {
     }, "secondary"));
   }
   writing.refresh();
-  if (previousResultId || activeHandoffAttempt) improveOutput.hidden = true;
+  if (activeHandoffAttempt) improveOutput.hidden = true;
   improveOutput.disabled = outputInFlight || outputPreflight || draftConflict;
   updateRegistrationAvailability();
 }
@@ -1313,9 +1321,11 @@ function textFieldsValid() {
   return title.validity.valid && description.validity.valid;
 }
 function updateRegistrationAvailability() {
-  const origin = getOnboardingOrigin(); const blocked = draftConflict || outputPreflight || unresolvedSteps().length > 0 || pendingImages.size > 0 || !textFieldsValid();
-  startRegistration.disabled = !origin || blocked || outputInFlight;
-  if (startShare) startShare.disabled = !origin || blocked || outputInFlight || (!draft.steps.length && !previousResultId);
+  const origin = getOnboardingOrigin();
+  const blocked = !origin || draftConflict || outputPreflight || outputInFlight ||
+    (!previousResult && (unresolvedSteps().length > 0 || pendingImages.size > 0 || !textFieldsValid()));
+  startRegistration.disabled = blocked;
+  if (startShare) startShare.disabled = blocked || (!draft.steps.length && !previousResult);
   if (!origin) gateStatus.textContent = pendingRegistrationMessage;
   return origin;
 }
@@ -1462,7 +1472,7 @@ async function openOutput(action, officeFormat = undefined) {
     : defaultOutputNote;
   document.querySelector("#outputGateTitle").textContent = action === "export_pdf" ? "PDFに書き出す内容を確認"
     : action === "share" ? "共有する内容を確認" : action === "office" ? `${officeFormat === "docx" ? "Word" : "PowerPoint"}を書き出す準備` : "クラウドに保存する内容を確認";
-  previousResultId = null;
+  previousResult = null;
   returnIntent = null;
   refreshOutputReturn();
   startShare.textContent = defaultShareLabel;
@@ -1474,8 +1484,7 @@ async function openOutput(action, officeFormat = undefined) {
   if (!outputGate.open) { outputGate.returnValue = ""; outputGate.showModal(); }
   if (pendingImages.size) { gateStatus.textContent = "追加した画像を端末に保存しています。完了後、内容を確認できます。"; await Promise.all([...pendingImages.values()].map((entry) => entry.promise)); }
   if (generation !== outputGateGeneration || !outputGate.open) return;
-  await verifyOutputImages(generation);
-  if (generation !== outputGateGeneration || !outputGate.open) return;
+
   if (!await persist(undefined, { preflight: true })) {
     outputPreflight = false;
     gateStatus.textContent = draftConflict ? conflictMessage : "端末に保存できないため、クラウドへ進めません。編集内容を確認して再試行してください。";
@@ -1495,15 +1504,18 @@ async function openOutput(action, officeFormat = undefined) {
     return;
   }
   if (generation !== outputGateGeneration || !outputGate.open) return;
-  if (prior) {
-    previousResultId = prior.handoffId;
+  if (!prior) {
+    await verifyOutputImages(generation);
+    if (generation !== outputGateGeneration || !outputGate.open) return;
+  } else {
+    previousResult = prior;
     document.querySelector("#outputGateTitle").textContent = "前回の保存結果を確認";
     outputNote.textContent = "途中で終了した保存があります。前回の結果だけを確認します。今の手順書は送信されず、共有や書き出しも行いません。";
     (action === "share" ? startShare : startRegistration).textContent = "前回の保存結果を確認する";
   }
   outputPreflight = false;
-  gateStatus.textContent = unresolvedSteps().length ? "確認が必要な手順を選んで、画像の問題を解消してください。"
-    : prior ? "確認後は編集画面に戻って、もう一度操作を選んでください。"
+  gateStatus.textContent = prior ? "前回と同じアカウントで確認後、編集画面に戻ってください。"
+    : unresolvedSteps().length ? "確認が必要な手順を選んで、画像の問題を解消してください。"
     : !draft.steps.length && action === "share" ? "共有するには、最初の手順を追加してください。"
     : "端末の最新の内容を保存します。";
   renderListOnly(); renderOutputSummary();
@@ -1608,9 +1620,16 @@ async function openHandoffTab(origin, metadata, recovery, outputAction, officeFo
     throw new Error("HANDOFF_CANCELLED");
   }
   const base = latest?.handoffId === metadata.handoffId ? latest : metadata;
-  if (run.resultOnly && (!latest || latest.handoffId !== metadata.handoffId ||
-      !["finalize-pending", "completion-pending"].includes(latest.status) ||
-      !["operationId", "claimIntentId", "draftFingerprint", "outputAction", "officeFormat"].every(key => latest[key] === metadata[key]))) throw new Error("PREVIOUS_RESULT_CHANGED");
+  if (run.resultOnly) {
+    const fields = ["handoffId", "draftId", "extensionId", "operationId", "claimIntentId", "draftFingerprint", "outputAction", "officeFormat"];
+    if (!latest || !["finalize-pending", "completion-pending"].includes(latest.status) ||
+        !fields.every(key => latest[key] === metadata[key])) throw new Error("PREVIOUS_RESULT_CHANGED");
+    if (latest.outputAction === "office") {
+      const intent = await readOfficeIntent();
+      if (!isActiveHandoffRun(run)) throw new Error("HANDOFF_CANCELLED");
+      if (intent?.handoffId === latest.handoffId) await clearOfficeIntent();
+    }
+  }
   run.handoffId = base.handoffId;
   if (!latest) await saveHandoffMetadata(base);
   const readyKey = handoffReadyStorageKey(base.handoffId, launchId);
@@ -1741,13 +1760,14 @@ async function startOutput(outputAction, officeFormat = undefined) {
   if (outputAction === "office" && !validOfficeFormat(officeFormat)) return;
   if (outputAction !== "office") officeFormat = undefined;
   const origin = updateRegistrationAvailability();
-  if (!origin || outputPreflight || !textFieldsValid() || outputInFlight || pendingImages.size || unresolvedSteps().length || localWriteFailed || activeHandoffAttempt?.tabState === "activating") return;
-  if (outputAction === "share" && !draft.steps.length && !previousResultId) return;
+  const prior = previousResult;
+  const start = outputAction === "share" ? startShare : startRegistration;
+  if (!origin || !outputGate.open || !start || start.disabled || localWriteFailed || activeHandoffAttempt?.tabState === "activating") return;
   outputInFlight = true;
   improveOutput.hidden = true;
   const previousAttempt = activeHandoffAttempt;
   cancelHandoffRun(previousAttempt);
-  const run = { runId: ++handoffRunGeneration, outputAction, officeFormat, resultOnly: Boolean(previousResultId), cancelled: false, handoffId: null, launchId: null, tabId: null, tabState: "none", tabCleanupStarted: false };
+  const run = { runId: ++handoffRunGeneration, outputAction, officeFormat, resultOnly: Boolean(prior), cancelled: false, handoffId: null, launchId: null, tabId: null, tabState: "none", tabCleanupStarted: false };
   activeHandoffAttempt = run;
   pendingHandoffTabId = null;
   if (activateHandoff) activateHandoff.hidden = true;
@@ -1763,22 +1783,23 @@ async function startOutput(outputAction, officeFormat = undefined) {
   }
   try {
     await withHandoffDraftLock(draft.id, async () => {
-      if (!await persist(undefined, { preflight: true })) throw new Error("LOCAL_SAVE_FAILED");
-      if (pendingImages.size || unresolvedSteps().length) throw new Error("IMAGE_REVIEW_REQUIRED");
+      // A previous result has its own identity and sends no draft content.
+      // Recheck that identity against storage in openHandoffTab. Never fall
+      // through to a new write when another tab has finished the old one.
+      if (!prior) {
+        if (!await persist(undefined, { preflight: true })) throw new Error("LOCAL_SAVE_FAILED");
+        if (pendingImages.size || unresolvedSteps().length) throw new Error("IMAGE_REVIEW_REQUIRED");
+      }
       await pruneExpiredHandoffs();
       const extensionId = chrome.runtime?.id;
-      const draftFingerprint = await fingerprintDraft(draft);
-      const prior = await previousResultOnly(draft, outputAction, officeFormat, undefined, draftFingerprint);
-      if ((prior?.handoffId ?? null) !== previousResultId) throw new Error("PREVIOUS_RESULT_CHANGED");
+      const draftFingerprint = prior?.draftFingerprint ?? await fingerprintDraft(draft);
+      if (!prior && await previousResultOnly(draft, outputAction, officeFormat, undefined, draftFingerprint)) throw new Error("PREVIOUS_RESULT_CHANGED");
       const recovery = prior || await findRecoverableHandoff(draft.id, draftFingerprint, undefined, outputAction, officeFormat);
       const metadata = recovery || createHandoffMetadata(draft.id, outputAction, Date.now(), extensionId, draft.updatedAt, draftFingerprint, officeFormat);
       if (metadata.draftFingerprint !== draftFingerprint && !prior) throw new Error("DRAFT_CHANGED");
       run.handoffId = metadata.handoffId;
       run.launchId = createHandoffAttemptId();
-      if (prior?.outputAction === "office") {
-        const intent = await readOfficeIntent();
-        if (intent?.handoffId === prior.handoffId) await clearOfficeIntent();
-      } else if (!prior && outputAction === "office") {
+      if (!prior && outputAction === "office") {
         await saveOfficeIntent({ draftId: draft.id, handoffId: metadata.handoffId, launchId: run.launchId, officeFormat, draftFingerprint, expiresAt: metadata.expiresAt });
       }
       if (!isActiveHandoffRun(run)) throw new Error("HANDOFF_CANCELLED");
