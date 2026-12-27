@@ -13,7 +13,7 @@ const fixture = `
 const image = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="#f2f6f7"/><rect width="640" height="46" fill="#193039"/><text x="24" y="30" fill="white" font-size="18">サンプル業務画面</text><rect x="28" y="74" width="584" height="240" rx="8" fill="white" stroke="#d7e2e5"/><text x="52" y="114" fill="#183039" font-size="22">申請内容を確認</text><rect x="52" y="140" width="530" height="52" fill="#edf2f3"/><text x="68" y="173" fill="#526671" font-size="18">テスト用の申請情報</text><rect x="420" y="242" width="160" height="46" rx="7" fill="#087f7a"/><text x="478" y="272" fill="white" font-size="18">確認</text></svg>');
 const listeners = new Set();
 window.fixture = {
- state: {}, drafts: [], images: [], messages: [], statusRequests: 0, delay: 0, failure: null, statusFailure: false, draftsFailure: false, imagesFailure: false, tabsUnavailable: false, noActiveTab: false, editorOpens: 0,
+ state: {}, drafts: [], images: [], messages: [], statusRequests: 0, delay: 0, failure: null, statusFailure: false, draftsFailure: false, imagesFailure: false, tabsUnavailable: false, noActiveTab: false, editorOpens: 0, openedIds: [],
  setState(phase, count = 0) {
    this.state = {phase, recording: phase === 'recording', sessionId: 'synthetic-session', mode: 'pc',
      events: Array.from({length:count}, (_,i) => ({eventId:'event-'+i, at:i, kind:'click', labelSource:'caption', label:'申請内容を確認する'})),
@@ -54,18 +54,22 @@ window.chrome = {
      }
      if(message.type==='capture:restore') fixture.state={};
      if(message.type==='capture:finish') {
-       fixture.drafts=[{id:'synthetic-draft',title:'申請内容を確認する手順書',steps:fixture.state.events||[],screenshots:[{id:'image',dataUrl:image}]}];
-       fixture.state={};
-       return {ok:true,value:{draftId:'synthetic-draft',imageCount:fixture.images.length}};
+       fixture.finishSession=message.sessionId;
+       fixture.drafts=[...(fixture.otherDrafts || []),{id:'synthetic-draft',title:'申請内容を確認する手順書',steps:fixture.state.events||[],screenshots:[{id:'image',dataUrl:image}]}];
+       fixture.state=fixture.restoreAfterFinish ? {phase:'restore_pending',restorePending:true,sessionId:'synthetic-draft'} : {phase:null};
+       return {ok:true,value:{draftId:fixture.noDraftId ? undefined : 'synthetic-draft',imageCount:fixture.images.length,restorePending:fixture.restoreAfterFinish}};
      }
      if(message.type==='capture:close-panel') return {ok:true,value:{closed:false}};
      return {ok:true,value:{restorePending:false,restored:true}};
    }
  },
  tabs:{query:async()=>fixture.noActiveTab?[]:[{id:1}],create:async({url})=>{
+   const draftId = decodeURIComponent(new URL(url).hash.slice(1));
+   fixture.beforeOpen?.(draftId);
    if(fixture.tabsUnavailable) throw Error('SYNTHETIC_TAB_DENIAL');
    fixture.editorOpens++;
-   queueMicrotask(()=>{for(const listener of listeners) listener({type:'editor:ready',draftId:'synthetic-draft',ready:true},{url});});
+   fixture.openedIds.push(draftId);
+   queueMicrotask(()=>{for(const listener of listeners) listener({type:'editor:ready',draftId,ready:true},{url});});
    return {id:2};
  }},
  windows:{getCurrent:async()=>({id:1})}
@@ -129,6 +133,230 @@ async function checkLayout(page) {
 }
 
 for (const surface of ["popup", "sidepanel"]) {
+  test(`${surface} retries the failed list choice without opening the last recording or another draft`, { timeout: 30_000 }, async () => withBrowser(async (browser, base) => {
+    const page = await browser.newPage({ viewport: { width: 280, height: 360 }, reducedMotion: "reduce" });
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    const url = `${base}/${surface}/${surface}.html`;
+    const listAction = page.locator(surface === "popup" ? "#openDraft" : '#drafts button[data-draft-id="other-3"]');
+    const notice = page.locator("#draftOpenError");
+    const latest = page.locator("#openRecording");
+    await page.goto(url + "?scenario=review");
+    await page.evaluate(() => {
+      window.close = () => {};
+      fixture.otherDrafts = Array.from({ length: 6 }, (_, i) => ({
+        id: "other-" + i, title: "経費申請の確認 " + i, steps: [{}], updatedAt: "2026-12-01T00:00:00Z"
+      }));
+    });
+    await page.locator("#finish").press("Enter");
+    await latest.waitFor();
+    async function selectOther() {
+      await page.locator("#jumpDrafts").click();
+      if (surface === "popup") {
+        await page.locator("#recentDraft").selectOption("other-3");
+      } else {
+        await page.locator("#draftSearch").fill("経費申請 ３");
+        assert.equal(await page.locator("#drafts button:visible").count(), 1);
+      }
+      await listAction.focus();
+    }
+    await selectOther();
+    await page.evaluate(() => { fixture.tabsUnavailable = true; });
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => !document.querySelector("#jumpDrafts").disabled &&
+      (document.activeElement?.id === "status" || document.querySelector("#draftOpenError:not([hidden])")));
+    assert.ok(await listAction.evaluate(button => button === document.activeElement), "retry must stay with the failed choice, not the recent recording");
+    assert.match(await notice.innerText(), /開けません/);
+    assert.equal(await listAction.getAttribute("aria-describedby"), "draftOpenError");
+    for (const [width, height] of [[280, 360], [320, 480]]) {
+      await page.setViewportSize({ width, height });
+      await checkLayout(page);
+      for (const el of [notice, listAction]) assert.ok(await el.evaluate(node => {
+        const rect = node.getBoundingClientRect();
+        return rect.top >= 0 && rect.bottom <= innerHeight && node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+      }), "the retry and its explanation stay in view");
+    }
+    await page.screenshot({ path: resolve(evidence, `${surface}-list-retry.png`) });
+    await page.evaluate(() => { fixture.tabsUnavailable = false; });
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => fixture.editorOpens === 2 && !document.querySelector("#openRecording").disabled);
+    assert.deepEqual(await page.evaluate(() => fixture.openedIds), ["synthetic-draft", "other-3"]);
+    assert.equal(await notice.isVisible(), false);
+    await latest.press("Enter");
+    await page.waitForFunction(() => fixture.editorOpens === 3 && !document.querySelector("#openRecording").disabled);
+    assert.deepEqual(await page.evaluate(() => fixture.openedIds), ["synthetic-draft", "other-3", "synthetic-draft"]);
+    await selectOther();
+    await page.evaluate(() => {
+      fixture.tabsUnavailable = true;
+      fixture.beforeOpen = id => { fixture.drafts = fixture.drafts.filter(item => item.id !== id); };
+    });
+    await page.keyboard.press("Enter");
+    await page.waitForSelector("#draftOpenError:focus");
+    assert.match(await notice.innerText(), /一覧にありません/);
+    if (surface === "popup") {
+      assert.equal(await page.locator("#recentDraft").inputValue(), "");
+      assert.ok(await listAction.isDisabled());
+    }
+    await page.evaluate(() => { fixture.tabsUnavailable = false; fixture.beforeOpen = null; });
+    await page.keyboard.press("Enter");
+    assert.ok(await latest.isVisible());
+    assert.deepEqual(await page.evaluate(() => fixture.openedIds), ["synthetic-draft", "other-3", "synthetic-draft"]);
+    assert.equal(await page.evaluate(() => fixture.messages.filter(type => type === "capture:finish").length), 1);
+
+    // Neither a lost receipt nor a failed refresh can turn a list selection
+    // into the special recording shortcut. Retry only the cached choice.
+    await page.goto(url + "?scenario=review");
+    await page.evaluate(() => {
+      fixture.noDraftId = true;
+      fixture.otherDrafts = Array.from({ length: 4 }, (_, i) => ({ id: "other-" + i, title: "経費申請の確認 " + i }));
+    });
+    await page.locator("#finish").press("Enter");
+    await page.waitForFunction(() => document.querySelector("#status").textContent.includes("確認できません"));
+    await selectOther();
+    await page.evaluate(() => { fixture.tabsUnavailable = fixture.draftsFailure = true; });
+    await page.keyboard.press("Enter");
+    await notice.waitFor();
+    assert.ok(await listAction.evaluate(node => node === document.activeElement));
+    assert.ok(await latest.isHidden());
+    await page.evaluate(() => { fixture.tabsUnavailable = fixture.draftsFailure = false; });
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => fixture.editorOpens === 1 && !document.querySelector("#openRecording").disabled);
+    assert.deepEqual(await page.evaluate(() => fixture.openedIds), ["other-3"]);
+    assert.ok(await latest.isHidden());
+
+    // A fresh view has no "this recording" shortcut and can lose its last row.
+    await page.goto(url + "?scenario=drafts");
+    await page.locator("#jumpDrafts").click();
+    const only = page.locator(surface === "popup" ? "#openDraft" : "#drafts button");
+    await page.evaluate(() => { fixture.tabsUnavailable = true; });
+    await only.press("Enter");
+    await notice.waitFor();
+    assert.ok(await only.evaluate(button => button === document.activeElement));
+    assert.ok(await latest.isHidden());
+    await page.evaluate(() => { fixture.beforeOpen = () => { fixture.drafts = []; }; });
+    await page.keyboard.press("Enter");
+    await page.waitForSelector("#draftOpenError:focus");
+    assert.ok(await page.locator("#draftSection").isHidden());
+    assert.ok(await latest.isHidden());
+    assert.ok(await page.locator("#start").isEnabled());
+    await page.evaluate(() => { fixture.tabsUnavailable = false; fixture.beforeOpen = null; });
+    await page.keyboard.press("Enter");
+    assert.equal(await page.evaluate(() => fixture.editorOpens), 0);
+    assert.deepEqual(await page.evaluate(() => fixture.messages), []);
+    assert.deepEqual(errors, []);
+  }));
+
+  test(`${surface} returns to the acknowledged recording, independent of other drafts and the selected row`, { timeout: 35_000 }, async () => withBrowser(async (browser, base) => {
+    const page = await browser.newPage({ viewport: { width: 280, height: 320 }, reducedMotion: "reduce" });
+    const url = `${base}/${surface}/${surface}.html`;
+    const open = page.locator("#openRecording");
+    const start = page.locator("#start");
+    const status = page.locator("#status");
+    const finish = page.locator("#finish");
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.goto(url + "?scenario=review");
+    await page.evaluate(() => {
+      // A real action popup can disappear when the editor takes focus. Exercise
+      // the path where this view stays mounted, as in a docked side panel.
+      window.close = () => {};
+      fixture.otherDrafts = Array.from({ length: 6 }, (_, i) => ({
+        id: "other-" + i, title: "別の下書き " + i, updatedAt: "2026-12-01T00:00:00Z", steps: [{}]
+      }));
+    });
+    await finish.press("Enter");
+    await page.waitForSelector("#openRecording:enabled:focus");
+    assert.equal(await page.evaluate(() => fixture.finishSession), "synthetic-session");
+    assert.deepEqual(await page.evaluate(() => fixture.openedIds), ["synthetic-draft"]);
+    assert.equal(await open.evaluate(node => getComputedStyle(node).animationName), "none");
+    assert.notEqual(await open.evaluate(node => getComputedStyle(node).backgroundColor),
+      await start.evaluate(node => getComputedStyle(node).backgroundColor), "start is now the secondary action");
+    for (const [width, height] of [[280,320], [320,384], [360,600], [440,740]]) {
+      await page.setViewportSize({ width, height });
+      await checkLayout(page);
+      assert.ok(await open.evaluate(node => {
+        const rect = node.getBoundingClientRect();
+        return rect.top >= 0 && rect.bottom <= innerHeight && node === document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      }), `reopen remains in view at ${width} × ${height}`);
+      await page.screenshot({ path: resolve(evidence, `${surface}-saved-${width}.png`) });
+    }
+    await page.locator("#jumpDrafts").click();
+    if (surface === "sidepanel") {
+      await page.locator("#draftSearch").fill("別の下書き 3");
+      assert.equal(await page.locator("#drafts button:visible").count(), 1);
+    } else {
+      await page.locator("#recentDraft").selectOption("other-3");
+    }
+    await page.evaluate(() => { fixture.tabsUnavailable = true; });
+    await open.focus();
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.activeElement?.id === "status" && document.activeElement.textContent.includes("開けません"));
+    await page.keyboard.press("Tab");
+    assert.ok(await open.evaluate(node => node === document.activeElement));
+    await page.evaluate(() => {
+      fixture.tabsUnavailable = false;
+      const open = document.querySelector("#openRecording");
+      open.click(); open.click();
+    });
+    await page.waitForFunction(() => fixture.openedIds.length === 2 && !document.querySelector("#openRecording").disabled);
+    assert.deepEqual(await page.evaluate(() => fixture.openedIds), ["synthetic-draft", "synthetic-draft"]);
+    assert.equal(await page.evaluate(() => fixture.messages.filter(type => type === "capture:finish").length), 1);
+    await start.click();
+    await finish.waitFor();
+    assert.equal(await open.isVisible(), false);
+    await page.locator("#cancel").click();
+    await page.locator("#discardDialog .danger").click();
+    await page.waitForSelector("#start:enabled");
+    assert.equal(await open.isVisible(), false, "the completed link belongs to one recording");
+    assert.equal(await start.textContent(), "記録を開始");
+    assert.match(await status.textContent(), /下書きは残っています/);
+    await page.goto(url + "?scenario=drafts");
+    await page.locator("#jumpDrafts").click();
+    assert.equal(await open.isVisible(), false, "a new view cannot identify a recording from draft order");
+    assert.equal(await page.locator(surface === "popup" ? "#recentDraft:focus" : "#drafts button:focus").count(), 1);
+    assert.deepEqual(errors, []);
+  }));
+
+  test(`${surface} never guesses an unacknowledged draft and prioritizes restoration`, { timeout: 30_000 }, async () => withBrowser(async (browser, base) => {
+    const page = await browser.newPage({ viewport: { width: 320, height: 480 }, reducedMotion: "reduce", forcedColors: "active" });
+    const url = `${base}/${surface}/${surface}.html?scenario=review`;
+    const open = page.locator("#openRecording");
+    await page.goto(url);
+    await page.evaluate(() => { fixture.noDraftId = true; });
+    await page.locator("#finish").press("Enter");
+    await page.waitForFunction(() => document.querySelector("#status").textContent.includes("確認できません"));
+    assert.equal(await open.isVisible(), false);
+    await page.locator("#jumpDrafts").click();
+    assert.equal(await page.evaluate(() => fixture.editorOpens), 0, "a single draft in the list is not proof of identity");
+    await page.goto(url);
+    await page.evaluate(() => { fixture.tabsUnavailable = fixture.draftsFailure = true; });
+    await page.locator("#finish").press("Enter");
+    await page.waitForFunction(() => document.querySelector("#status").textContent.includes("編集画面と下書き一覧"));
+    await page.setViewportSize({ width: 280, height: 320 });
+    await open.waitFor();
+    assert.ok(await open.evaluate(node => node.getBoundingClientRect().bottom + 5 <= innerHeight), "leave room for the focus outline");
+    await page.screenshot({ path: resolve(evidence, `${surface}-saved-list-failure.png`) });
+    await page.evaluate(() => { fixture.tabsUnavailable = false; });
+    await open.press("Enter");
+    await page.waitForFunction(() => fixture.editorOpens === 1);
+    assert.deepEqual(await page.evaluate(() => fixture.openedIds), ["synthetic-draft"]);
+    await page.setViewportSize({ width: 320, height: 480 });
+    await page.emulateMedia({ reducedMotion: "no-preference", forcedColors: "active" });
+    await page.goto(url);
+    await page.evaluate(() => { fixture.restoreAfterFinish = true; });
+    await page.locator("#finish").press("Enter");
+    await page.waitForSelector("#restore:enabled:focus");
+    assert.equal(await open.isVisible(), false);
+    await page.keyboard.press("Enter");
+    await page.waitForSelector("#openRecording:enabled:focus");
+    await checkLayout(page);
+    assert.equal(await open.evaluate(node => getComputedStyle(node).animationDuration), "0.14s");
+    await page.screenshot({ path: resolve(evidence, `${surface}-restored-forced-colors.png`), animations: "disabled" });
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => fixture.editorOpens === 2);
+    assert.deepEqual(await page.evaluate(() => fixture.openedIds), ["synthetic-draft", "synthetic-draft"]);
+  }));
+
   test(`${surface} has coherent narrow states, keyboard focus and repeated-action guards`, {timeout:60_000}, async () => withBrowser(async (browser, base) => {
     const page = await browser.newPage({viewport:{width:360,height:720}, reducedMotion:"reduce"});
     const errors=[];
@@ -171,9 +399,9 @@ for (const surface of ["popup", "sidepanel"]) {
     await page.screenshot({path:resolve(evidence,`${surface}-saved-editor-unavailable.png`)});
     for (const width of [280,360]) {
       await page.setViewportSize({width,height:720});
-      const recoveryAction = surface === 'popup' ? '#openDraft' : '#drafts button';
+      const recoveryAction = '#openRecording';
       assert.equal(await page.locator(recoveryAction).first().evaluate(el=>{const rect=el.getBoundingClientRect();return rect.top>=0 && rect.bottom<=innerHeight;}),true,'saved-draft recovery action is visible without scrolling');
-      assert.equal(await page.locator('#draftSection').evaluate(el=>el.previousElementSibling?.id==='status'),true,'the visual recovery priority also matches DOM/tab order');
+      assert.equal(await page.locator(recoveryAction).evaluate(el=>el.previousElementSibling?.id==='status'),true,'the visual recovery priority also matches DOM/tab order');
       await checkLayout(page);
       await page.screenshot({path:resolve(evidence,`${surface}-${width}-saved-editor-recovery.png`)});
     }

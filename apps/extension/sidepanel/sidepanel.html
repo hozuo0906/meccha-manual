@@ -27,6 +27,7 @@
     </div>
 
     <p id="status" class="status" tabindex="-1" role="status" aria-live="polite" aria-atomic="true">記録の状態を確認しています…</p>
+    <button id="openRecording" type="button" class="primary" aria-describedby="status" hidden>この記録の下書きを開く</button>
 
     <section id="startSection" class="start-section" aria-label="記録の準備">
       <p class="intro-copy"><span>このタブの操作だけを記録し、</span><span>画像付きの手順書を作ります。</span></p>
@@ -86,6 +87,7 @@
       <ol id="liveSteps" class="step-list"></ol>
     </section>
 
+    <p id="draftOpenError" class="draft-open-error" role="alert" tabindex="-1" hidden></p>
     <section id="draftSection" class="draft-section" hidden aria-labelledby="draftTitle">
       <div class="draft-toolbar">
         <div class="section-heading">
@@ -97,7 +99,7 @@
         </div>
         <div id="draftFinder" class="draft-finder" hidden>
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.75"/><path d="m16 16 5 5"/></svg>
-          <input type="search" id="draftSearch" autocomplete="off" spellcheck="false" maxlength="120" aria-controls="drafts" aria-label="タイトルや手順数で下書きを検索" placeholder="タイトルや手順数で検索">
+          <input type="search" id="draftSearch" autocomplete="off" spellcheck="false" maxlength="120" aria-controls="drafts" aria-describedby="draftSearchExample" aria-label="タイトルや手順数で下書きを検索" placeholder="タイトルや手順数で検索">
           <button id="clearSearch" type="button" aria-label="検索をクリア" hidden>
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12m-12 0L18 6"/></svg>
           </button>
@@ -105,7 +107,7 @@
       </div>
       <p id="draftResult" class="visually-hidden" role="status"></p>
       <div id="drafts" class="draft-list"></div>
-      <p id="noDrafts" class="no-drafts" hidden>一致する下書きがありません。<br>別の言葉や「8手順」などで検索してください。</p>
+      <p id="noDrafts" class="no-drafts" hidden><strong>一致する下書きがありません。</strong><br><span id="draftSearchExample">スペースで条件を区切れます。<br>例　予約 8手順</span></p>
       <p class="local-note">拡張機能やブラウザのデータを削除すると、端末内の下書きは復元できません。</p>
     </section>
 

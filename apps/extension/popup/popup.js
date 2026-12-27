@@ -3,6 +3,9 @@ import { draftStore } from "../storage/draft-store.js";
 const mode = document.querySelector("#mode");
 const modeBadge = document.querySelector("#modeBadge");
 const start = document.querySelector("#start");
+const heading = document.querySelector(".intro h1");
+const openRecording = document.querySelector("#openRecording");
+const jumpDrafts = document.querySelector("#jumpDrafts");
 const finish = document.querySelector("#finish");
 const pause = document.querySelector("#pause");
 const resume = document.querySelector("#resume");
@@ -14,23 +17,32 @@ const draftSection = document.querySelector("#draftSection");
 const recentDraft = document.querySelector("#recentDraft");
 const recentDetails = document.querySelector("#recentDetails");
 const openDraft = document.querySelector("#openDraft");
+const draftOpenError = document.querySelector("#draftOpenError");
 const recordingState = document.querySelector("#recordingState");
 const SITE_GUIDANCE = "記録したいサイトを開き、「めっちゃマニュアル」のアイコンを押してください。\n「新しいタブ」や拡張機能の管理画面では記録できません。";
 let currentCaptureState = {};
 let operationInFlight = false;
 let captureStateAvailable = false;
+// Keep the acknowledged id only for this view. Reopening the popup gives a
+// choice of local drafts, never a guessed link to the most recently edited one.
+let finishedDraftId = null;
 
 function syncDraftRecoveryPlacement(recovery = false) {
   const promote = recovery && !draftSection.hidden;
   draftSection.setAttribute?.("data-recovery", String(promote));
-  if (promote && draftSection.previousElementSibling !== status) status.insertAdjacentElement?.("afterend", draftSection);
-  else if (!promote && draftSection.previousElementSibling === status) document.querySelector("main")?.append?.(draftSection);
+  if (promote && draftSection.previousElementSibling !== openRecording) openRecording.insertAdjacentElement?.("afterend", draftSection);
+  else if (!promote && draftSection.previousElementSibling === openRecording) document.querySelector("main")?.append?.(draftSection);
 }
 
 function syncControlAvailability() {
   for (const button of [start, pause, finish, resume, cancel, restore]) button.disabled = operationInFlight || !captureStateAvailable;
   mode.disabled = start.disabled || start.hidden;
-  recentDraft.disabled = openDraft.disabled = operationInFlight;
+  recentDraft.disabled = operationInFlight;
+  openDraft.disabled = operationInFlight || !recentDraft.value;
+  openRecording.hidden = start.hidden || !finishedDraftId;
+  openRecording.disabled = jumpDrafts.disabled = operationInFlight;
+  heading.textContent = openRecording.hidden || recordingState.getAttribute?.("data-phase") === "start_failed" ? "操作を記録" : "記録完了";
+  if (!operationInFlight) start.textContent = openRecording.hidden ? "記録を開始" : "新しい記録を開始";
 }
 
 function showUnavailable() {
@@ -54,14 +66,17 @@ async function refreshCaptureState() {
 
 async function withBusy(button, label, action) {
   if (operationInFlight) return;
+  clearDraftError();
   operationInFlight = true;
   const originalLabel = button.textContent;
   const hadFocus = document.activeElement === button;
   button.textContent = label;
   button.setAttribute?.("aria-busy", "true");
   syncControlAvailability();
-  status.setAttribute?.("data-tone", "info");
-  status.textContent = label;
+  if (button !== openDraft) {
+    status.setAttribute?.("data-tone", "info");
+    status.textContent = label;
+  }
   try { await action(); }
   finally {
     operationInFlight = false;
@@ -70,9 +85,15 @@ async function withBusy(button, label, action) {
     syncControlAvailability();
     const focusUnclaimed = !document.activeElement || document.activeElement === document.body || document.activeElement === button;
     if (hadFocus && focusUnclaimed) {
-      if (!button.hidden && !button.disabled && button.getClientRects?.().length) button.focus({ preventScroll: true });
-      else if (status.textContent.includes("編集画面を開けません")) status.focus?.();
-      else [pause, resume, restore, finish, start].find((target) => !target.hidden && !target.disabled && target.getClientRects?.().length)?.focus({ preventScroll: true });
+      if (button === openDraft) {
+        if (openDraft.disabled) draftOpenError.focus();
+        else {
+          openDraft.focus();
+          if (!draftOpenError.hidden) draftOpenError.scrollIntoView({ block: "nearest" });
+        }
+      } else if (status.textContent.includes("編集画面を開けません")) status.focus?.();
+      else if (!button.hidden && !button.disabled && button.getClientRects?.().length) button.focus({ preventScroll: true });
+      else [pause, resume, restore, finish, openRecording, jumpDrafts, start].find((target) => !target.hidden && !target.disabled && target.getClientRects?.().length)?.focus();
     }
   }
 }
@@ -90,7 +111,8 @@ function renderCaptureState(state = {}) {
   const active = ["recording", "paused", "finish_failed", "reinjection_failed", "cancel_failed"].includes(state.phase);
   const waitingForRestore = Boolean(state.restorePending || state.phase === "starting" || state.phase === "restore_pending");
   const phase = waitingForRestore ? "restore_pending" : state.phase || "idle";
-  recordingState.textContent = ({ recording: "操作を記録中", paused: "一時停止中", finish_failed: "終了できません", reinjection_failed: "再開が必要", cancel_failed: "取消を再試行", restore_pending: "復元が必要" })[phase] || "準備完了";
+  if (active || state.phase === "starting" || (state.sessionId && state.sessionId !== finishedDraftId)) finishedDraftId = null;
+  recordingState.textContent = ({ recording: "操作を記録中", paused: "一時停止中", finish_failed: "終了できません", reinjection_failed: "再開が必要", cancel_failed: "取消を再試行", restore_pending: "復元が必要" })[phase] || (finishedDraftId ? "下書き保存済み" : "準備完了");
   recordingState.setAttribute?.("data-phase", phase);
   status.setAttribute?.("data-tone", phase.endsWith("_failed") ? "error" : waitingForRestore || state.captureLimitReached ? "warning" : "info");
   if (state.mode) mode.value = state.mode;
@@ -122,6 +144,9 @@ function renderCaptureState(state = {}) {
     status.textContent = "記録を始めたタブで「再開」を押してください。";
   } else if (state.recording || state.phase === "recording") {
     status.textContent = "記録を始めたタブで操作し、終わったら「終了して編集」を押してください。画像は未加工です。";
+  } else if (finishedDraftId) {
+    status.setAttribute?.("data-tone", "success");
+    status.textContent = "下書きを端末に保存しました。";
   } else {
     status.textContent = "";
   }
@@ -147,11 +172,9 @@ function finishFailureMessage(state, statusAvailable, draftsState) {
 }
 
 function savedDraftOpenMessage(draftsState) {
-  return draftsState?.available && draftsState.count > 0
-    ? "記録は保存しましたが、編集画面を開けませんでした。下書き一覧から開いてください。"
-    : draftsState?.available
-      ? "記録は保存しましたが、編集画面を開けませんでした。もう一度この画面を開いて確認してください。"
-      : "記録は保存しましたが、編集画面と下書き一覧を表示できませんでした。もう一度この画面を開いて確認してください。";
+  if (!draftsState.available) return "記録は保存しましたが、編集画面と下書き一覧を表示できませんでした。下のボタンでも開けない場合は、もう一度この画面を開いて確認してください。";
+  if (openRecording.hidden) return "記録は保存しましたが、編集画面を開けませんでした。この下書きが一覧にありません。もう一度この画面を開いて確認してください。";
+  return "記録は保存しましたが、編集画面を開けませんでした。もう一度開いてください。";
 }
 
 async function showFinishFailureOutcome() {
@@ -171,18 +194,30 @@ async function showFinishFailureOutcome() {
   status.textContent = finishFailureMessage(current, statusAvailable, draftsState);
 }
 
+function clearDraftError() {
+  draftOpenError.hidden = true;
+  openDraft.removeAttribute?.("aria-describedby");
+}
+
 function showSelectedDraft() {
+  clearDraftError();
+  openDraft.disabled = operationInFlight || !recentDraft.value;
   const details = recentDraft.selectedOptions?.[0]?.title;
   recentDetails.hidden = !details;
   recentDetails.textContent = details || "";
 }
 recentDraft.addEventListener("change", showSelectedDraft);
+jumpDrafts.addEventListener("click", () => {
+  draftSection.scrollIntoView({ block: "start" });
+  recentDraft.focus({ preventScroll: true });
+});
 
-async function refreshDrafts() {
+async function refreshDrafts(selectedId) {
   try {
     const drafts = (await draftStore.list()).sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
     recentDraft.replaceChildren();
     document.querySelector("#draftCount").textContent = String(drafts.length);
+    document.querySelector("#jumpCount").textContent = String(drafts.length);
     for (const draft of drafts) {
       const option = document.createElement("option");
       option.value = draft.id;
@@ -194,11 +229,26 @@ async function refreshDrafts() {
       }) + " 更新" : "";
       recentDraft.append(option);
     }
+    // A refresh after a failed open must never select another draft for retry.
+    if (selectedId) {
+      recentDraft.value = selectedId;
+      if (!recentDraft.value && drafts.length) {
+        const prompt = document.createElement("option");
+        prompt.textContent = "下書きを選んでください";
+        prompt.value = "";
+        prompt.disabled = prompt.selected = true;
+        recentDraft.prepend(prompt);
+      }
+      if (finishedDraftId && !drafts.some(item => item.id === finishedDraftId)) {
+        finishedDraftId = null;
+        if (captureStateAvailable) renderCaptureState(currentCaptureState);
+      }
+    }
     showSelectedDraft();
-    draftSection.hidden = drafts.length === 0;
+    jumpDrafts.hidden = draftSection.hidden = drafts.length === 0;
     return { available: true, count: drafts.length };
   } catch {
-    draftSection.hidden = true;
+    if (!selectedId) jumpDrafts.hidden = draftSection.hidden = true;
     return { available: false, count: 0 };
   }
 }
@@ -231,14 +281,14 @@ start.addEventListener("click", () => withBusy(start, "記録を開始してい�
 finish.addEventListener("click", () => withBusy(finish, "保存中…", async () => {
   let result;
   try {
-    result = await send({ type: "capture:finish" });
+    result = await send({ type: "capture:finish", sessionId: currentCaptureState.sessionId ?? undefined });
   } catch {
     await showFinishFailureOutcome();
     return;
   }
 
   const { draftId, restorePending } = result || {};
-  if (typeof draftId !== "string" || !draftId) {
+  if (typeof draftId !== "string" || !draftId.trim()) {
     await showFinishFailureOutcome();
     return;
   }
@@ -249,6 +299,12 @@ finish.addEventListener("click", () => withBusy(finish, "保存中…", async ()
     editorOpenError = error;
   }
   const draftsState = await refreshDrafts();
+  const listed = [...(recentDraft.options || [])].some((option) => option.value === draftId);
+  finishedDraftId = listed || !draftsState.available ? draftId : null;
+  if (listed) {
+    recentDraft.value = draftId;
+    showSelectedDraft();
+  }
   renderCaptureState({ restorePending: Boolean(restorePending), sessionId: restorePending ? draftId : null });
   if (restorePending) {
     return;
@@ -256,10 +312,8 @@ finish.addEventListener("click", () => withBusy(finish, "保存中…", async ()
     recordingState.textContent = "編集待ち";
     recordingState.setAttribute?.("data-phase", "editor_failed");
     status.setAttribute?.("data-tone", "error");
-    if ([...(recentDraft.options || [])].some((option) => option.value === draftId)) recentDraft.value = draftId;
-    showSelectedDraft();
     status.textContent = savedDraftOpenMessage(draftsState);
-    syncDraftRecoveryPlacement(true);
+    syncDraftRecoveryPlacement(!finishedDraftId);
   } else {
     status.setAttribute?.("data-tone", "success");
     status.textContent = "下書きを端末に保存し、編集画面を開きました。";
@@ -329,17 +383,37 @@ restore.addEventListener("click", () => withBusy(restore, "画面を復元して
   }
 }));
 
-openDraft.addEventListener("click", () => withBusy(openDraft, "下書きを開いています…", async () => {
-  if (!recentDraft.value) return;
+async function openDraftEditor(draftId, fromList = false) {
+  if (!draftId) return;
   try {
-    await chrome.tabs.create({ url: chrome.runtime.getURL(`editor/editor.html#${encodeURIComponent(recentDraft.value)}`) });
+    await chrome.tabs.create({ url: chrome.runtime.getURL(`editor/editor.html#${encodeURIComponent(draftId)}`) });
+    if (captureStateAvailable) renderCaptureState(currentCaptureState);
     status.setAttribute?.("data-tone", "success");
     status.textContent = "下書きの編集画面を開きました。";
   } catch {
+    if (fromList) {
+      await refreshDrafts(draftId);
+      if (recentDraft.value === draftId) {
+        openDraft.before(draftOpenError);
+        openDraft.setAttribute("aria-describedby", "draftOpenError");
+        draftOpenError.textContent = "編集画面を開けませんでした。この下書きをもう一度開いてください。";
+      } else {
+        draftSection.before(draftOpenError);
+        draftOpenError.textContent = "選んだ下書きが一覧にありません。" + (draftSection.hidden ? "" : "別の下書きを選んでください。");
+      }
+      draftOpenError.hidden = false;
+      return;
+    }
     status.setAttribute?.("data-tone", "error");
     status.textContent = "編集画面を開けませんでした。下書きはこの端末に残っています。もう一度開いてください。";
   }
-}));
+}
+
+openDraft.addEventListener("click", () => withBusy(openDraft, "下書きを開いています…", () => openDraftEditor(recentDraft.value, true)));
+openRecording.addEventListener("click", () => {
+  if (!finishedDraftId || openRecording.hidden) return;
+  return withBusy(openRecording, "下書きを開いています…", () => openDraftEditor(finishedDraftId));
+});
 
 Promise.all([
   refreshCaptureState(),

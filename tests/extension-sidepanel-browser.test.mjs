@@ -658,6 +658,19 @@ test("long local draft lists keep the committed Japanese search and the focused 
     assert.equal(await shown.count(), 28);
     await search.fill("該当しないもの");
     assert.equal(await page.locator("#noDrafts").isVisible(), true);
+    const hint = page.locator("#draftSearchExample");
+    assert.equal(await search.getAttribute("aria-describedby"), "draftSearchExample");
+    assert.match(await hint.innerText(), /スペース.*\n例\s+予約 8手順/u);
+    assert.ok(await hint.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight;
+    }));
+    await search.fill("予約 8手順");
+    assert.equal(await shown.count(), 1);
+    assert.equal(await shown.locator("h3").innerText(), "TSM 予約を確定する");
+    assert.match(await shown.locator("p").innerText(), /^8手順/u);
+    assert.ok(await page.locator("#noDrafts").isHidden());
+    await search.fill("該当しないもの");
     await page.locator("#clearSearch").click();
     assert.equal(await shown.count(), 28);
     assert.equal(await page.locator("#draftSearch:focus").count(), 1);
@@ -730,7 +743,34 @@ test("a saved recording with a missing image retains its warning across the next
     assert.match(await page.locator("#status").innerText(), /1件は画像を記録できませんでした/);
     assert.match(await page.locator("#introTitle").innerText(), /下書き保存済み/);
     assert.equal(await page.locator("#drafts button").count(), 1);
+    assert.ok(await page.locator("#openRecording").isVisible());
     assert.equal(await page.evaluate(() => panelFixture.finishes.length), 1);
+  });
+});
+
+test("another recording takes priority over a late finish receipt and its shortcut", { timeout: 20_000 }, async () => {
+  await withSyntheticPanel(async (page) => {
+    await page.evaluate(async () => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      await draftStore.put({ id: "draft", title: "完了した下書き", steps: [{}], screenshots: [] });
+      panelFixture.saved = { draftId: "draft", imageCount: 1 };
+      panelFixture.failOpen = false;
+    });
+    await page.locator("#finish").press("Enter");
+    await page.waitForFunction(() => Boolean(panelFixture.ready));
+    await page.evaluate(() => {
+      panelFixture.state = { phase: "recording", sessionId: "two", events: [] };
+      panelFixture.ready();
+    });
+    await page.waitForSelector("#finish:enabled:not([aria-busy])");
+    assert.ok(await page.locator("#openRecording").isHidden());
+    assert.ok(await page.locator("#liveSection:focus").count(), "Enter must not stop the newer session");
+    await page.keyboard.press("Enter");
+    assert.equal(await page.evaluate(() => panelFixture.finishes.length), 1);
+    await page.evaluate(() => { panelFixture.state = { phase: null }; });
+    await page.waitForSelector("#start:enabled");
+    assert.ok(await page.locator("#openRecording").isHidden());
+    assert.ok(await page.locator("#jumpDrafts").isVisible());
   });
 });
 
@@ -794,10 +834,9 @@ test("narrow sidepanel keeps cover consent scoped to a single recording and leav
     });
     const reopen = page.locator("#drafts button");
     await reopen.click();
-    await page.waitForSelector("#introTitle[data-phase=editor_failed]");
-    assert.equal(await page.evaluate(() => document.activeElement.id), "status");
-    assert.match(await page.locator("#status").innerText(), /この端末に残って/);
-    await page.keyboard.press("Tab");
+    await page.waitForSelector('#drafts button[aria-describedby="draftOpenError"]:focus');
+    assert.match(await page.locator("#drafts #draftOpenError").innerText(), /この端末に残って/);
+    assert.doesNotMatch(await page.locator("#status").innerText(), /開けません/);
     assert.ok(await reopen.evaluate((button) => document.activeElement === button));
     await page.evaluate(() => { panelFixture.failOpen = false; });
     await page.keyboard.press("Enter");

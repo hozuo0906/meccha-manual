@@ -13,7 +13,8 @@
 .popup .recent-details { font-size: .75rem; color: var(--muted); }
 .popup #status[data-tone="info"] { background: var(--water); }
 .popup:has([data-phase="paused"]) #status[data-tone="info"] { color: #70400d; background: #fff5e3; }
-.popup:has(#start[hidden]) :is(.start-section, #draftSection, h1) { display: none; }
+.popup:has(#start[hidden]) :is(.start-section, #draftSection, .draft-jump, h1) { display: none; }
+.popup:has(#start[hidden]) .local-badge { display: inline-flex; }
 .popup:has(#start[hidden]) .recording-state { margin-left: 4px; font-size: .9375rem; font-weight: 700; }
 .popup:has(#start[hidden]) .mode-badge:not(:empty) { display: inline-flex; }
 .popup:has(#start[hidden]) .controls { padding-top: 4px; }
