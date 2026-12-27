@@ -954,6 +954,112 @@ function reserveScrollbar(page) {
   ` });
 }
 
+test("editing the instruction keeps the caret and returns to the same step in compact layouts", { timeout: 40_000 }, async () => {
+  await withLocalReader(4, async (page, id) => {
+    const edit = page.locator(".edit-instruction");
+    const summary = page.locator(".step-menu summary");
+    const bulk = page.locator("#editWording");
+    const entry = page.getByRole("textbox", { name: "操作の説明", exact: true });
+    const back = page.locator(".return-to-step");
+    const saved = () => page.locator("#saveState[data-state=saved]").waitFor();
+    const resize = async (width, height) => {
+      await page.setViewportSize({ width, height });
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    };
+    const visible = async locator => {
+      assert.equal(await locator.evaluate(node => {
+        const r = node.getBoundingClientRect();
+        return r.width >= 44 && r.height >= 44 && [r.top + 3, r.bottom - 3].every(y =>
+          node.contains(document.elementFromPoint(r.left + r.width / 2, y)));
+      }), true, String(locator) + " must clear both toolbars");
+    };
+    await resize(844, 390);
+    await visible(edit);
+    assert.equal(await edit.getAttribute("aria-controls"), await entry.getAttribute("id"));
+    const before = await entry.inputValue();
+    await edit.focus();
+    await page.keyboard.down("Enter");
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    await visible(entry);
+    await visible(back);
+    assert.equal(await entry.inputValue(), before, "holding Enter must not insert a newline");
+    await entry.dispatchEvent("keydown", { key: "Escape", isComposing: true, bubbles: true, cancelable: true });
+    assert.equal(await entry.evaluate(node => node === document.activeElement), true);
+    const text = "予約日時と担当者を確認してください。".repeat(24);
+    await entry.fill(text);
+    await entry.press("End");
+    await entry.press("Enter");
+    await page.keyboard.insertText("確定を選びます。");
+    const changed = text + "\n確定を選びます。";
+    await saved();
+    assert.equal(await entry.inputValue(), changed);
+    await resize(1366, 768);
+    const excerpt = page.locator(".step-heading .instruction-summary");
+    await excerpt.waitFor();
+    assert.equal(await excerpt.textContent(), changed);
+    assert.equal(await page.locator(".step-heading").evaluate(n => n.scrollWidth <= n.clientWidth + 1), true);
+    await page.keyboard.press("Escape");
+    await excerpt.click();
+    await visible(entry);
+    await visible(back);
+    await entry.evaluate(node => node.setSelectionRange(2, 6));
+    for (const [width, height] of [[390,844],[769,330],[416,320],[320,480]]) {
+      await resize(width, height);
+      await visible(entry);
+      await visible(back);
+      assert.deepEqual(await entry.evaluate(n => [n === document.activeElement, n.selectionStart, n.selectionEnd]), [true, 2, 6]);
+    }
+    await page.keyboard.press("Escape");
+    await visible(edit);
+    assert.equal(await page.locator(".edit-instruction:focus").count(), 1);
+    await edit.press("Enter");
+    assert.deepEqual(await entry.evaluate(n => [n.selectionStart, n.selectionEnd]), [2, 6]);
+    await back.click();
+    await visible(edit);
+    await page.keyboard.press("Control+z");
+    await saved();
+    assert.equal(await entry.inputValue(), before);
+    assert.equal(await excerpt.textContent(), before);
+    await page.keyboard.press("Control+Shift+z");
+    await saved();
+    await page.reload();
+    assert.equal(await entry.inputValue(), changed);
+    assert.equal(await page.locator("#steps [aria-current=step]").getAttribute("data-step-id"), "step-1");
+
+    await resize(844, 390);
+    await prepareShortReview(page, id);
+    await reserveScrollbar(page);
+    assert.equal(await page.getByRole("button", { name: "一括編集", exact: true }).count(), 1);
+    await bulk.focus();
+    await resize(416, 320);
+    await page.locator(".step-menu summary:focus").waitFor();
+    await visible(edit);
+    await summary.press("Enter");
+    await page.keyboard.press("Tab");
+    await page.locator(".step-controls #editWording:focus").waitFor();
+    assert.equal(await page.getByRole("button", { name: "操作文を整える", exact: true }).count(), 1);
+    await visible(bulk);
+    await resize(844, 390);
+    await page.locator(".step-heading > #editWording:focus").waitFor();
+    assert.equal(await page.locator(".step-menu[open]").count(), 0);
+    await resize(416, 320);
+    await summary.press("Enter");
+    await bulk.press("Enter");
+    await page.locator("#writingDialog[open]").waitFor();
+    await page.keyboard.press("Escape");
+    await page.locator(".step-menu summary:focus").waitFor();
+    await visible(summary);
+    await edit.press("Enter");
+    await visible(entry);
+    await visible(back);
+    await page.keyboard.press("Escape");
+    await page.locator(".edit-instruction:focus").waitFor();
+    await visible(edit);
+    assert.equal(await page.locator("#detail [data-confirm-next]:enabled").count(), 1);
+  });
+});
+
 // Keep the full position readable between two 44px targets, even with the
 // compact copy proposal sharing their row in landscape.
 test("the step number and total fit between the arrows in a 200-step review", { timeout: 30_000 }, async () => {
@@ -972,9 +1078,10 @@ test("the step number and total fit between the arrows in a 200-step review", { 
     await page.locator('#steps button[data-step-id="step-199"]').click();
     await page.locator("#step-step-199 canvas[data-preview-rendered=true]").waitFor();
     await reserveScrollbar(page);
-    for (const width of [416, 440, 480]) {
-      await page.setViewportSize({ width, height: 320 });
-      await page.locator("#quickCopyCompact").waitFor();
+    for (const [width, height] of [[320,480],[416,320],[440,320],[480,320],[568,320],[769,330],[941,768]]) {
+      await page.setViewportSize({ width, height });
+      const floated = width >= 416 && width <= 768;
+      if (floated) await page.locator("#quickCopyCompact").waitFor();
       const result = await page.locator(".step-heading h3").evaluate(heading => {
         const box = selector => document.querySelector(selector).getBoundingClientRect();
         const range = document.createRange();
@@ -985,10 +1092,14 @@ test("the step number and total fit between the arrows in a 200-step review", { 
           text: heading.textContent,
           fits: rows.length > 0 && rows.every(r => r.left >= prev.right && r.right <= next.left),
           size: prev.width >= 44 && next.width >= 44,
-          visible: next.right < box("#quickCopyCompact").left
+          visible: [heading.parentElement, document.querySelector(".review-progress")].every(node =>
+            node.scrollWidth <= node.clientWidth + 1),
+          clearsProposal: next.right < box("#quickCopyCompact").left
         };
       });
-      assert.deepEqual(result, { text: "手順 199 / 200", fits: true, size: true, visible: true }, String(width));
+      const { clearsProposal, ...geometry } = result;
+      assert.deepEqual(geometry, { text: "手順 199 / 200", fits: true, size: true, visible: true }, String(width));
+      if (floated) assert.equal(clearsProposal, true);
     }
   });
 });
@@ -1024,7 +1135,7 @@ test("short windows show the image, privacy guidance and both decisions before a
       try {
         for (const size of [[320,480],[320,568],[361,480],[416,320],[480,320],[769,330],[769,516]]) {
           await checkControls(...size);
-          const tooSmall = await page.locator(".prev-step,.next-step,#editWording:visible,.step-menu summary").evaluateAll(controls =>
+          const tooSmall = await page.locator(".prev-step,.next-step,.edit-instruction:visible,#editWording:visible,.step-menu summary").evaluateAll(controls =>
             controls.filter(control => {
               const r = control.getBoundingClientRect();
               return r.width < 44 || r.height < 44;
@@ -1478,6 +1589,11 @@ test("writing review preserves shortening when filling one label and restores vi
     assert.match(await page.locator("#quickCopy").innerText(), /4手順にまとめる/);
     for (const [width, height] of [[320, 480], [683, 384]]) {
       await page.setViewportSize({ width, height });
+      const more = page.locator(".step-menu summary");
+      if (width === 320) {
+        await page.locator(".step-controls #editWording").waitFor({ state: "attached" });
+        await more.click();
+      }
       await open.click();
       await page.locator("#writingPolite").check();
       await page.locator("#writingFields [data-kind=target]").fill("予約を更新");
@@ -1486,6 +1602,7 @@ test("writing review preserves shortening when filling one label and restores vi
       await page.locator("#writingApply").click();
       await page.waitForFunction(() => document.activeElement?.matches("#detail textarea"));
       assert.equal(await open.isVisible(), false);
+      assert.equal(await open.evaluate(button => button.hidden), true);
       await page.waitForFunction(() => {
         const el = document.activeElement;
         const box = el.getBoundingClientRect();
@@ -1493,7 +1610,10 @@ test("writing review preserves shortening when filling one label and restores vi
       }, null, { timeout: 3000 });
       await page.keyboard.press("Tab");
       await page.evaluate(() => document.querySelector("#undo").click());
+      if (width === 320) await more.click();
       await open.waitFor();
+      assert.equal(await open.isEnabled(), true);
+      if (width === 320) await more.click();
       await page.locator("#quickCopyCompact").waitFor();
     }
   });

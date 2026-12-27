@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { resolve, sep } from "node:path";
-import { chromium } from "./support/test-browser.mjs";
+import { chromium, assertPracticeControl } from "./support/test-browser.mjs";
 
 // Real editor modules and local draft store, with a synthetic two-frame
 // exercise. Fulfill requests in memory instead of starting a remote service.
-async function withReader(run, { overlap = false } = {}) {
+async function withReader(run, { overlap = false, wide = false } = {}) {
   const root = fileURLToPath(new URL("../apps/extension/", import.meta.url));
   const base = "http://127.0.0.1:17041";
   const context = await chromium.launchPersistentContext("", {
@@ -29,13 +29,19 @@ async function withReader(run, { overlap = false } = {}) {
       return route.fulfill({ path });
     });
     await page.goto(base + "/seed");
-    await page.evaluate(async overlap => {
+    await page.evaluate(async ({ overlap, wide }) => {
       const { draftStore } = await import("/storage/draft-store.js");
       const sheet = document.createElement("canvas");
       sheet.width = 1200; sheet.height = 680;
       const ctx = sheet.getContext("2d");
       ctx.fillStyle = "#f1f7f7"; ctx.fillRect(0, 0, sheet.width, sheet.height);
       const frame = { type: "rectangle", color: "#a14eba", width: .13, height: .1, strokeWidth: 4 };
+      if (wide) {
+        ctx.fillStyle = "#087f7a"; ctx.fillRect(50, 530, 66, 18);
+        ctx.fillStyle = "#d24452"; ctx.fillRect(80, 570, 56, 25);
+        ctx.fillStyle = "#086762"; ctx.fillRect(530, 570, 116, 25);
+        ctx.fillStyle = "#5e46ac"; ctx.fillRect(1050, 570, 62, 25);
+      }
       await draftStore.put({
         id: "reader-ux", title: "架空予約の練習",
         steps: [
@@ -45,12 +51,13 @@ async function withReader(run, { overlap = false } = {}) {
         ],
         screenshots: [{
           id: "screen", dataUrl: sheet.toDataURL(),
-          masks: [{ id: "mask", x: .82, y: .71, width: .07, height: .07 }],
-          annotations: [{ ...frame, id: "first", x: .04, y: .1 },
+          masks: wide ? [{ id: "mask", x: .06, y: .83, width: .07, height: .055 }] :
+            [{ id: "mask", x: .82, y: .71, width: .07, height: .07 }],
+          annotations: [wide ? { ...frame, id: "field", x: .035, y: .82, width: .91, height: .072 } : { ...frame, id: "first", x: .04, y: .1 },
             { ...frame, id: "second", x: overlap ? .041 : .79, y: overlap ? .101 : .7 }]
         }]
       });
-    }, overlap);
+    }, { overlap, wide });
     await page.goto(base + "/editor/editor.html#reader-ux");
     await page.locator(".step-article").waitFor();
     const read = () => page.evaluate(async () => (await import("/storage/draft-store.js")).draftStore.get("reader-ux"));
@@ -65,6 +72,77 @@ async function withReader(run, { overlap = false } = {}) {
 }
 
 const settle = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+
+test("a wide field keeps its masked detail, label and whole location together on a small screen", { timeout: 30000 }, async () => {
+  await withReader(async page => {
+    const hint = page.locator("#practiceHint");
+    const detail = page.locator(".reader-closeup[data-views] .reader-detail-action");
+    const view = page.locator(".reader-view-switch");
+    const target = page.locator(".reader-target");
+    for (const [width, height] of [[320, 568], [480, 320], [844, 390], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      await settle(page);
+      assert.match(await hint.innerText(), /枠の位置を押す[\s\S]*選択肢は開きません/);
+      assert.doesNotMatch(await hint.innerText(), /欄/);
+      assert.match(await target.getAttribute("aria-describedby"), /practiceHint/);
+      assert.match(await detail.innerText(), /左側の拡大図で進む/);
+      await assertPracticeControl(detail);
+      await assertPracticeControl(view);
+      assert.ok(await detail.evaluate(button => {
+        const section = button.closest("section");
+        const whole = section.querySelector(".reader-visual canvas"), crop = button.querySelector("canvas");
+        const bounds = document.querySelector("#readerScroll").getBoundingClientRect();
+        const fit = canvas => Math.min(canvas.clientWidth / canvas.width, canvas.clientHeight / canvas.height);
+        return fit(crop) >= 1.5 * fit(whole) && section.querySelector(".reader-context").getBoundingClientRect().bottom <= bounds.bottom &&
+          [button, section.querySelector(".reader-view-switch"), section.querySelector(".reader-target"), section.querySelector(".reader-enlarge")].every(el => {
+            const r = el.getBoundingClientRect();
+            return r.height >= 44 && r.width >= 44 && r.top >= bounds.top && r.bottom <= bounds.bottom &&
+              el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+          });
+      }), "readable detail and original field at " + width);
+    }
+    // Check the composed crop rather than the original screenshot: label
+    // visible above the field, opaque mask over its synthetic red value.
+    const [label, masked] = await detail.locator("canvas").evaluate(canvas => {
+      const ctx = canvas.getContext("2d");
+      return [[45, 20], [65, 60]].map(([x, y]) => [...ctx.getImageData(x, y, 1, 1).data]);
+    });
+    const tolerance = /(?:^|[\\/])brave(?:\.exe)?$/i.test(process.env.MECCHA_TEST_CHROME_PATH || "") ? 1 : 0;
+    const at = x => detail.locator("canvas").evaluate((c, x) => [...c.getContext("2d").getImageData(x, 60, 1, 1).data], x);
+    await view.press("Enter");
+    assert.match(await detail.innerText(), /中央の拡大/);
+    const middle = await at(80);
+    await page.setViewportSize({ width:480, height:320 });
+    await settle(page);
+    assert.equal(await view.evaluate(button => button === document.activeElement), true);
+    assert.equal(await view.getAttribute("aria-label"), "右側を見る");
+    await view.tap();
+    assert.match(await detail.innerText(), /右側の拡大/);
+    const right = await at(160);
+    await view.press("Space");
+    assert.equal(await view.getAttribute("aria-label"), "中央を見る");
+    assert.equal(await page.locator("#practiceProgress").evaluate(el => el.value), 0);
+    for (const [pixel, rgb] of [[label, [8, 127, 122]], [masked, [17, 24, 39]], [middle, [8, 103, 98]], [right, [94, 70, 172]], [await at(65), [17, 24, 39]]]) {
+      assert.equal(pixel[3], 255);
+      assert.ok(rgb.every((value, i) => Math.abs(pixel[i] - value) <= tolerance));
+    }
+    await page.setViewportSize({ width:390, height:844 });
+    await settle(page);
+    await detail.locator("canvas").evaluate(canvas => {
+      canvas.getContext("2d").drawImage = () => { throw new Error("synthetic detail failure"); };
+    });
+    await detail.tap();
+    assert.equal(await page.locator("#practiceProgress").evaluate(el => el.value), 1);
+    assert.equal(await page.locator(".reader-closeup").count(), 0, "a failed next crop must not retain the previous field");
+    assert.doesNotMatch(await hint.innerText(), /枠の位置/);
+    assert.equal(await view.count(), 0);
+    assert.match(await hint.innerText(), /二重枠/);
+    assert.match(await target.getAttribute("aria-label"), /2\s*\/\s*2/);
+    await target.press("Enter");
+    assert.equal(await page.locator(".reader-closeup, .reader-target").count(), 0);
+    assert.equal(await page.locator("#readerPosition").textContent(), "手順 2 / 3");
+  }, { wide: true });
+});
 
 test("overlapping practice frames count one physical double tap and accept another point or keyboard press", { timeout: 30000 }, async () => {
   await withReader(async page => {
@@ -101,6 +179,7 @@ test("overlapping practice frames count one physical double tap and accept anoth
 test("phone rehearsal keeps the second target, focus, pan and fitted view through rotation", { timeout: 35000 }, async () => {
   await withReader(async page => {
     const crop = page.locator(".reader-detail-action");
+    await assertPracticeControl(crop);
     const target = page.locator(".reader-target");
     assert.equal(await crop.evaluate(el => {
       const rect = el.getBoundingClientRect();

@@ -1,7 +1,7 @@
 // Confirmation can replace the focused button with a different picture,
 // another action or an editable caption before a physical gesture ends.
 const confirmation = "[data-confirm-image], [data-confirm-next]";
-const transfersFocus = `${confirmation}, [data-inspect-image], #dismissZoom`;
+const transfersFocus = `${confirmation}, [data-inspect-image], #dismissZoom, .edit-instruction, #editWording, .return-to-step`;
 
 export function protectReviewInput(detail) {
   let lastPress = null;

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile, mkdir } from "node:fs/promises";
 import { createServer } from "node:http";
 import test from "node:test";
-import { chromium } from "./support/test-browser.mjs";
+import { chromium, assertPracticeControl } from "./support/test-browser.mjs";
 import { launchNativeVisibilityPage, waitForNativeVisibility } from "./support/native-visibility-browser.mjs";
 import { handleShareLinkRoute } from "../apps/worker/src/share-link-router.ts";
 
@@ -275,6 +275,7 @@ test("shared practice is optional, operates on painted pixels only and resets wi
     await launch.click();
     assert.match(await exercise.innerText(), /まだ押していない/);
     await exercise.locator(".practice-resume").click();
+    await assertPracticeControl(exercise.locator(".practice-detail"));
     await exercise.locator(".practice-detail").click();
     assert.match(await exercise.innerText(), /すべての枠を押しました/);
     assert.match(await exercise.innerText(), /2\s*\/\s*2/u);
@@ -296,6 +297,113 @@ test("shared practice is optional, operates on painted pixels only and resets wi
     assert.match(await exercise.locator(".practice-count").innerText(), /0\s*\/\s*2/u);
   } finally { await context?.close(); server.closeAllConnections?.(); await new Promise((resolve) => server.close(resolve)); }
 });
+test("shared practice can inspect a wide centered button without advancing and drops the detail on failure or access loss", { timeout: 35_000 }, async () => {
+  const marks = [
+    { id:"wide", type:"rectangle", x:.2, y:2/3, width:.6, height:.06, color:"#a14eba", strokeWidth:4 },
+    { id:"button", type:"rectangle", x:.6, y:.5, width:.1, height:.11, color:"#a14eba", strokeWidth:4 }
+  ];
+  const { baseUrl, server, state } = await startViewerServer({ multiImage:true, marks });
+  let context;
+  try {
+    const launched = await launchPage({ hasTouch:true }); context = launched.context; const page = launched.page;
+    await page.route(baseUrl + "/s/api/assets/asset-1", async route => {
+      const response = await route.fetch();
+      assert.ok(response.ok());
+      await route.fulfill({ response, body:`<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="600">
+        <rect width="1000" height="600" fill="#fff"/><rect x="200" y="400" width="600" height="36" fill="#086762"/>
+        <rect x="435" y="404" width="130" height="28" fill="#175181"/>
+        <text x="500" y="425" text-anchor="middle" font-size="17" fill="#fff">申請を確定</text></svg>` });
+    });
+    await page.route(baseUrl + "/s/api/content", async route => {
+      const response = await route.fetch();
+      if (!response.ok()) return route.fulfill({ response });
+      const payload = await response.json();
+      payload.steps[0].title = "「申請を確定」を押します。";
+      payload.steps[0].instruction = "「申請を確定」を押します。\n申請内容を確認して進みます。";
+      await route.fulfill({ response, json:payload });
+    });
+    await page.emulateMedia({ reducedMotion:"reduce" });
+    await page.setViewportSize({ width:320, height:568 });
+    await openReader(page, baseUrl);
+    await page.locator(".reader-practice").click();
+    const target = page.locator(".reader-target"), detail = page.locator(".practice-detail");
+    const view = page.locator(".practice-view-switch");
+    const prompt = page.locator(".practice-prompt");
+    for (const [width, height] of [[320, 568], [480, 320], [844, 390], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      assert.match(await prompt.innerText(), /枠の位置を押す[\s\S]*選択肢は開きません/);
+      assert.doesNotMatch(await prompt.innerText(), /欄/);
+      assert.match(await target.getAttribute("aria-describedby"), /practice-prompt/);
+      assert.match(await detail.innerText(), /左側の拡大図で進む/);
+      await assertPracticeControl(detail);
+      await assertPracticeControl(view);
+      assert.ok(await detail.evaluate(button => {
+        const body = button.closest(".practice-body"), bounds = body.getBoundingClientRect();
+        const fit = canvas => Math.min(canvas.clientWidth / canvas.width, canvas.clientHeight / canvas.height);
+        return fit(button.querySelector("canvas")) >= 1.5 * fit(body.querySelector(".practice-picture canvas")) &&
+          body.scrollWidth <= body.clientWidth && body.querySelector(".practice-prompt").getBoundingClientRect().bottom <= bounds.bottom &&
+          [button, body.querySelector(".practice-view-switch"), body.querySelector(".reader-target")].every(el => {
+            const r = el.getBoundingClientRect();
+            return r.height >= 44 && r.width >= 44 && r.top >= bounds.top && r.bottom <= bounds.bottom &&
+              el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+          });
+      }), "visible crop and original location at " + width);
+      assert.equal(await view.getAttribute("aria-label"), "中央を見る");
+      await view.tap();
+      assert.match(await detail.innerText(), /中央の拡大/);
+      // Sample a solid part of the synthetic center badge, away from the text.
+      const pixel = await detail.locator("canvas").evaluate(c => [...c.getContext("2d").getImageData(35, 42, 1, 1).data]);
+      assert.equal(pixel[3], 255);
+      assert.ok([23, 81, 129].every((expected, i) => Math.abs(pixel[i] - expected) <= 2));
+      await view.press("Enter");
+      assert.match(await detail.innerText(), /右側の拡大/);
+      await view.press("Space");
+      assert.match(await detail.innerText(), /左側の拡大/);
+      assert.equal(await page.locator(".practice-progress").evaluate(el => el.value), 0);
+    }
+    assert.equal(await page.locator(".shared-practice select, .shared-practice input").count(), 0);
+    await page.emulateMedia({ media:"print" });
+    assert.equal(await detail.isVisible(), false);
+    await page.emulateMedia({ media:"screen" });
+    await page.evaluate(() => {
+      const draw = CanvasRenderingContext2D.prototype.drawImage;
+      CanvasRenderingContext2D.prototype.drawImage = function (...args) {
+        if (!this.canvas.closest(".practice-detail")) return draw.apply(this, args);
+        CanvasRenderingContext2D.prototype.drawImage = draw;
+        throw new Error("synthetic detail failure");
+      };
+    });
+    await detail.tap();
+    assert.match(await target.getAttribute("aria-label"), /2\s*\/\s*2/);
+    assert.equal(await detail.isVisible(), false);
+    assert.equal(await detail.locator("canvas").evaluate(canvas => canvas.width), 1);
+    assert.doesNotMatch(await prompt.innerText(), /枠の位置/);
+    assert.equal(await view.count(), 0);
+    await target.press("Enter");
+    await page.locator(".practice-prev").click();
+    await detail.waitFor();
+    await view.tap();
+    assert.match(await detail.innerText(), /中央の拡大/);
+    assert.equal(state.assetAttempts, 2, "no request for an original image or a field value");
+    const retainedCrop = await detail.locator("canvas").elementHandle();
+    const retainedSwitch = await view.elementHandle();
+    state.contentStatus = 401;
+    await page.evaluate(() => dispatchEvent(new PageTransitionEvent("pagehide", { persisted:true })));
+    assert.equal(await page.locator(".shared-practice, .reader-target, canvas").count(), 0);
+    await retainedSwitch.evaluate(button => button.click());
+    assert.deepEqual(await retainedCrop.evaluate(c => [c.isConnected, c.width, c.height]), [false, 1, 1],
+      "a detached view switch cannot restore the discarded pixels");
+    await retainedCrop.dispose();
+    await retainedSwitch.dispose();
+    await page.evaluate(() => dispatchEvent(new PageTransitionEvent("pageshow", { persisted:true })));
+    await page.waitForFunction(() => document.querySelector("#share-content").dataset.accessState === "unavailable");
+    assert.equal(await page.locator(".reader-practice, .shared-practice, .reader-target, canvas").count(), 0);
+  } finally {
+    await context?.close(); server.closeAllConnections?.(); await new Promise(resolve => server.close(resolve));
+  }
+});
+
 test("shared practice identifies the last skip until every frame in the last step is pressed", { timeout: 30_000 }, async () => {
   const marks = [.05, .54].map((x, i) => ({
     id: "mark-" + i, type: "rectangle", x, y: .3, width: .4, height: .1, color: "#a14eba", strokeWidth: 4

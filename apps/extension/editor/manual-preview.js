@@ -22,9 +22,10 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
   let single = false;
   let generation = 0;
   const position = get("readerPosition");
-  // On short landscape screens the picture and zoom control sit beside the
-  // instruction. A second crop below them would be out of sight.
+  // In landscape reserve a second view only for wide controls whose labels
+  // would otherwise shrink along with the whole screenshot.
   const compact = matchMedia("(max-width:600px) and (min-height:561px), (max-width:479px)");
+  const landscape = matchMedia("(min-width:480px) and (max-height:560px)");
   const detail = document.createElement("figure");
   detail.className = "reader-closeup";
   const detailLabel = document.createElement("figcaption");
@@ -36,6 +37,18 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
   detailAction.className = "reader-detail-action";
   detailAction.type = "button";
   detailAction.addEventListener("click", () => { if (detailAction.isConnected) pressTarget(); });
+  const viewSwitch = document.createElement("button");
+  viewSwitch.type = "button";
+  viewSwitch.className = "reader-view-switch";
+  viewSwitch.addEventListener("click", () => {
+    if (!dialog.open || !exercising || !viewSwitch.isConnected || !marker?.bounds?.views ||
+        marker.canvas !== detailSource || !detailSource.parentElement.dataset.painted) return;
+    marker.view = (marker.view + 1) % marker.bounds.views.length;
+    if (!paintDetail(detailSource, marker.bounds, marker.view)) {
+      clearDetail();
+      marker.hit.focus();
+    }
+  });
 
   const practice = get("readerPractice");
   const hint = get("practiceHint");
@@ -61,9 +74,10 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
   // The next marker can replace the previous one under a moving finger.
   // Check both surfaces before the hit handler, without filtering keyboard clicks.
   body.addEventListener("click", event => {
-    if (!event.detail || !marker || (!marker.hit.contains(event.target) && !detailAction.contains(event.target))) return;
+    const switching = viewSwitch.contains(event.target);
+    if (!event.detail || !marker || (!switching && !marker.hit.contains(event.target) && !detailAction.contains(event.target))) return;
     const { clientX: x, clientY: y, timeStamp: time, pointerType } = event;
-    if (lastPress && pointerType === lastPress.pointerType && time - lastPress.time < 320 &&
+    if (!switching && lastPress && pointerType === lastPress.pointerType && time - lastPress.time < 320 &&
       Math.hypot(x - lastPress.x, y - lastPress.y) < 10) {
       event.preventDefault();
       event.stopPropagation();
@@ -100,12 +114,18 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
   }
 
   function clearTarget() {
+    hint.removeAttribute("data-views");
     if (!marker) return;
     if (document.activeElement === marker.hit) scroll.focus({ preventScroll: true });
     marker.remove();
     marker = null;
   }
   const targetOrder = () => targets.length > 1 ? "（" + (targetIndex + 1) + " / " + targets.length + "）" : "";
+  function updatePracticePrompt(withDetail = false) {
+    if (!marker) return;
+    const message = marker.bounds?.views ? "枠の位置を押す" : withDetail ? "拡大図か二重枠を押す" : "二重枠を押すと進みます";
+    prompt.textContent = message + targetOrder();
+  }
   function showNextAction(last, pending) {
     const result = exercising && last;
     const label = pending ? (result ? "飛ばして結果へ" : "飛ばして次へ") : (result ? "結果を見る" : "次へ");
@@ -132,9 +152,12 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
       prompt.textContent = "画像を準備しています…";
       return;
     }
-    prompt.textContent = "二重枠を押すと進みます" + targetOrder();
     marker = placePracticeTarget(canvas, target, "手順" + (current + 1) + "の操作箇所" + targetOrder(), pressTarget);
-    marker.hit.setAttribute("aria-describedby", "reader-heading-" + current);
+    marker.bounds = readerDetailBounds(canvas.width, canvas.height, target, { practice: true });
+    marker.view = 0;
+    hint.toggleAttribute("data-views", !!marker.bounds?.views);
+    marker.hit.setAttribute("aria-describedby", "reader-heading-" + current + (marker.bounds?.views ? " practiceHint" : ""));
+    updatePracticePrompt();
   }
   function focusNextTarget() {
     if (!followTarget || !marker) return;
@@ -212,7 +235,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
   // Keep the whole screen for context. On a phone also show a readable
   // close-up from the painted, masked canvas. Only one extra canvas is live.
   function clearDetail() {
-    if (document.activeElement === detailAction) scroll.focus({ preventScroll: true });
+    if (detail.contains(document.activeElement)) scroll.focus({ preventScroll: true });
     detail.remove();
     detailImage.width = detailImage.height = 1;
     if (detailSource) {
@@ -220,27 +243,51 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
       detailSource = null;
     }
   }
-  function showDetail() {
-    clearDetail();
-    if (!single || !compact.matches || !dialog.open || !done.hidden) return;
-    const section = body.children[current];
-    const canvas = section?.querySelector(".reader-visual[data-painted] canvas");
-    if (!canvas || section.hidden) return;
-    const target = exercising ? targets[targetIndex] : validPracticeRectangles(screenshotFor(draft.steps[current])?.annotations)[0];
-    const bounds = readerDetailBounds(canvas.width, canvas.height, target);
-    if (!bounds) return;
-    const { x, y, w, h } = bounds;
+  function paintDetail(canvas, bounds, index = 0) {
+    const { y, w, h, views } = bounds;
+    const view = views?.[index];
     const scale = Math.min(1, 1200 / w);
     detailImage.width = Math.round(w * scale);
     detailImage.height = Math.round(h * scale);
     detailImage.setAttribute("aria-label", "手順" + (current + 1) + "の囲み枠を拡大");
-    detailImage.getContext("2d").drawImage(canvas, x, y, w, h, 0, 0, detailImage.width, detailImage.height);
+    try {
+      const context = detailImage.getContext("2d");
+      if (!context) return false;
+      context.drawImage(canvas, view?.x ?? bounds.x, y, w, h, 0, 0, detailImage.width, detailImage.height);
+    } catch {
+      // A failed secondary view must not evict the painted full screenshot.
+      detailImage.width = detailImage.height = 1;
+      return false;
+    }
     if (exercising) {
-      prompt.textContent = "拡大図か二重枠を押す" + targetOrder();
-      detailAction.setAttribute("aria-label", "手順" + (current + 1) + "の拡大した操作箇所を押す" + targetOrder());
-      detailAction.setAttribute("aria-describedby", "reader-heading-" + current);
-      detailAction.replaceChildren(detailImage, "この箇所を押す");
+      const action = view ? view.name + "の拡大図で進む" : "この箇所を押す";
+      detailAction.setAttribute("aria-label", action + "、手順" + (current + 1) + "の操作箇所" + targetOrder());
+      detailAction.replaceChildren(detailImage, action);
+      if (view) {
+        const next = views[(index + 1) % views.length].name;
+        viewSwitch.textContent = next + "\nを見る";
+        viewSwitch.setAttribute("aria-label", next + "を見る");
+        viewSwitch.setAttribute("aria-description", "現在は" + view.name + "を拡大中です。表示を切り替えても練習は進みません。");
+      }
+    }
+    return true;
+  }
+  function showDetail() {
+    clearDetail();
+    if (!single || !dialog.open || !done.hidden) return;
+    if (!compact.matches && !(exercising && landscape.matches && marker?.bounds?.views)) return;
+    const section = body.children[current];
+    const canvas = section?.querySelector(".reader-visual[data-painted] canvas");
+    if (!canvas || section.hidden) return;
+    const bounds = exercising ? marker?.bounds :
+      readerDetailBounds(canvas.width, canvas.height, validPracticeRectangles(screenshotFor(draft.steps[current])?.annotations)[0]);
+    if (!bounds || !paintDetail(canvas, bounds, marker?.view)) return;
+    detail.toggleAttribute("data-views", !!bounds.views);
+    if (exercising) {
+      updatePracticePrompt(true);
+      detailAction.setAttribute("aria-describedby", marker.hit.getAttribute("aria-describedby"));
       detail.replaceChildren(detailAction);
+      if (bounds.views) detail.append(viewSwitch);
     } else {
       detailLabel.textContent = "操作箇所";
       detail.replaceChildren(detailLabel, detailImage);
@@ -254,12 +301,14 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
       canvas.parentElement.before(detail);
     } else section.append(detail);
   }
-  compact.addEventListener("change", () => {
-    const focused = document.activeElement === detailAction;
-    if (marker) prompt.textContent = "二重枠を押すと進みます" + targetOrder();
+  function refreshDetail() {
+    const focused = detail.contains(document.activeElement) ? document.activeElement : null;
+    updatePracticePrompt();
     showDetail();
-    if (focused && marker) marker.hit.focus();
-  });
+    if (focused && marker) (focused.isConnected ? focused : marker.hit).focus();
+  }
+  compact.addEventListener("change", refreshDetail);
+  landscape.addEventListener("change", refreshDetail);
 
   function release(canvas) {
     if (marker?.canvas === canvas) clearTarget();

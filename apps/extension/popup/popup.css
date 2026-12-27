@@ -11,6 +11,26 @@
 .popup .draft-section .section-heading { margin-bottom: 8px; flex-wrap: wrap; gap: 4px; }
 .popup .draft-section label { display: flex; align-items: center; gap: 8px; margin: 0; }
 .popup .recent-details { font-size: .75rem; color: var(--muted); }
+@media (max-height: 610px) {
+  .popup .intro-copy { margin-bottom: 12px; }
+  .popup .privacy-note { line-height: 1.55; }
+  .popup .draft-section { margin-top: 12px; padding-top: 10px; }
+}
+/* The native select owns the entire hit area, focus ring and accessible value.
+   Only its single-line face is replaced so the distinguishing suffix wraps. */
+.draft-picker { position: relative; padding: 1px; }
+.draft-picker select { position: absolute; inset: 0; height: 100%; appearance: none; }
+#draftValue {
+  position: relative; display: block; pointer-events: none; min-height: 42px;
+  padding: 10px 34px 10px 11px; border-radius: 7px; background: #fff;
+  font-size: .9rem; line-height: 1.5; text-wrap: balance; word-break: auto-phrase; overflow-wrap: anywhere;
+}
+#draftValue::after {
+  content: ""; position: absolute; bottom: min(calc(50% - 3px), 32px); right: 16px;
+  width: 7px; height: 7px; transform: rotate(45deg);
+  border: solid var(--muted); border-width: 0 2px 2px 0;
+}
+.draft-picker select:disabled + #draftValue { color: var(--muted); }
 .popup #status[data-tone="info"] { background: var(--water); }
 .popup:has([data-phase="paused"]) #status[data-tone="info"] { color: #70400d; background: #fff5e3; }
 .popup:has(#start[hidden]) :is(.start-section, #draftSection, .draft-jump, h1) { display: none; }

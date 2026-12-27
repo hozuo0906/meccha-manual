@@ -29,8 +29,15 @@
     <p id="status" class="status" tabindex="-1" role="status" aria-live="polite" aria-atomic="true">記録の状態を確認しています…</p>
     <button id="openRecording" type="button" class="primary" aria-describedby="status" hidden>この記録の下書きを開く</button>
     <section class="start-section" aria-label="記録の設定">
-      <p class="intro-copy"><span>このタブの操作だけを記録し、</span><span>画像付きの手順書を作ります。</span></p>
-      <label for="mode">記録する画面</label>
+      <div class="intro-copy">
+        <p>このタブの操作だけを端末に記録します。</p>
+        <ol class="recording-flow" aria-label="手順書を作る流れ">
+          <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8l12 4-5 2 5 5-1 1-5-5-2 5zM8 2v2M2 8h2M3 3l2 2M13 3l-1 2M3 13l2-1"/></svg>記録</li>
+          <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-9M8 16l1-4L19 2l3 3-10 10z"/></svg>確認・編集</li>
+          <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>出力</li>
+        </ol>
+      </div>
+      <label for="mode">記録する画面<span class="mode-axis portrait" aria-hidden="true">（縦）</span><span class="mode-axis landscape" aria-hidden="true">（横）</span></label>
       <div class="mode-picker">
         <svg class="icon monitor" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-4 0h8"/></svg>
         <svg class="icon phone" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 19h2"/></svg>
@@ -65,7 +72,10 @@
         <label for="recentDraft">この端末の下書き <span id="draftCount" class="count-badge"></span></label>
         <p id="recentDetails" class="recent-details" hidden></p>
       </div>
-      <select id="recentDraft" aria-describedby="recentDetails"></select>
+      <div class="draft-picker">
+        <select id="recentDraft" aria-describedby="recentDetails"></select>
+        <span id="draftValue" aria-hidden="true"></span>
+      </div>
       <p id="draftOpenError" class="draft-open-error" role="alert" tabindex="-1" hidden></p>
       <button id="openDraft" class="quiet" type="button">選択した下書きを開く</button>
     </section>

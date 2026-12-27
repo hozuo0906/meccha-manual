@@ -133,6 +133,71 @@ async function checkLayout(page) {
 }
 
 for (const surface of ["popup", "sidepanel"]) {
+  test(`${surface} explains recording through output and only animates state cues when enabled`, { timeout: 30_000 }, async () => withBrowser(async (browser, base) => {
+    const page = await browser.newPage({ viewport: { width: 360, height: 600 }, reducedMotion: "reduce" });
+    const flow = page.getByRole("list", { name: "手順書を作る流れ" });
+    const state = page.locator(".recording-state");
+    const status = page.locator("#status");
+    const cue = (locator) => locator.evaluate(el => {
+      const style = getComputedStyle(el, "::before");
+      return [style.animationName, Number.parseFloat(style.animationDuration), style.animationIterationCount];
+    });
+    for (const motion of ["reduce", "no-preference"]) {
+      await page.emulateMedia({ reducedMotion: motion });
+      await page.goto(base + "/" + surface + "/" + surface + ".html");
+      await page.waitForSelector("#start:enabled");
+      assert.deepEqual(await flow.getByRole("listitem").allInnerTexts(), ["記録", "確認・編集", "出力"]);
+      assert.match(await page.locator(".intro-copy").innerText(), /このタブの操作だけ.*端末/);
+      assert.equal(await flow.locator("button, a, [tabindex]").count(), 0);
+      const mode = page.getByRole("combobox", { name: "記録する画面", exact: true });
+      const label = page.locator('label[for="mode"]');
+      await page.setViewportSize({ width: 280, height: 600 });
+      await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
+      for (const [value, axis] of [["tabletPortrait", "縦"], ["tabletLandscape", "横"], ["smartphonePortrait", "縦"], ["smartphoneLandscape", "横"], ["pc", ""]]) {
+        await page.selectOption("#mode", value);
+        assert.equal(await mode.count(), 1, "the visual orientation must not rename the native picker");
+        assert.equal(await mode.inputValue(), value);
+        assert.equal(await label.innerText(), "記録する画面" + (axis ? "（" + axis + "）" : ""));
+        await checkLayout(page);
+      }
+      await mode.selectOption("tabletLandscape");
+      for (const [width, size] of [[220, 18], [240, 16]]) {
+        await page.setViewportSize({ width, height: 600 });
+        await page.evaluate(size => { document.documentElement.style.fontSize = size + "px"; }, size);
+        assert.equal(await label.innerText(), "記録する画面（横）");
+        await checkLayout(page);
+      }
+      await mode.selectOption("pc");
+      for (const [width, height, size] of [[280, 480, 20], [280, 600, 24], [320, 480, 16], [360, 600, 16]]) {
+        await page.setViewportSize({ width, height });
+        await page.evaluate(size => { document.documentElement.style.fontSize = size + "px"; }, size);
+        await checkLayout(page);
+        assert.ok(await flow.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().bottom <= innerHeight));
+        assert.ok(await page.locator("#start").evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
+      }
+      await mode.selectOption("tabletLandscape");
+      assert.equal(await label.innerText(), "記録する画面", "at normal size the native value is sufficient");
+      await page.setViewportSize({ width: 320, height: 600 });
+      await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
+      assert.equal(await label.innerText(), "記録する画面（横）", "zoom also updates the current selection");
+      await page.evaluate(() => { document.documentElement.style.fontSize = "16px"; });
+      assert.equal(await label.innerText(), "記録する画面");
+      await mode.selectOption("pc");
+      await page.evaluate(() => { window.close = () => {}; });
+      await page.locator("#start").press("Enter");
+      await page.waitForSelector("#finish:enabled");
+      assert.ok(await flow.isHidden());
+      assert.deepEqual(await cue(state), motion === "reduce" ? ["none", 0, "1"] : ["recording-pulse", .18, "1"]);
+      await page.locator("#finish").press("Enter");
+      await page.waitForSelector("#openRecording:enabled");
+      assert.ok(await flow.isHidden(), "the next action after saving is the editor shortcut");
+      assert.deepEqual(await cue(status), motion === "reduce" ? ["none", 0, "1"] : ["saved-check", .16, "1"]);
+      assert.equal(await status.evaluate(el => getComputedStyle(el).animationName), "none", "only the check moves");
+      assert.equal(await state.evaluate(el => getComputedStyle(el, "::before").display), "none", "one success mark");
+      assert.deepEqual(await page.evaluate(() => fixture.openedIds), ["synthetic-draft"]);
+    }
+  }));
+
   test(`${surface} retries the failed list choice without opening the last recording or another draft`, { timeout: 30_000 }, async () => withBrowser(async (browser, base) => {
     const page = await browser.newPage({ viewport: { width: 280, height: 360 }, reducedMotion: "reduce" });
     const errors = [];
@@ -533,6 +598,88 @@ for (const surface of ["popup", "sidepanel"]) {
     await page.close();
   }));
 }
+
+test("popup shows the selected draft's full suffix before opening it and through retry", { timeout: 30_000 }, async () => withBrowser(async (browser, base) => {
+  const page = await browser.newPage({ viewport: { width: 280, height: 360 }, reducedMotion: "reduce" });
+  const picker = page.locator("#recentDraft");
+  const open = page.locator("#openDraft");
+  const label = page.locator("#draftValue");
+  const details = page.locator("#recentDetails");
+  const prefix = "経理部の月次申請内容を確認してから承認担当者へ引き継ぐ手順書・";
+  const extreme = "A".repeat(1024) + "<img>最終版";
+  await page.goto(base + "/popup/popup.html?scenario=review");
+  await page.evaluate(([prefix, extreme]) => {
+    window.close = () => {};
+    fixture.otherDrafts = [prefix + "東京", prefix + "大阪", "経費", "　", extreme].map((title, i) => ({
+      id: "copy-" + i, title, updatedAt: i < 3 ? "2026-12-01T12:00:00Z" : "",
+      steps: [{ description: "PRIVATE_STEP" }], screenshots: [{ dataUrl: "PRIVATE_PIXEL" }]
+    }));
+  }, [prefix, extreme]);
+  await page.locator("#finish").press("Enter");
+  await page.waitForSelector("#openRecording:enabled");
+  await page.locator("#jumpDrafts").click();
+  async function checkTitle(title) {
+    await checkLayout(page);
+    assert.equal(await label.count(), 1, "the popup needs a wrapping label for its single-line native picker");
+    assert.equal(await label.textContent(), "1手順 · " + title);
+    assert.equal(await label.getAttribute("aria-hidden"), "true", "the native option already announces the name");
+    assert.ok(await label.evaluate(el => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const last = [...range.getClientRects()].at(-1);
+      const box = el.getBoundingClientRect();
+      return last && last.left >= box.left && last.right <= box.right + 1 && last.bottom <= box.bottom &&
+        last.top >= 0 && last.bottom <= innerHeight && document.elementFromPoint(last.x + 1, last.y + 1)?.id === "recentDraft";
+    }), "the last line must be visible and clickable as part of the native picker");
+    assert.equal(await page.locator("#draftSection img").count(), 0);
+    assert.doesNotMatch(await page.locator("#draftSection").innerHTML(), /PRIVATE_STEP|PRIVATE_PIXEL/);
+  }
+  await picker.selectOption("copy-0");
+  await checkTitle(prefix + "東京");
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await picker.inputValue(), "copy-1");
+  await checkTitle(prefix + "大阪");
+  assert.match(await details.innerText(), /2026.*更新/);
+  assert.deepEqual(await page.evaluate(() => fixture.openedIds), ["synthetic-draft"]);
+  await page.screenshot({ path: resolve(evidence, "popup-similar-choice.png") });
+  await page.evaluate(() => { fixture.tabsUnavailable = true; });
+  await open.press("Enter");
+  await page.waitForSelector("#openDraft:enabled:focus[aria-describedby=draftOpenError]");
+  for (const [width, height] of [[280, 320], [480, 280], [320, 480]]) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve())));
+    await checkTitle(prefix + "大阪");
+  }
+  await page.screenshot({ path: resolve(evidence, "popup-similar-retry.png") });
+  await page.evaluate(() => { fixture.tabsUnavailable = false; });
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => fixture.editorOpens === 2);
+  assert.deepEqual(await page.evaluate(() => fixture.openedIds), ["synthetic-draft", "copy-1"]);
+  await checkTitle(prefix + "大阪");
+  await picker.focus();
+  await picker.selectOption("copy-2");
+  await checkTitle("経費");
+  await picker.selectOption("copy-3");
+  await checkTitle("無題の下書き");
+  assert.ok(await details.isHidden());
+  await page.evaluate(() => { document.documentElement.style.fontSize = "20px"; });
+  await picker.selectOption("copy-4");
+  await checkTitle(extreme);
+  await page.locator("#start").focus();
+  await page.keyboard.press("Tab");
+  assert.ok(await picker.evaluate(el => el === document.activeElement));
+  await checkTitle(extreme);
+  await page.evaluate(() => {
+    fixture.tabsUnavailable = true;
+    fixture.beforeOpen = id => { fixture.drafts = fixture.drafts.filter(draft => draft.id !== id); };
+  });
+  await open.press("Enter");
+  await page.waitForSelector("#draftOpenError:focus");
+  assert.equal(await picker.inputValue(), "");
+  assert.equal(await label.textContent(), "下書きを選んでください");
+  assert.ok(await open.isDisabled());
+  assert.ok(await details.isHidden());
+}));
 
 test("sidepanel never redirects a failed choice to the next draft, even on an immediate failure", { timeout: 30_000 }, async () => withBrowser(async (browser, base) => {
   const page = await browser.newPage({ viewport: { width: 280, height: 360 }, reducedMotion: "reduce" });

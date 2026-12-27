@@ -31,7 +31,10 @@ export const SHARE_PRACTICE_JS = `
     const copy = element('div', 'practice-copy');
     const caption = element('h3', 'practice-caption'); caption.tabIndex = -1; caption.id = 'practice-caption';
     const note = element('p', 'practice-note'), prompt = element('p', 'practice-prompt');
+    prompt.id = 'practice-prompt';
     const detail = button('', 'practice-detail');
+    const views = element('div', 'practice-views');
+    const viewSwitch = button('', 'practice-view-switch');
     const crop = document.createElement('canvas'); crop.setAttribute('aria-hidden', 'true');
     detail.append(crop, 'この箇所を押す');
     copy.append(caption, note, prompt, detail);
@@ -43,7 +46,8 @@ export const SHARE_PRACTICE_JS = `
     const previous = button('前へ', 'practice-prev'), next = button('次へ', 'practice-next');
     const position = button('', 'practice-position');
     position.title = 'この手順の先頭に戻る';
-    const disclosure = element('p', 'practice-notice', '実際の画面は変更されず、選択肢は開きません。タブを離れると練習はリセットされます。');
+    const notice = '実際の画面は変更されず、選択肢は開きません。タブを離れると練習はリセットされます。';
+    const disclosure = element('p', 'practice-notice', notice);
     footer.append(disclosure, previous, position, next);
     const result = element('div', 'practice-result'); result.hidden = true;
     const heading = element('h3', 'practice-conclusion'); heading.tabIndex = -1;
@@ -57,13 +61,58 @@ export const SHARE_PRACTICE_JS = `
     let index = 0, marker = null, route = 'all';
     let targetIndex = 0;
     let lastPress = null;
+    let currentDetail = null;
     const active = () => dialog.open && canUse();
+    function clearDetail() {
+      currentDetail = null;
+      crop.width = crop.height = 1;
+      detail.hidden = true;
+      if (detail.parentNode !== copy) copy.append(detail);
+      views.remove();
+    }
     function clearPicture() {
       marker?.remove(); marker = null;
       delete picture.dataset.painted;
-      sheet.width = sheet.height = crop.width = crop.height = 1;
-      zoom.hidden = picture.hidden = detail.hidden = true;
+      sheet.width = sheet.height = 1;
+      zoom.hidden = picture.hidden = true;
+      clearDetail();
+      disclosure.textContent = notice;
     }
+    function paintDetail(image, bounds, label, at = 0) {
+      if (!bounds) return false;
+      try {
+        const { y, w, h } = bounds, factor = Math.min(1, 900 / w);
+        const view = bounds.views?.[at];
+        crop.width = Math.max(1, Math.round(w * factor)); crop.height = Math.max(1, Math.round(h * factor));
+        const context = crop.getContext('2d');
+        if (!context) return false;
+        context.drawImage(image, view?.x ?? bounds.x, y, w, h, 0, 0, crop.width, crop.height);
+        const action = view ? view.name + 'の拡大図で進む' : 'この箇所を押す';
+        detail.lastChild.textContent = action;
+        detail.setAttribute('aria-label', action + '、' + label);
+        if (view) {
+          currentDetail = { image, bounds, label, at };
+          const next = bounds.views[(at + 1) % bounds.views.length].name;
+          viewSwitch.textContent = next + '\\nを見る';
+          viewSwitch.setAttribute('aria-label', next + 'を見る');
+          viewSwitch.setAttribute('aria-description', '現在は' + view.name + 'を拡大中です。表示を切り替えても練習は進みません。');
+        }
+        return true;
+      } catch {
+        // The optional crop can fail independently. Keep only the current
+        // painted target, never a previous detail or an unprocessed image.
+        crop.width = crop.height = 1;
+        return false;
+      }
+    }
+    viewSwitch.addEventListener('click', () => {
+      if (!active() || !marker || !currentDetail || !viewSwitch.isConnected || !picture.dataset.painted) return;
+      const { image, bounds, label, at } = currentDetail;
+      if (image.hidden || !image.complete || !paintDetail(image, bounds, label, (at + 1) % bounds.views.length)) {
+        clearDetail();
+        marker.hit.focus();
+      }
+    });
     function showCount() {
       progress.value = pressed.size;
       count.textContent = pressed.size + ' / ' + total + ' か所';
@@ -141,20 +190,24 @@ export const SHARE_PRACTICE_JS = `
       }
       const target = marks[targetIndex];
       const suffix = marks.length > 1 ? '（' + (targetIndex + 1) + ' / ' + marks.length + '）' : '';
-      prompt.textContent = '二重枠を押す';
-      prompt.append(element('span', 'practice-next-hint', 'と進みます'));
+      const bounds = readerDetailBounds(width, height, target, { practice: true });
+      const wide = !!bounds?.views;
+      const describedBy = caption.id + (wide ? ' ' + prompt.id : '');
+      prompt.textContent = wide ? '枠の位置を押す' : '二重枠を押す';
+      if (!wide) prompt.append(element('span', 'practice-next-hint', 'と進みます'));
       if (suffix) prompt.append(element('span', 'practice-order', suffix));
+      if (wide) {
+        prompt.append(element('span', 'practice-location-note', '選択肢は開きません。'));
+        disclosure.textContent = '実際の画面は変更されません。タブを離れると練習はリセットされます。';
+      }
       const label = '手順 ' + number + ' の操作箇所' + suffix;
-      const bounds = readerDetailBounds(width, height, target);
-      const context = bounds && crop.getContext('2d');
-      if (context) {
-        const { x, y, w, h } = bounds, factor = Math.min(1, 900 / w);
-        crop.width = Math.max(1, Math.round(w * factor)); crop.height = Math.max(1, Math.round(h * factor));
-        context.drawImage(image, x, y, w, h, 0, 0, crop.width, crop.height);
-        detail.setAttribute('aria-label', '拡大した' + label + 'を押す');
-        detail.setAttribute('aria-describedby', caption.id);
+      if (paintDetail(image, bounds, label)) {
+        if (wide) {
+          views.replaceChildren(detail, viewSwitch);
+          body.insertBefore(views, picture);
+        } else prompt.prepend(element('span', 'practice-caption-detail', '拡大図か'));
+        detail.setAttribute('aria-describedby', describedBy);
         detail.hidden = false;
-        prompt.prepend(element('span', 'practice-caption-detail', '拡大図か'));
       }
       // Lay out the detail above the canvas before positioning or focusing the next hit area.
       const from = index;
@@ -176,7 +229,7 @@ export const SHARE_PRACTICE_JS = `
           }
         }
       });
-      marker.hit.setAttribute('aria-describedby', caption.id);
+      marker.hit.setAttribute('aria-describedby', describedBy);
     }
     function detach() {
       clearPicture();
@@ -186,15 +239,16 @@ export const SHARE_PRACTICE_JS = `
     zoom.addEventListener('click', () => { if (!zoom.hidden && active()) zoomForStep[index]?.(zoom, targetIndex); });
     // A rotation can hide the phone-only crop while it has focus. Leave
     // keyboard users on the corresponding mark, not on the underlying reader.
-    detail.addEventListener('blur', event => {
-      if (!event.relatedTarget && !detail.hidden && !detail.getClientRects().length && active()) marker?.hit.focus();
+    for (const control of [detail, viewSwitch]) control.addEventListener('blur', event => {
+      if (!event.relatedTarget && !detail.hidden && !control.getClientRects().length && active()) marker?.hit.focus();
     });
     // A new marker can appear at the same point before the second tap.
     // Capture both surfaces, leaving keyboard and forwarded clicks alone.
     body.addEventListener('click', event => {
-      if (!event.detail || !marker || (!marker.hit.contains(event.target) && !detail.contains(event.target)) || !active()) return;
+      const switching = viewSwitch.contains(event.target);
+      if (!event.detail || !marker || (!switching && !marker.hit.contains(event.target) && !detail.contains(event.target)) || !active()) return;
       const { clientX: x, clientY: y, timeStamp: time, pointerType } = event;
-      if (lastPress && pointerType === lastPress.pointerType && time - lastPress.time < 320 &&
+      if (!switching && lastPress && pointerType === lastPress.pointerType && time - lastPress.time < 320 &&
         Math.hypot(x - lastPress.x, y - lastPress.y) < 10) {
         event.preventDefault();
         event.stopPropagation();
@@ -292,6 +346,7 @@ export const SHARE_PRACTICE_CSS = `
 .practice-caption:focus-visible,.practice-conclusion:focus-visible {outline:2px solid #1264bb;outline-offset:3px;border-radius:3px}
 .practice-note,.practice-message {white-space:pre-wrap;color:var(--muted);line-height:1.8}
 .practice-prompt {color:var(--teal);font-size:15px;font-weight:700}
+.practice-location-note {display:block;font-size:14px;font-weight:500;color:var(--muted)}
 .practice-order {white-space:nowrap}
 .practice-picture {position:relative;flex:1 0 200px;min-height:160px;background:#f3f7f7;border-radius:8px}
 .practice-picture canvas {position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:contain}
@@ -311,10 +366,20 @@ export const SHARE_PRACTICE_CSS = `
 }
 @media(forced-colors:active) {
   .practice-picture .reader-target span {outline:4px double Highlight;outline-offset:2px}
-  .shared-practice .practice-detail,.practice-position,.practice-count {border:1px solid ButtonText}
+  .shared-practice .practice-detail,.shared-practice .practice-view-switch,.practice-position,.practice-count {border:1px solid ButtonText}
   .practice-progress {appearance:auto}
 }
-.practice-detail,.practice-caption-detail {display:none}
+.practice-caption-detail,.practice-views {display:none}
+.practice-views {grid-template-columns:minmax(0,1fr) 54px;gap:6px;flex:none;min-width:0}
+.practice-view-switch {
+  padding:4px;white-space:pre-line;line-height:1.4;font-size:13px;color:var(--teal);
+  background:var(--canvas);border:1px solid #789099
+}
+.practice-detail {
+  display:none;flex:none;max-width:100%;min-width:0;gap:4px;justify-items:center;padding:6px;background:#f0f9f6;
+  border:1px solid #789099;color:var(--teal);font-size:13px
+}
+.practice-detail canvas {display:block;width:auto;height:auto;max-width:100%;max-height:112px;object-fit:contain;border-radius:4px}
 .practice-footer {border-top:1px solid var(--line)}
 .practice-footer button {min-width:44px;min-height:46px}
 .practice-notice {font-size:14px;color:var(--muted);flex:1}
@@ -339,8 +404,7 @@ export const SHARE_PRACTICE_CSS = `
   .practice-caption-detail {display:inline}
   .practice-note {font-size:15px;line-height:1.6}
   .practice-picture {flex-basis:142px;min-height:130px}
-  .practice-detail {display:grid;max-width:100%;min-width:0;gap:4px;padding:6px;justify-items:center;background:#f0f9f6;border:1px solid #afd9d0;color:var(--teal);font-size:13px}
-  .practice-detail canvas {display:block;width:auto;height:auto;max-width:100%;max-height:112px;object-fit:contain;border-radius:4px}
+  .practice-detail,.practice-views {display:grid}
   .practice-footer {flex-wrap:wrap;padding-bottom:max(8px,env(safe-area-inset-bottom))}
   .practice-notice {flex:1 0 100%;font-size:13px;line-height:1.5}
   .practice-next,.practice-prev {padding:6px 12px}
@@ -357,14 +421,31 @@ export const SHARE_PRACTICE_CSS = `
   .practice-note,.practice-prompt {font-size:14px;line-height:1.6}
   .practice-detail,.practice-caption-detail,.practice-next-hint {display:none}
   .practice-picture {height:calc(100dvh - 152px);min-height:136px;position:sticky;top:0}
+  .practice-body:has(.practice-views) {
+    grid-template-rows:auto 1fr;row-gap:6px
+  }
+  .practice-body:has(.practice-views) .practice-copy {grid-row:1/3}
+  .practice-views {display:grid;grid-column:2}
+  .practice-views .practice-detail {display:grid;padding:3px;gap:1px;line-height:1.3}
+  .practice-views canvas {max-height:clamp(64px,calc(25dvh - 10px),96px)}
+  .practice-views + .practice-picture {
+    grid-column:2;min-height:72px;height:100%;max-height:calc(100dvh - 252px)
+  }
 }
 @media(min-width:470px) and (max-height:360px) {
   .practice-body {padding-block:8px}
   .practice-caption {font-size:15px;line-height:1.45}
-  .practice-prompt,.practice-note,.practice-notice {font-size:13px;line-height:1.45}
+  .practice-prompt,.practice-note,.practice-notice,.practice-location-note {font-size:13px;line-height:1.45}
   .practice-result {padding:12px 16px;gap:10px}
   .practice-success {width:46px;height:46px;font-size:26px}
   .practice-message {font-size:14px;line-height:1.5}
+}
+@media(max-width:469px) and (max-height:680px) {
+  .practice-body {padding:8px 14px;gap:6px}
+  .practice-copy {gap:4px}
+  .practice-body .practice-detail {padding:4px;gap:1px}
+  .practice-body .practice-detail canvas {max-height:90px}
+  .practice-picture {flex-basis:72px;min-height:72px}
 }
 @media print {
   .reader-actions,.shared-practice[open],.shared-practice::backdrop {display:none!important}

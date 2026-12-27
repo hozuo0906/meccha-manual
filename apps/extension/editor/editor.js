@@ -252,7 +252,8 @@ const writing = createWritingReview({
     const trigger = document.querySelector("#editWording");
     const target = source?.isConnected && !source.hidden ? source
       : trigger && !trigger.hidden ? trigger : detail.querySelector("textarea");
-    focusInEditor(target);
+    const closedMenu = target?.closest(".step-menu:not([open])");
+    focusInEditor(closedMenu ? closedMenu.querySelector("summary") : target);
   }
 });
 const improveOutput = document.getElementById("writingFromOutput");
@@ -412,7 +413,14 @@ function updateImageSummary() {
   // The inline editor is not modal. Lock the step list from the start of
   // decoding through close, including keyboard shortcuts and saving.
   stepNavigation.inert = imageDialog.open || editorViewStates.has(selectedStepId);
-  document.querySelector("#reviewCount").textContent = pending ? "準備中 " + pending + "件" : "画像確認 " + reviewed + " / " + total;
+  const count = document.querySelector("#reviewCount");
+  const label = pending ? "準備中 " : "画像確認 ";
+  const value = pending ? pending + "件" : reviewed + " / " + total;
+  if (count.textContent !== label + value) {
+    const number = document.createElement("span");
+    number.textContent = value;
+    count.replaceChildren(label, number);
+  }
   refreshOutputReturn();
   document.querySelector("#stepCount").textContent = draft.steps.length;
   cleanup.refresh();
@@ -1204,6 +1212,10 @@ function placeSuggestions() {
 placeSuggestions();
 shortDesktop.addEventListener("change", placeSuggestions);
 matchMedia("(max-width: 768px)").addEventListener("change", placeSuggestions);
+// Portrait and landscape can use different scroll containers.
+window.addEventListener("resize", () => {
+  document.activeElement?.closest(".instruction-label")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+});
 // Arrow keys can move focus to a row before Enter commits the selection.
 new ResizeObserver(() => revealStepRow(steps.querySelector("button:focus"))).observe(steps);
 
@@ -1235,7 +1247,26 @@ async function reorderStep(stepId, direction, focusList = false) {
   });
   if (moved) await persist("手順の順序を変更して、この端末に保存しました。");
 }
+// Keep single-step editing available even beside a wide copy proposal.
+// Move the existing multi-step command, including its disabled state, into
+// the step menu only when the heading cannot fit all 44px targets.
+const headingSize = new ResizeObserver(([entry]) => {
+  const row = entry.target;
+  if (!row.isConnected) return;
+  const command = row.querySelector("#editWording");
+  const compact = entry.contentRect.width < 360;
+  if (compact === (command.parentElement !== row)) return;
+  const active = document.activeElement === command;
+  const menu = row.querySelector(".step-menu");
+  if (compact) menu.querySelector(".step-controls").prepend(command);
+  else row.insertBefore(command, menu);
+  if (active) {
+    menu.open = false;
+    focusInEditor(compact ? menu.querySelector("summary") : command);
+  }
+});
 function render() {
+  headingSize.disconnect();
   detail.querySelectorAll(".screenshot-canvas").forEach(releasePreview);
   detail.replaceChildren();
   const step = draft.steps.find((entry) => entry.id === selectedStepId) || draft.steps[0]; selectedStepId = step?.id;
@@ -1279,7 +1310,7 @@ function render() {
   }
   const previous = adjacent(-1, "前の手順", "prev");
   const next = adjacent(1, "次の手順", "next");
-  const menu = document.createElement("details"); menu.className = "step-menu"; const summary = document.createElement("summary"); summary.append(icon("more")); summary.title = "並べ替え・複製・削除"; summary.setAttribute("aria-label", "手順の操作");
+  const menu = document.createElement("details"); menu.className = "step-menu"; const summary = document.createElement("summary"); summary.append(icon("more")); summary.title = "手順の操作（並べ替え・複製・削除など）"; summary.setAttribute("aria-label", "手順の操作");
   const controls = document.createElement("div"); controls.className = "step-controls";
   for (const [text, direction, disabled] of [["前へ移動", "up", step.order === 1], ["後へ移動", "down", step.order === draft.steps.length]]) { const move = button(text, () => reorderStep(step.id, direction)); move.disabled = disabled; controls.append(move); }
   const duplicate = button("複製", async () => {
@@ -1312,25 +1343,94 @@ function render() {
   tools.prepend(icon("edit"));
   tools.setAttribute("aria-controls", "contextTools");
   tools.setAttribute("aria-expanded", "false");
-  menu.append(summary, controls); headingRow.append(previous, heading, next, menu, tools); article.append(headingRow, renderScreenshot(step));
-  const improve = button("", () => writing.open(improve), "text-button");
+  const position = document.createElement("div");
+  position.className = "step-position";
+  position.append(previous, heading, next);
+  menu.append(summary, controls);
+  headingRow.append(position, menu, tools);
+  article.append(headingRow, renderScreenshot(step));
+  const improve = button("", () => {
+    menu.open = false;
+    writing.open(improve);
+  }, "text-button");
+  improve.setAttribute("aria-description", "複数の手順の文案をまとめて確認できます");
   improve.id = "editWording";
-  improve.setAttribute("aria-label", "操作文を整える");
   improve.setAttribute("aria-haspopup", "dialog");
   const long = document.createElement("span"), short = document.createElement("span");
   long.className = "long-label"; long.textContent = "操作文を整える";
-  short.className = "short-label"; short.textContent = "文案";
+  short.className = "short-label"; short.textContent = "一括編集";
   improve.append(icon("edit"), long, short);
   headingRow.insertBefore(improve, menu);
-  const label = document.createElement("label"); label.className = "instruction-label"; label.textContent = "操作の説明";
+  const field = document.createElement("div");
+  field.className = "instruction-label";
+  const label = document.createElement("label");
+  label.textContent = "操作の説明";
   const instruction = document.createElement("textarea");
+  instruction.id = "stepInstruction";
+  label.id = "instructionLabel";
+  label.htmlFor = instruction.id;
+  instruction.setAttribute("aria-labelledby", label.id);
+  function editInstruction() {
+    menu.open = false;
+    // Keep the same textarea and caret. The picture may fill
+    // the whole work surface in a short window.
+    instruction.focus({ preventScroll: true });
+    field.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+  const editText = button("説明", editInstruction, "text-button edit-instruction");
+  const verb = document.createElement("span");
+  verb.className = "edit-verb";
+  verb.textContent = "を編集";
+  // Keep user text separate from command labels, even if the
+  // instruction itself says "削除" or another command name.
+  const excerpt = document.createElement("label");
+  excerpt.className = "instruction-summary";
+  excerpt.htmlFor = instruction.id;
+  excerpt.setAttribute("aria-hidden", "true");
+  excerpt.textContent = step.instruction;
+  excerpt.addEventListener("click", event => {
+    event.preventDefault();
+    editInstruction();
+  });
+  editText.append(verb);
+  editText.prepend(icon("type"));
+  editText.setAttribute("aria-label", "説明を編集");
+  editText.title = "この手順の説明を編集";
+  editText.setAttribute("aria-controls", instruction.id);
+  improve.before(excerpt, editText);
+  function returnToStep() {
+    focusInEditor(editText);
+  }
+  const back = button("手順" + step.order + "の先頭へ", returnToStep, "text-button return-to-step");
+  back.prepend(icon("back"));
+  back.title = "入力を残して手順の先頭に戻る（Esc）";
+  instruction.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+    event.preventDefault();
+    returnToStep();
+  });
   instruction.placeholder = "例）カレンダーで予約を選びます。";
   instruction.rows = 2;
   instruction.value = step.instruction; instruction.setAttribute("aria-description", "500文字以内");
-  const updateInstruction = (event) => { if (event.isComposing) return; remember(`instruction:${step.id}`); instruction.value = Array.from(instruction.value).slice(0, 500).join(""); updateStepInstruction(draft, step.id, instruction.value); persist(); renderListOnly(step.id); };
+  const updateInstruction = (event) => {
+    if (event.isComposing) return;
+    remember(`instruction:${step.id}`);
+    instruction.value = Array.from(instruction.value).slice(0, 500).join("");
+    updateStepInstruction(draft, step.id, instruction.value);
+    excerpt.textContent = instruction.value;
+    persist();
+    renderListOnly(step.id);
+  };
   instruction.addEventListener("input", updateInstruction); instruction.addEventListener("compositionend", updateInstruction);
   instruction.addEventListener("blur", () => { historyGroup = null; });
-  label.append(instruction); article.append(label); const uploadDetails=article.querySelector(".image-file-actions");if(uploadDetails)article.append(uploadDetails); detail.append(article); updateContextTools(step); applyBranding();
+  field.append(label, back, instruction);
+  article.append(field);
+  const uploadDetails = article.querySelector(".image-file-actions");
+  if (uploadDetails) article.append(uploadDetails);
+  detail.append(article);
+  headingSize.observe(headingRow);
+  updateContextTools(step);
+  applyBranding();
   writing.refresh();
 }
 function notifyEditorReady() { if (typeof chrome !== "undefined") chrome.runtime?.sendMessage?.({ type: "editor:ready", draftId: id, ready: true }, () => void globalThis.chrome?.runtime?.lastError); }

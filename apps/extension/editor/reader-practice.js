@@ -10,8 +10,25 @@ export function validPracticeRectangles(annotations) {
 
 // Prefer enough context to include a field label above the control. The
 // rectangle is relative to the final cropped, annotated pixels in both readers.
-export function readerDetailBounds(width, height, target) {
+export function readerDetailBounds(width, height, target, { practice = false } = {}) {
   if (!target || !width || !height) return null;
+  // A wide target can have a label anywhere. Keep the whole mark on the
+  // main picture and let the learner choose which part to magnify. The
+  // alternate views use only the rectangle, never text or a source page.
+  const markedWidth = target.width * width, markedHeight = target.height * height;
+  if (practice && target.width >= .35 && markedWidth >= 250 && markedWidth >= 5.5 * markedHeight && markedHeight >= 16) {
+    const left = Math.floor(target.x * width);
+    const top = Math.floor(target.y * height);
+    const margin = Math.ceil(markedHeight * .2);
+    const x = Math.max(0, left - margin);
+    const y = Math.max(0, top - Math.ceil(markedHeight * .75));
+    const w = Math.min(width - x, Math.max(190, Math.ceil(markedHeight * 4.8)));
+    const h = Math.min(height - y, Math.ceil((target.y + target.height) * height + markedHeight * .12) - y);
+    const center = Math.round(target.x * width + (markedWidth - w) / 2);
+    const right = Math.min(width - w, Math.ceil((target.x + target.width) * width) + margin - w);
+    const views = [{ x, name: "左側" }, { x: center, name: "中央" }, { x: right, name: "右側" }];
+    return { x, y, w, h, views };
+  }
   const w = Math.max(190, Math.ceil(target.width * width + 44));
   const h = Math.min(height, Math.max(94, Math.ceil(target.height * height + 74)));
   if (w > width * .74 || h > w * .85) return null;

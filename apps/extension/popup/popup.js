@@ -15,6 +15,7 @@ const status = document.querySelector("#status");
 const restore = document.querySelector("#restore");
 const draftSection = document.querySelector("#draftSection");
 const recentDraft = document.querySelector("#recentDraft");
+const draftValue = document.querySelector("#draftValue");
 const recentDetails = document.querySelector("#recentDetails");
 const openDraft = document.querySelector("#openDraft");
 const draftOpenError = document.querySelector("#draftOpenError");
@@ -89,7 +90,7 @@ async function withBusy(button, label, action) {
         if (openDraft.disabled) draftOpenError.focus();
         else {
           openDraft.focus();
-          keepDraftRetryVisible();
+          keepDraftChoiceVisible();
         }
       } else if (status.textContent.includes("編集画面を開けません")) status.focus?.();
       else if (!button.hidden && !button.disabled && button.getClientRects?.().length) button.focus({ preventScroll: true });
@@ -201,17 +202,16 @@ for (const control of [finish, openRecording, openDraft]) {
   });
 }
 
-// A disabled button can retain focus until layout. focus() alone may leave
-// the button below the newly inserted message, especially after resizing.
-function keepDraftRetryVisible() {
-  if (draftOpenError.hidden) return;
-  if (document.activeElement === draftOpenError) draftOpenError.scrollIntoView({ block: "nearest" });
-  if (document.activeElement !== openDraft || openDraft.disabled) return;
+// Keep the end of the name and its action together when the label wraps
+// or a retry message is inserted. Never scroll away from another control.
+function keepDraftChoiceVisible() {
+  if (!draftOpenError.hidden && document.activeElement === draftOpenError) draftOpenError.scrollIntoView({ block: "nearest" });
+  if (openDraft.disabled || (document.activeElement !== recentDraft && document.activeElement !== openDraft)) return;
   if (recentDraft.getBoundingClientRect().top < 8 || openDraft.getBoundingClientRect().bottom > window.innerHeight - 8) {
     openDraft.scrollIntoView({ block: "end" });
   }
 }
-globalThis.addEventListener?.("resize", keepDraftRetryVisible);
+globalThis.addEventListener?.("resize", keepDraftChoiceVisible);
 
 function clearDraftError() {
   draftOpenError.hidden = true;
@@ -221,14 +221,23 @@ function clearDraftError() {
 function showSelectedDraft() {
   clearDraftError();
   openDraft.disabled = operationInFlight || !recentDraft.value;
-  const details = recentDraft.selectedOptions?.[0]?.title;
+  const selected = recentDraft.selectedOptions?.[0];
+  draftValue.textContent = selected?.textContent || "";
+  const details = selected?.title;
   recentDetails.hidden = !details;
   recentDetails.textContent = details || "";
 }
-recentDraft.addEventListener("change", showSelectedDraft);
+recentDraft.addEventListener("change", () => {
+  showSelectedDraft();
+  keepDraftChoiceVisible();
+});
+recentDraft.addEventListener("focus", () => {
+  if (recentDraft.matches(":focus-visible")) keepDraftChoiceVisible();
+});
 jumpDrafts.addEventListener("click", () => {
   draftSection.scrollIntoView({ block: "start" });
   recentDraft.focus({ preventScroll: true });
+  keepDraftChoiceVisible();
 });
 
 async function refreshDrafts(selectedId) {
@@ -242,7 +251,8 @@ async function refreshDrafts(selectedId) {
       option.value = draft.id;
       const count = draft.steps?.length || 0;
       const updated = Date.parse(draft.updatedAt);
-      option.textContent = count + "手順 · " + (draft.title || "無題の下書き");
+      const title = typeof draft.title === "string" ? draft.title.trim() : "";
+      option.textContent = count + "手順 · " + (title || "無題の下書き");
       option.title = Number.isFinite(updated) ? new Date(updated).toLocaleString("ja-JP", {
         year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit"
       }) + " 更新" : "";
