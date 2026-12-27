@@ -308,6 +308,51 @@ test("guided copy previews the shorter manual and only rewrites selected templat
     const quick = page.locator("#quickCopy");
     await quick.waitFor();
     assert.match(await quick.textContent(), /7手順にまとめる/);
+    const hittable = (el) => {
+      const r = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+    };
+    const compact = page.locator("#quickCopyCompact");
+    for (const [width, height] of [[320,480],[640,360],[683,384],[768,432],[320,640],[390,844],[769,550],[1024,768],[1366,768]]) {
+      await page.setViewportSize({ width, height });
+      const entry = width <= 768 ? compact : quick;
+      const size = width + "×" + height;
+      assert.equal(await entry.evaluate(hittable), true, size + " offers a shorter draft before image review");
+      assert.match(await entry.textContent(), /元の9手順は残ります/);
+      await entry.press("Enter");
+      await page.locator("#copyMore").waitFor();
+      assert.equal(await page.locator("#copyCount").textContent(), "9件中7件を残す");
+      assert.match(await page.locator("#copyHint").textContent(), /途中の画面1件とスクロール1件/);
+      assert.equal(await page.locator("#saveCopy").evaluate(hittable), true, size + " keeps the action visible");
+      assert.equal(await page.locator("#copyFields").evaluate((el) => el.scrollWidth <= el.clientWidth), true);
+      for (const selector of ["#applyWording", "#showOmitted", ...Array(7).fill("#copyChoices input"), "#cancelCopy", "#saveCopy"]) {
+        await page.keyboard.press("Tab");
+        assert.equal(await page.locator(":focus").evaluate(hittable), true, size + " must not cover " + selector);
+        assert.equal(await page.locator(selector + ":focus").count(), 1, size + " reaches " + selector);
+      }
+      await page.locator("#copyFields, #copyChoices").evaluateAll((areas) => {
+        for (const area of areas) area.scrollTop = area.scrollHeight;
+      });
+      await page.locator("#copyMore").waitFor({ state: "hidden" });
+      await page.keyboard.press("Escape");
+      await page.locator("#copyDialog").waitFor({ state: "hidden" });
+      assert.equal(await entry.evaluate((el) => document.activeElement === el), true, size + " restores the visible trigger");
+      if (width <= 768 && height <= 480) {
+        await click("#openNavigation");
+        assert.equal(await page.locator('#steps [aria-current="step"]').evaluate(hittable), true, size + " keeps the current step visible");
+        await quick.press("Enter");
+        await click("#cancelCopy");
+        assert.equal(await quick.evaluate((el) => document.activeElement === el), true, size + " returns to the drawer");
+        await page.keyboard.press("Escape");
+      }
+    }
+    await quick.press("Enter");
+    await page.setViewportSize({ width: 320, height: 640 });
+    await click("#cancelCopy");
+    await page.locator("#quickCopyCompact:focus").waitFor();
+    assert.equal(await compact.evaluate(hittable), true, "resizing during a proposal restores the visible trigger");
+    await page.setViewportSize({ width: 1366, height: 768 });
+    assert.deepEqual((await read())[0], before);
     await quick.click();
     assert.equal(await page.locator("#copyName").inputValue(), "「登録」までの操作手順");
     assert.equal(await page.locator("#copyChoices li:visible").count(), 7);
@@ -320,6 +365,7 @@ test("guided copy previews the shorter manual and only rewrites selected templat
     await click("#showOmitted");
     assert.equal(await page.locator("#copyChoices li:visible").count(), 9);
     await click('#copyChoices input[value="step-3"]');
+    assert.equal(await page.locator("#copyCount").textContent(), "9件中8件を残す");
     assert.doesNotMatch(await page.locator("#copyChoices li").nth(3).textContent(), /下にスクロール/);
     await click('#copyChoices input[value="step-3"]');
     await click('#copyChoices input[value="step-8"]');
@@ -333,6 +379,8 @@ test("guided copy previews the shorter manual and only rewrites selected templat
     }), true);
     await click("#saveCopy");
     await page.locator("#openCopy").waitFor();
+    assert.equal(await page.locator("#openCopy").textContent(), "下書きを開く");
+    assert.equal(await page.locator("#copyDialog").getAttribute("aria-describedby"), "copySummary");
     const all = await read();
     assert.deepEqual(all.find((value) => value.id === id), before);
     const copy = all.find((value) => value.id !== id);
@@ -627,7 +675,9 @@ test("step cleanup is opt-in, excludes edited or final screens and is reversible
     const ids = () => page.locator("#steps button").evaluateAll((buttons) => buttons.map((el) => el.dataset.stepId));
     await page.locator("#organizeSteps").waitFor();
     const original = await ids();
+    assert.match(await page.locator("#organizeSteps").textContent(), /この手順書を整理/);
     await click("#organizeSteps");
+    assert.match(await page.locator("#cleanupHint").textContent(), /この手順書から直接外します/);
     assert.deepEqual(await page.locator("#cleanupChoices input").evaluateAll((boxes) => boxes.map((b) => b.value)), ["step-2", "step-4"]);
     await page.keyboard.press("Escape");
     assert.deepEqual(await ids(), original);
@@ -3002,5 +3052,47 @@ test("preview keyboard navigation survives disabled end controls and hidden imag
     await press("ArrowLeft", 2);
     await page.locator("#editFromPreview").press("Enter");
     await page.locator("#step-step-2 textarea:focus").waitFor();
+  });
+});
+
+test("closing preview zoom reveals its focus target without moving an already visible action", { timeout: 30_000 }, async () => {
+  await withLocalReader(3, async (page) => {
+    const action = page.locator("#readerSteps section:first-child .reader-enlarge:enabled");
+    const geometry = () => action.evaluate((button) => {
+      const scroll = button.closest("#readerScroll");
+      const viewport = scroll.getBoundingClientRect();
+      const rect = button.getBoundingClientRect();
+      return {
+        top: scroll.scrollTop, above: rect.top - viewport.top, below: viewport.bottom - rect.bottom,
+        hit: button.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))
+      };
+    });
+    const closeZoom = async () => {
+      await page.locator("#readerZoom[open]").waitFor();
+      await page.keyboard.press("Escape");
+      await page.waitForFunction(() => document.querySelector("#zoomCanvas").width === 1);
+      assert.equal(await action.evaluate((button) => document.activeElement === button), true);
+      assert.equal(await page.locator("#readerPosition").textContent(), "手順 1 / 3");
+    };
+    for (const [width, height] of [[1366, 850], [1024, 768], [320, 490], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      await page.locator("#previewManual").click();
+      await action.waitFor();
+      const before = await geometry();
+      if (width === 1366) assert.ok(before.below < 0, "the first image extends under the fixed footer");
+      // Click the visible image itself. A locator click can first scroll its button into view.
+      const image = await page.locator("#readerSteps section:first-child .reader-visual").boundingBox();
+      await page.mouse.click(image.x + image.width / 2, image.y + 40);
+      await closeZoom();
+      const after = await geometry();
+      assert.ok(after.hit && after.above >= 5 && after.below >= 5, width + "px: the entire focus ring is visible");
+      assert.ok(after.top - before.top <= Math.max(0, 7 - before.below), "only scroll enough to reveal focus");
+      if (before.below >= 6) assert.equal(after.top, before.top);
+      await page.keyboard.press("Enter");
+      await closeZoom();
+      assert.equal((await geometry()).top, after.top, "keyboard zoom preserves the reading position");
+      await page.locator("#backToEdit").click();
+      await page.locator("#manualPreview").waitFor({ state: "hidden" });
+    }
   });
 });

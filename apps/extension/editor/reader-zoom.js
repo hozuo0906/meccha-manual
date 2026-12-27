@@ -57,8 +57,22 @@ export function createReaderZoom() {
     canvas.width = canvas.height = 1;
     canvas.removeAttribute("style");
     get("zoomHeading").textContent = "";
-    prior?.focus({ preventScroll: true });
+    const trigger = prior;
     prior = null;
+    const scroll = trigger?.closest("#readerScroll");
+    if (!scroll?.isConnected) return;
+    if (trigger.disabled) {
+      scroll.focus({ preventScroll: true });
+      return;
+    }
+    trigger.focus({ preventScroll: true });
+    // Clicking the picture can open zoom with its button below the fixed footer.
+    // Reveal only the clipped part and the focus ring, keeping the reader in place.
+    const viewport = scroll.getBoundingClientRect();
+    const button = trigger.getBoundingClientRect();
+    const clearance = 6;
+    if (button.bottom > viewport.bottom - clearance) scroll.scrollTop += button.bottom - viewport.bottom + clearance;
+    else if (button.top < viewport.top + clearance) scroll.scrollTop += button.top - viewport.top - clearance;
   });
   return (source, step, screenshot, trigger, pointer) => {
     if (dialog.open || source.width < 2 || source.height < 2 || !source.parentElement?.dataset.painted) return;

@@ -40,8 +40,9 @@
         <summary data-icon="download" aria-label="書き出す" title="書き出す"><span>書き出す</span></summary>
         <div class="header-office-menu">
           <h2>ファイルに書き出す</h2>
-          <p class="hint">ワークスペースに保存後、Word・PowerPointファイルをこの端末に保存します。</p>
+          <p class="hint">ワークスペースに保存後、Word・PowerPointファイルをこの端末に保存します。PDFは印刷画面で保存先を選びます。</p>
           <div class="office-action-buttons">
+            <button id="exportPdf" type="button" class="secondary" aria-haspopup="dialog">PDFで書き出す</button>
             <button id="exportWord" type="button" class="secondary">Wordで書き出す</button>
             <button id="exportPowerPoint" type="button" class="secondary">PowerPointで書き出す</button>
           </div>
@@ -62,8 +63,8 @@
       <div class="review-progress">
         <div><span id="reviewCount"></span><button type="button" id="jumpReview" class="text-button" hidden>次の要確認へ</button></div>
         <progress id="reviewProgress" value="0" max="1" aria-label="画像の確認状況"></progress>
-        <button id="quickCopy" type="button" aria-haspopup="dialog" hidden data-icon="copy"><span></span></button>
-        <button id="organizeSteps" type="button" class="secondary" aria-haspopup="dialog" hidden data-icon="organize">手順を整理 <span></span></button>
+        <button id="quickCopy" type="button" aria-haspopup="dialog" hidden data-icon="copy"><span></span><small></small></button>
+        <button id="organizeSteps" type="button" class="secondary" aria-haspopup="dialog" hidden data-icon="organize">この手順書を整理 <span></span></button>
       </div>
       <ol id="steps"></ol>
       <div class="nav-footer">
@@ -74,7 +75,10 @@
         <p class="hint">Alt ＋ ↑ ↓ で手順を並べ替え</p>
       </div>
     </nav>
-    <section id="workSurface" aria-label="選択した手順"><div id="detail"></div></section>
+    <section id="workSurface" aria-label="選択した手順">
+      <button id="quickCopyCompact" type="button" aria-haspopup="dialog" hidden data-icon="copy"><span></span><small></small></button>
+      <div id="detail"></div>
+    </section>
     <aside id="contextTools" class="context-tools" aria-label="画像と手順の編集">
       <div class="section-heading"><h2>画像を調整</h2><button type="button" data-close-panel="tools" class="panel-close quiet" data-icon="close" aria-label="編集ツールを閉じる"></button></div>
       <div class="quick-tools">
@@ -127,8 +131,8 @@
   </dialog>
   <dialog id="cleanupDialog" aria-labelledby="cleanupTitle" aria-describedby="cleanupHint">
     <form method="dialog">
-      <h2 id="cleanupTitle">途中の画面を整理</h2>
-      <p id="cleanupHint">クリック後に自動で記録された画面です。手順書から外すものを選んでください。最後の結果画面は残ります。</p>
+      <h2 id="cleanupTitle">この手順書を整理</h2>
+      <p id="cleanupHint">クリック後に記録された途中の画面を、この手順書から直接外します。最後の結果画面は残ります。</p>
       <ul id="cleanupChoices"></ul>
       <div class="cleanup-result"><strong id="cleanupResult" role="status"></strong><span>編集画面で取り消せます</span></div>
       <footer>
@@ -151,28 +155,33 @@
   </dialog>
   <dialog id="copyDialog" aria-labelledby="copyTitle" aria-describedby="copyHint">
     <form method="dialog" id="copyForm">
-      <h2 id="copyTitle">手順を選んで複製</h2>
-      <p id="copyHint">元の手順書を残し、選んだ手順とその画像をこの端末に保存します。共有設定は引き継ぎません。</p>
-      <label for="copyName">新しい手順書のタイトル</label>
-      <input id="copyName" required maxlength="64" autocomplete="off">
-      <div id="copyProposal" hidden>
-        <label><input type="checkbox" id="applyWording">「です・ます」調にする</label>
-        <button class="text-button" type="button" aria-controls="copyChoices" id="showOmitted"></button>
+      <div id="copyFields">
+        <h2 id="copyTitle">手順を選んで複製</h2>
+        <p id="copyHint">元の手順書を残し、選んだ手順とその画像をこの端末に保存します。共有設定は引き継ぎません。</p>
+        <label for="copyName">新しい手順書のタイトル</label>
+        <input id="copyName" required maxlength="64" autocomplete="off">
+        <div id="copyProposal" hidden>
+          <label><input type="checkbox" id="applyWording">「です・ます」調にする</label>
+          <button class="text-button" type="button" aria-controls="copyChoices" id="showOmitted"></button>
+        </div>
+        <div class="copy-options">
+          <button type="button" class="text-button" id="copyAll">すべて</button>
+          <button type="button" class="text-button" id="copyMain" title="クリックと入力、最後の手順を選択">操作と最後の手順</button>
+          <button type="button" class="text-button" id="copyNone">選択解除</button>
+        </div>
+        <ul id="copyChoices"></ul>
+        <div id="copyMissing" hidden>
+          <p id="copyMissingHint" role="status"></p>
+          <label><input type="checkbox" id="copyWithoutMissing" aria-describedby="copyMissingHint">複製先では該当の手順を説明だけにする</label>
+          <button class="text-button" type="button" id="showMissingSource">元の手順で画像を追加</button>
+        </div>
       </div>
-      <div class="copy-options">
-        <button type="button" class="text-button" id="copyAll">すべて</button>
-        <button type="button" class="text-button" id="copyMain" title="クリックと入力、最後の手順を選択">操作と最後の手順</button>
-        <button type="button" class="text-button" id="copyNone">選択解除</button>
-      </div>
-      <ul id="copyChoices"></ul>
-      <div id="copyMissing" hidden>
-        <p id="copyMissingHint" role="status"></p>
-        <label><input type="checkbox" id="copyWithoutMissing" aria-describedby="copyMissingHint">複製先では該当の手順を説明だけにする</label>
-        <button class="text-button" type="button" id="showMissingSource">元の手順で画像を追加</button>
-      </div>
-      <p id="copyError" role="alert" hidden></p>
       <footer>
-        <span id="copyCount" role="status"></span>
+        <p id="copyError" role="alert" hidden></p>
+        <div class="copy-selection">
+          <span id="copyCount" role="status"></span>
+          <span id="copyMore" hidden>下に続きます ↓</span>
+        </div>
         <button type="button" class="secondary" id="cancelCopy">キャンセル</button>
         <button type="submit" id="saveCopy">複製する</button>
       </footer>

@@ -43,6 +43,9 @@ const startRegistration = document.querySelector("#startRegistration");
 const startShare = document.querySelector("#startShare");
 const activateHandoff = document.querySelector("#activateHandoff");
 const gateStatus = document.querySelector("#gateStatus");
+const exportPdf = document.querySelector("#exportPdf");
+const outputNote = outputGate.querySelector(".local-note");
+const defaultOutputNote = outputNote.textContent;
 const exportWord = document.querySelector("#exportWord");
 const exportPowerPoint = document.querySelector("#exportPowerPoint");
 const officeExportStatus = document.querySelector("#officeExportStatus");
@@ -677,7 +680,7 @@ async function openImageEditor(step, initialTool = "select") {
   replacementPeople.set(screenshot.id, syntheticPerson);
   const editor = createImageEditor({ dialog: imageDialog, canvas: document.querySelector("#imageEditorCanvas"), screenshot,
     inline: true, initialTool, syntheticPerson,
-    onStateChange: (state) => { for(const id of ["save","share","mobileShare","exportWord","exportPowerPoint"]){const action=document.getElementById(id);if(action){action.disabled=state!=="closed";action.title=state!=="closed"?"画像の変更を適用してから保存・共有・Office出力へ進めます":"";}} if(state==="closed")editorViewStates.delete(step.id);else editorViewStates.set(step.id,state);renderListOnly(); },
+    onStateChange: (state) => { for(const id of ["save","share","mobileShare","exportPdf","exportWord","exportPowerPoint"]){const action=document.getElementById(id);if(action){action.disabled=state!=="closed";action.title=state!=="closed"?"画像の変更を適用してから保存・共有・書き出しへ進めます":"";}} if(state==="closed")editorViewStates.delete(step.id);else editorViewStates.set(step.id,state);renderListOnly(); },
     onSave: async (next) => {
       const currentStep = draft.steps.find((entry) => entry.id === step.id);
       const currentScreenshot = screenshotFor(currentStep);
@@ -1281,7 +1284,7 @@ async function exportOffice(format, button) {
   if (pendingImages.size || unresolvedSteps().length) { setOfficeExportStatus("準備中または要確認の画像があります。各手順の画像を確認するか、説明だけの手順にしてから再試行してください。", "warning"); return; }
   // Claim the export slot before any asynchronous fingerprint work so a
   // second click cannot start a concurrent snapshot.
-  officeExportInFlight = true; [exportWord, exportPowerPoint].forEach((item) => { if (item) item.disabled = true; }); if (button) button.setAttribute("aria-busy", "true");
+  officeExportInFlight = true; [exportPdf, exportWord, exportPowerPoint].forEach((item) => { if (item) item.disabled = true; }); if (button) button.setAttribute("aria-busy", "true");
   setOfficeExportStatus(`${format === "docx" ? "Word" : "PowerPoint"}ファイルを作成しています…`);
   try {
     const exportContent = officeDraftContent(draft, title.value, description.value);
@@ -1310,7 +1313,7 @@ async function exportOffice(format, button) {
     if (handleConflict(error)) setOfficeExportStatus(conflictMessage, "warning");
     else setOfficeExportStatus(officeExportMessage(error), error?.code === "office-export-changed" ? "warning" : "error");
   }
-  finally { officeExportInFlight = false; [exportWord, exportPowerPoint].forEach((item) => { if (item) item.disabled = false; }); if (button) button.removeAttribute("aria-busy"); updateImageSummary(); }
+  finally { officeExportInFlight = false; [exportPdf, exportWord, exportPowerPoint].forEach((item) => { if (item) item.disabled = false; }); if (button) button.removeAttribute("aria-busy"); updateImageSummary(); }
 }
 async function openOutput(action, officeFormat = undefined) {
   if (draftConflict) { showConflict(); return; }
@@ -1324,11 +1327,20 @@ async function openOutput(action, officeFormat = undefined) {
     return;
   }
   if (action === "office" && !validateOfficeDraftForOutput()) return;
+  if (action === "export_pdf" && (!draft.steps.length || draft.steps.length > 200)) {
+    setOfficeExportStatus("手順は1件以上、200件以内でPDFに書き出せます。", "error");
+    return;
+  }
   if (imageDialog.open) { status.textContent = "画像の変更を適用するか、閉じてから保存・共有してください。"; return; }
   const generation = ++outputGateGeneration; outputIntent = action; outputOfficeFormat = officeFormat || null; closePanels();
-  document.querySelector("#outputGateTitle").textContent = action === "share" ? "共有する内容を確認" : action === "office" ? `${officeFormat === "docx" ? "Word" : "PowerPoint"}を書き出す準備` : "クラウドに保存する内容を確認";
+  outputNote.textContent = action === "export_pdf"
+    ? "保存後、この手順書の印刷プレビューが開きます。「PDF / 印刷」を押して送信先に「PDFに保存」を選んでください。共有リンクは作成されません。"
+    : defaultOutputNote;
+  document.querySelector("#outputGateTitle").textContent = action === "export_pdf" ? "PDFに書き出す内容を確認"
+    : action === "share" ? "共有する内容を確認" : action === "office" ? `${officeFormat === "docx" ? "Word" : "PowerPoint"}を書き出す準備` : "クラウドに保存する内容を確認";
   startRegistration.hidden = action === "share"; startShare.hidden = action !== "share";
   if (action === "office") startRegistration.textContent = `ログインして${officeFormat === "docx" ? "Word" : "PowerPoint"}を書き出す`;
+  else if (action === "export_pdf") startRegistration.textContent = "ログインしてPDFの準備へ";
   else startRegistration.textContent = "ログインしてクラウドに保存";
   outputPreflight = true; gateStatus.textContent = unresolvedSteps().length ? "上の「手順を確認する」から編集に戻れます。ほかの画像と端末の保存状態は引き続き確認しています。" : "画像と端末の保存状態を確認しています…"; renderOutputSummary();
   if (!outputGate.open) outputGate.showModal();
@@ -1352,6 +1364,7 @@ document.querySelector("#mobileShare").addEventListener("click", () => openOutpu
 // A cloudRef identifies a saved revision, not a live authenticated session.
 // Always use the existing auth/workspace handoff; an already authenticated
 // browser session returns through it without asking the user to log in again.
+exportPdf?.addEventListener("click", () => openOutput("export_pdf"));
 exportWord?.addEventListener("click", () => openOutput("office", "docx"));
 exportPowerPoint?.addEventListener("click", () => openOutput("office", "pptx"));
 
@@ -1577,7 +1590,7 @@ async function startOutput(outputAction, officeFormat = undefined) {
   startRegistration.disabled = true;
   if (startShare) startShare.disabled = true;
   if (handoffProgress) handoffProgress.hidden = false;
-  if (handoffProgressText) handoffProgressText.textContent = outputAction === "share" ? "共有の準備をしています。" : outputAction === "office" ? "Office出力の認証と保存先を準備しています。" : "ワークスペースへの保存を準備しています。";
+  if (handoffProgressText) handoffProgressText.textContent = outputAction === "share" ? "共有の準備をしています。" : outputAction === "export_pdf" ? "PDFの認証と保存先を準備しています。" : outputAction === "office" ? "Office出力の認証と保存先を準備しています。" : "ワークスペースへの保存を準備しています。";
   gateStatus.textContent = "保存先の準備画面を開いています。ログインが必要な場合は、表示された画面で続けてください。";
   try {
     await withHandoffDraftLock(draft.id, async () => {
@@ -1679,7 +1692,7 @@ outputGate.addEventListener("cancel", (event) => {
 outputGate.addEventListener("close", () => {
   outputGateGeneration += 1; outputPreflight = false;
   status.textContent = "ログイン・保存の準備を閉じました。下書きはこの端末に残っています。";
-  document.querySelector(outputIntent === "share" ? "#share" : outputIntent === "office" ? (outputOfficeFormat === "docx" ? "#exportWord" : "#exportPowerPoint") : "#save")?.focus({ preventScroll: true });
+  document.querySelector(outputIntent === "share" ? "#share" : outputIntent === "export_pdf" ? "#exportPdf" : outputIntent === "office" ? (outputOfficeFormat === "docx" ? "#exportWord" : "#exportPowerPoint") : "#save")?.focus({ preventScroll: true });
   const attempt = activeHandoffAttempt;
   cancelHandoffRun(attempt);
 });
