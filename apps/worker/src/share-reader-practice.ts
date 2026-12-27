@@ -1,0 +1,307 @@
+// No grant, URL or fetch is needed in the exercise. Read only the final
+// displayed images and text from the authorized snapshot.
+export const SHARE_PRACTICE_JS = `
+  function attachPractice(steps, items, actions, button, zoomForStep, canUse) {
+    if (!globalThis.MecchaImageTools) return () => {};
+    const { validPracticeRectangles, readerDetailBounds, placePracticeTarget } = MecchaImageTools;
+    const targets = steps.map(step => step.assetId ? validPracticeRectangles(step.annotations).map(r => ({ ...r })) : []);
+    const total = targets.reduce((sum, marks) => sum + marks.length, 0);
+    if (!total) return () => {};
+    const launch = button('操作を練習', 'reader-practice');
+    launch.disabled = true; launch.setAttribute('aria-haspopup', 'dialog'); actions.prepend(launch);
+
+    const element = (tag, name, text) => {
+      const node = document.createElement(tag); node.className = name;
+      if (text) node.textContent = text;
+      return node;
+    };
+    const dialog = element('dialog', 'shared-practice');
+    const header = element('header', 'practice-header');
+    const title = element('h2', 'practice-title', '操作の練習');
+    title.id = 'practice-title'; dialog.setAttribute('aria-labelledby', title.id);
+    const close = button('閲覧に戻る', 'practice-close');
+    const count = element('span', 'practice-count'); count.setAttribute('role', 'status');
+    const progress = element('progress', 'practice-progress');
+    progress.max = total; progress.value = 0; progress.setAttribute('aria-label', '押した操作箇所');
+    const info = element('div', 'practice-info'); info.append(title, count);
+    const zoom = button('画像を拡大', 'practice-zoom'); zoom.setAttribute('aria-haspopup', 'dialog');
+    header.append(info, zoom, close, progress);
+
+    const body = element('div', 'practice-body');
+    const copy = element('div', 'practice-copy');
+    const caption = element('h3', 'practice-caption'); caption.tabIndex = -1; caption.id = 'practice-caption';
+    const note = element('p', 'practice-note'), prompt = element('p', 'practice-prompt');
+    const detail = button('', 'practice-detail');
+    const crop = document.createElement('canvas'); crop.setAttribute('aria-hidden', 'true');
+    detail.append(crop, 'この箇所を押す');
+    copy.append(caption, note, prompt, detail);
+    const picture = element('div', 'practice-picture');
+    const sheet = document.createElement('canvas'); sheet.setAttribute('role', 'img');
+    picture.append(sheet); body.append(copy, picture);
+
+    const footer = element('footer', 'practice-footer');
+    const previous = button('前へ', 'practice-prev'), next = button('次へ', 'practice-next');
+    const position = element('span', 'practice-position');
+    const disclosure = element('p', 'practice-notice', '実際の画面は変更されず、選択肢は開きません。タブを離れると練習はリセットされます。');
+    footer.append(disclosure, previous, position, next);
+    const result = element('div', 'practice-result'); result.hidden = true;
+    const heading = element('h3', 'practice-conclusion'); heading.tabIndex = -1;
+    const message = element('p', 'practice-message');
+    const resume = button('残りの枠を練習', 'practice-resume'), replay = button('もう一度練習', 'practice-replay');
+    const badge = element('span', 'practice-success', '✓'); badge.setAttribute('aria-hidden', 'true');
+    result.append(badge, heading, message, resume, replay);
+    dialog.append(header, body, result, footer);
+
+    const pressed = new Set();
+    let index = 0, marker = null, route = 'all';
+    let lastPress = null;
+    const active = () => dialog.open && canUse();
+    function clearPicture() {
+      marker?.remove(); marker = null;
+      delete picture.dataset.painted;
+      sheet.width = sheet.height = crop.width = crop.height = 1;
+      zoom.hidden = picture.hidden = detail.hidden = true;
+    }
+    function showCount() {
+      progress.value = pressed.size;
+      count.textContent = pressed.size + ' / ' + total + ' か所';
+    }
+    function finish() {
+      clearPicture();
+      body.hidden = footer.hidden = true; result.hidden = false;
+      const complete = pressed.size === total;
+      heading.textContent = complete ? 'すべての枠を押しました' : 'まだ押していない枠があります';
+      message.textContent = '練習した操作箇所 ' + pressed.size + ' / ' + total + '。実際の画面や手順書に変更はありません。';
+      resume.hidden = complete; badge.hidden = !complete;
+      result.scrollTop = 0;
+      heading.focus({ preventScroll: true });
+    }
+    function advance() {
+      if (!active()) return;
+      if (index + 1 < steps.length) show(index + 1);
+      else finish();
+    }
+    function remaining() {
+      const pending = targets.findIndex(list => list.some(r => !pressed.has(r)));
+      if (pending === -1) finish();
+      else show(pending);
+    }
+    function show(to) {
+      if (!active() || !items[to]) return;
+      clearPicture();
+      index = to;
+      result.hidden = true; body.hidden = footer.hidden = false;
+      const item = items[index], number = index + 1, marks = targets[index];
+      const image = item.querySelector('.reader-image-frame img');
+      const instruction = item.querySelector('h3 span:last-child').textContent;
+      caption.textContent = instruction;
+      note.textContent = item.querySelector(':scope > p:not(.share-image-empty)')?.textContent || '';
+      note.hidden = !note.textContent;
+      position.textContent = '手順 ' + number + ' / ' + steps.length;
+      previous.disabled = index === 0;
+      next.textContent = number === steps.length ? '結果を見る' : '次へ';
+      prompt.textContent = '内容を確認して「' + next.textContent + '」を押してください。';
+      showCount();
+      body.scrollTop = 0;
+      caption.focus({ preventScroll: true });
+      detail.removeAttribute('aria-describedby');
+      if (!image || image.hidden || !image.complete || !image.naturalWidth) return;
+      // Bound the working set to this step and its detail, regardless of manual length.
+      const width = image.naturalWidth, height = image.naturalHeight;
+      const scale = Math.min(1, 1800 / Math.max(width, height));
+      sheet.width = Math.max(1, Math.round(width * scale));
+      sheet.height = Math.max(1, Math.round(height * scale));
+      sheet.setAttribute('aria-label', '手順 ' + number + ' の画像');
+      const ctx = sheet.getContext('2d');
+      if (!ctx) return;
+      ctx.drawImage(image, 0, 0, sheet.width, sheet.height);
+      picture.hidden = false; picture.dataset.painted = 'true';
+      zoom.hidden = false;
+      zoom.setAttribute('aria-label', '手順 ' + number + ' の画像を拡大');
+      if (!marks.length) return;
+      const targetIndex = Math.max(0, marks.findIndex(mark => !pressed.has(mark)));
+      const target = marks[targetIndex];
+      const suffix = marks.length > 1 ? '（' + (targetIndex + 1) + ' / ' + marks.length + '）' : '';
+      prompt.textContent = '二重枠を押してください';
+      if (suffix) prompt.append(element('span', 'practice-order', suffix));
+      const label = '手順 ' + number + ' の操作箇所' + suffix;
+      const bounds = readerDetailBounds(width, height, target);
+      const context = bounds && crop.getContext('2d');
+      if (context) {
+        const { x, y, w, h } = bounds, factor = Math.min(1, 900 / w);
+        crop.width = Math.max(1, Math.round(w * factor)); crop.height = Math.max(1, Math.round(h * factor));
+        context.drawImage(image, x, y, w, h, 0, 0, crop.width, crop.height);
+        detail.setAttribute('aria-label', '拡大した' + label + 'を押す');
+        detail.setAttribute('aria-describedby', caption.id);
+        detail.hidden = false;
+        prompt.prepend(element('span', 'practice-caption-detail', '拡大図か'));
+      }
+      // Lay out the detail above the canvas before positioning or focusing the next hit area.
+      const from = index;
+      marker = placePracticeTarget(sheet, target, label, () => {
+        if (!active()) return;
+        const focused = document.activeElement === marker.hit || document.activeElement === detail;
+        pressed.add(target); showCount();
+        if (route === 'remaining') remaining();
+        else if (marks.some(mark => !pressed.has(mark))) show(index);
+        else advance();
+        if (focused && marker) {
+          const available = body.getBoundingClientRect(), hit = marker.hit.getBoundingClientRect();
+          if (index === from) {
+            if (hit.bottom > available.bottom - 8) body.scrollTop += hit.bottom - available.bottom + 8;
+            else if (hit.top < available.top + 8) body.scrollTop -= available.top + 8 - hit.top;
+          }
+          if (index === from || (hit.top >= available.top && hit.bottom <= available.bottom)) {
+            marker.hit.focus({ preventScroll: true });
+          }
+        }
+      });
+      marker.hit.setAttribute('aria-describedby', caption.id);
+    }
+    function detach() {
+      clearPicture();
+      document.body.classList.remove('reader-practice-open');
+      dialog.remove();
+    }
+    zoom.addEventListener('click', () => { if (!zoom.hidden && active()) zoomForStep[index]?.(zoom); });
+    detail.addEventListener('click', event => {
+      if (detail.hidden || !active()) return;
+      // This one button persists while markers change. Don't let the second
+      // click of a double tap at the same position count for a different mark.
+      if (event.detail) {
+        const { clientX: x, clientY: y, timeStamp: time, pointerType } = event;
+        if (lastPress && pointerType === lastPress.pointerType && time - lastPress.time < 320 &&
+          Math.hypot(x - lastPress.x, y - lastPress.y) < 10) return;
+        lastPress = { x, y, time, pointerType };
+      }
+      marker?.hit.click();
+    });
+    previous.addEventListener('click', () => show(index - 1));
+    next.addEventListener('click', advance);
+    replay.addEventListener('click', () => { route = 'all'; pressed.clear(); show(0); });
+    resume.addEventListener('click', () => { route = 'remaining'; remaining(); });
+    dialog.addEventListener('keydown', event => {
+      if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault();
+    });
+    launch.addEventListener('click', () => {
+      if (!canUse() || dialog.open || !launch.isConnected) return;
+      document.body.append(dialog); dialog.showModal();
+      document.body.classList.add('reader-practice-open');
+      if (result.hidden) show(index);
+      else finish();
+    });
+    close.addEventListener('click', () => dialog.close());
+    dialog.addEventListener('close', () => {
+      if (dialog.open || !dialog.isConnected) return;
+      detach();
+      lastPress = null;
+      if (pressed.size === total && !result.hidden) { index = 0; pressed.clear(); route = 'all'; result.hidden = true; }
+      launch.textContent = !result.hidden || index || pressed.size ? '練習を再開' : '操作を練習';
+      if (launch.isConnected) launch.focus({ preventScroll: true });
+    });
+    return () => {
+      if (dialog.open) dialog.close();
+      detach(); pressed.clear();
+    };
+  }
+`;
+
+export const SHARE_PRACTICE_CSS = `
+.reader-actions {grid-column:2;grid-row:1;display:flex;gap:8px;justify-self:end}
+.reader-document-header:has(.reader-team-logo) .reader-actions {grid-row:2}
+.reader-practice,.practice-next {white-space:nowrap;background:var(--teal);border-color:var(--teal);color:white}
+.reader-practice::before {content:"";display:inline-block;margin-right:8px;border:5px solid transparent;border-left:8px solid currentColor;border-right:0}
+.reader-practice-open {overflow:hidden}
+.shared-practice {
+  width:min(1100px,calc(100vw - 24px));height:min(900px,calc(100dvh - 24px));max-width:none;max-height:none;
+  padding:0;border:1px solid var(--line);border-radius:16px;background:white;color:var(--ink);overflow-wrap:anywhere;
+}
+.shared-practice[open] {display:grid;grid-template-rows:auto minmax(0,1fr) auto;animation:reader-reveal 160ms ease-out}
+.shared-practice::backdrop {background:#14262bcb}
+.shared-practice [hidden] {display:none!important}
+.shared-practice :is(h2,h3,p) {margin:0}
+.practice-header,.practice-footer {display:flex;gap:12px;align-items:center;justify-content:space-between;padding:12px 22px}
+.practice-header {position:relative}
+.practice-info {display:flex;flex-wrap:wrap;align-items:center;gap:0 16px;margin-right:auto}
+.practice-zoom,.practice-close {flex:none}
+.practice-success {display:grid;place-items:center;background:#e2f5ed;color:var(--teal);border-radius:50%;font-weight:700;width:60px;height:60px;font-size:32px}
+@media(prefers-reduced-motion:no-preference) {.practice-success {animation:reader-reveal .2s ease-out}}
+.practice-title {font-size:18px}
+.practice-count,.practice-position {font-size:14px;font-weight:650;font-variant-numeric:tabular-nums;color:var(--teal)}
+.practice-progress {position:absolute;bottom:0;left:0;width:100%;height:4px;appearance:none;border:0;background:#e6f1f0;accent-color:var(--teal)}
+.practice-progress::-webkit-progress-bar {background:#e6f1f0}
+.practice-progress::-webkit-progress-value {background:var(--teal)}
+.practice-body {overflow:auto;overscroll-behavior:contain;padding:20px 24px;display:flex;flex-direction:column;gap:16px}
+.practice-copy {display:grid;gap:8px;flex:none}
+.practice-caption,.practice-conclusion {font-size:clamp(18px,2.3vw,23px);line-height:1.55}
+.practice-caption:focus,.practice-conclusion:focus {outline:none}
+.practice-note,.practice-message {white-space:pre-wrap;color:var(--muted);line-height:1.8}
+.practice-prompt {color:var(--teal);font-size:15px;font-weight:700}
+.practice-order {white-space:nowrap}
+.practice-picture {position:relative;flex:1 0 200px;min-height:160px;background:#f3f7f7;border-radius:8px}
+.practice-picture canvas {position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:contain}
+.shared-practice .practice-picture .reader-target {
+  position:absolute;display:block;min-height:0;padding:0;border:0;background:none;box-shadow:none;
+  touch-action:manipulation;cursor:pointer;transform:none
+}
+.practice-picture .reader-target span {
+  position:absolute;display:block;pointer-events:none;border-radius:4px;
+  box-shadow:0 0 0 2px white,0 0 0 5px #006d68,0 0 0 6px white,0 2px 11px 7px #003b3950
+}
+.practice-picture .reader-target:focus-visible {outline:3px dashed #1559b8;outline-offset:6px}
+@media(prefers-reduced-motion:no-preference) {
+  .practice-picture .reader-target span::before {content:"";position:absolute;inset:-5px;border-radius:inherit;animation:practice-ring .8s ease-out 2 both}
+  @keyframes practice-ring {from{opacity:.9;box-shadow:0 0 0 2px #087f7a}to{opacity:0;box-shadow:0 0 0 14px #087f7a}}
+  .practice-progress::-webkit-progress-value {transition:width .15s}
+}
+@media(forced-colors:active) {.practice-picture .reader-target span {outline:3px double Highlight;outline-offset:2px}}
+.practice-detail,.practice-caption-detail {display:none}
+.practice-footer {border-top:1px solid var(--line)}
+.practice-notice {font-size:14px;color:var(--muted);flex:1}
+.practice-result {grid-row:2;overflow:auto;display:flex;align-items:center;justify-content:safe center;flex-direction:column;gap:16px;padding:24px;text-align:center}
+.practice-resume,.practice-resume[hidden]+.practice-replay {background:var(--teal);color:white;border-color:var(--teal)}
+@media(max-width:980px) {
+  .reader-document-header:has(.reader-practice) {grid-template-columns:minmax(0,1fr)}
+  .reader-document-header:has(.reader-practice) .reader-actions {grid-column:1/-1;grid-row:auto;justify-self:stretch;justify-content:space-between}
+}
+@media(max-width:640px) {
+  .reader-practice {font-size:14px;padding-inline:12px}
+  .shared-practice {width:100vw;height:100dvh;border-radius:0;border:0}
+  .practice-header,.practice-footer {gap:6px;padding:8px 12px}
+  .practice-info {flex-direction:column;align-items:start;line-height:1.4}
+  .practice-zoom {padding-inline:10px;font-size:13px}
+  .practice-title {font-size:15px}
+  .practice-close,.practice-count,.practice-position {font-size:13px}
+  .practice-close {padding-inline:10px}
+  .practice-body {padding:14px 16px;gap:12px}
+  .practice-copy {gap:6px}
+  .practice-caption-detail {display:inline}
+  .practice-note {font-size:15px;line-height:1.6}
+  .practice-picture {flex-basis:142px;min-height:130px}
+  .practice-detail {display:grid;max-width:100%;min-width:0;gap:4px;padding:6px;justify-items:center;background:#f0f9f6;border:1px solid #afd9d0;color:var(--teal);font-size:13px}
+  .practice-detail canvas {display:block;width:auto;height:auto;max-width:100%;max-height:112px;object-fit:contain;border-radius:4px}
+  .practice-footer {flex-wrap:wrap;padding-bottom:max(8px,env(safe-area-inset-bottom))}
+  .practice-notice {flex:1 0 100%;font-size:13px;line-height:1.5}
+  .practice-next,.practice-prev {padding:6px 12px}
+}
+@media(min-width:470px) and (max-height:500px) {
+  .shared-practice {width:100vw;height:100dvh;border-radius:0;border:0}
+  .practice-header,.practice-footer {gap:8px;padding:6px 12px}
+  .practice-notice {font-size:13px;line-height:1.5;flex:1}
+  .practice-body {display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);padding:12px 14px;gap:12px}
+  .practice-copy {align-content:start;gap:4px}
+  .practice-caption {font-size:16px}
+  .practice-note,.practice-prompt {font-size:14px;line-height:1.6}
+  .practice-detail,.practice-caption-detail {display:none}
+  .practice-picture {height:calc(100dvh - 152px);min-height:136px;position:sticky;top:0}
+}
+@media(min-width:470px) and (max-height:360px) {
+  .practice-body {padding-block:8px}
+  .practice-caption {font-size:15px;line-height:1.45}
+  .practice-prompt,.practice-note,.practice-notice {font-size:13px;line-height:1.45}
+}
+@media print {
+  .reader-actions,.shared-practice[open],.shared-practice::backdrop {display:none!important}
+  body.reader-practice-open {overflow:visible}
+}
+`;

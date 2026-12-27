@@ -1,5 +1,6 @@
 import { EDITOR_TOOLS_JS } from "./editor-tools-assets.ts";
 import { READER_INSTRUCTION_JS } from "./manual-print-assets.ts";
+import { SHARE_PRACTICE_CSS, SHARE_PRACTICE_JS } from "./share-reader-practice.ts";
 import { readStoredManualAnnotations } from "./manual-annotations.ts";
 import { ManualBrandingRepository } from "./infra/d1/manual-branding-repository.ts";
 import { AccessIdentityError, authenticateApplicationRequest, type ApplicationIdentityRepository } from "./access-identity.ts";
@@ -143,6 +144,7 @@ function shareViewerHtml(): string {
 }
 
 const SHARE_CSS = `
+${SHARE_PRACTICE_CSS}
 :root {
   color-scheme:light;--ink:#202124;--muted:#506369;--teal:#08645f;--line:#dce5e5;
   --mint:#e6f5ef;--canvas:#f4f7f7;--sticky-top:0px;
@@ -380,6 +382,7 @@ button:disabled {opacity:.5;cursor:not-allowed}
 
 const SHARE_JS = `(() => {
   ${READER_INSTRUCTION_JS}
+  ${SHARE_PRACTICE_JS}
   const message = document.querySelector('#share-message');
   const auth = document.querySelector('#share-auth');
   const passcode = document.querySelector('#share-passcode');
@@ -430,12 +433,23 @@ const SHARE_JS = `(() => {
   function updatePrint() {
     if (!printButton) return;
     printButton.disabled = imagePending > 0 || imageFailures > 0;
+    const launch = content.querySelector('.reader-practice');
+    if (launch) launch.disabled = printButton.disabled;
     content.dataset.printReady = String(!printButton.disabled);
     const note = content.querySelector('.reader-print-note');
     if (!note) return;
     note.textContent = imageFailures ? '読み込めない画像があります。画像を確認してから印刷してください。'
       : imagePending ? '印刷用の画像を読み込んでいます…' : '';
     note.hidden = !printButton.disabled;
+  }
+  // All private assets use the same grant. A denied grant invalidates the entire
+  // snapshot. An absent object or a transport error affects just that asset.
+  function checkAssetResponse(response, epoch) {
+    if (epoch !== renderEpoch) return false;
+    if (deadline <= Date.now()) { endAccess(true); return false; }
+    if (response.status === 401 || response.status === 403) { endAccess(false); return false; }
+    if (!response.ok) throw new Error('asset unavailable');
+    return true;
   }
   async function loadImage(image, assetId, status, error, retry, zoom, annotations = []) {
     const epoch = renderEpoch, signal = imageController.signal;
@@ -445,7 +459,7 @@ const SHARE_JS = `(() => {
     image.hidden = true; status.hidden = false; error.hidden = true; retry.hidden = true;
     try {
       const response = await fetch('/s/api/assets/' + encodeURIComponent(assetId), { headers: { Accept: 'image/*', 'X-Share-Grant': grant }, credentials: 'same-origin', cache: 'no-store', signal });
-      if (!response.ok) { const failure = new Error('asset unavailable'); failure.status = response.status; throw failure; }
+      if (!checkAssetResponse(response, epoch)) return;
       const blob = await response.blob(); if (!active()) return;
       const url = URL.createObjectURL(blob); objectUrls.push(url); image.src = url;
       await image.decode(); if (!active()) return;
@@ -458,10 +472,10 @@ const SHARE_JS = `(() => {
         const rendered = URL.createObjectURL(renderedBlob); objectUrls.push(rendered); image.src = rendered; await image.decode(); if (!active()) return;
       }
       status.hidden = true; image.hidden = false; zoom.disabled = false;
-    } catch (failure) {
+    } catch {
       if (!active()) return;
       imageFailures++; image.dataset.failed = 'true'; status.hidden = true;
-      error.textContent = failure?.status === 401 ? '共有期限が切れているか、共有権限を確認できません。共有元に確認してください。' : '画像を表示できませんでした。';
+      error.textContent = '画像を表示できませんでした。';
       error.hidden = false; retry.hidden = false;
     } finally { if (active()) { imagePending--; updatePrint(); } }
   }
@@ -538,14 +552,16 @@ const SHARE_JS = `(() => {
     if (data.branding?.logoId) {
       imagePending++; const logo = document.createElement('img'); logo.className = 'reader-team-logo'; logo.alt = 'チームのロゴ'; logo.hidden = true; documentHeader.prepend(logo);
       fetch('/s/api/logos/' + encodeURIComponent(data.branding.logoId), { headers: { 'X-Share-Grant': grant }, credentials: 'same-origin', cache: 'no-store', signal: imageController.signal }).then(async response => {
-        if (!response.ok) throw new Error('logo unavailable'); const blob = await response.blob(); if (epoch !== renderEpoch) return;
+        if (!checkAssetResponse(response, epoch)) return;
+        const blob = await response.blob(); if (epoch !== renderEpoch) return;
         const url = URL.createObjectURL(blob); objectUrls.push(url); logo.src = url; await logo.decode(); if (epoch === renderEpoch) logo.hidden = false;
       }).catch(() => { if (epoch !== renderEpoch) return; imageFailures++; const warning = document.createElement('p'); warning.className = 'share-image-error'; warning.textContent = 'チームのロゴを読み込めませんでした。手順書を開き直してください。'; documentHeader.append(warning); }).finally(() => { if (epoch === renderEpoch) { imagePending--; updatePrint(); } });
     }
     printButton = button('PDF / 印刷', 'reader-print'); printButton.disabled = true;
     printButton.addEventListener('click', () => { if (deadline <= Date.now()) { endAccess(true); return; } if (!content.hidden && !imagePending && !imageFailures) window.print(); });
-    const printNote = document.createElement('p'); printNote.className = 'reader-print-note'; printNote.setAttribute('role', 'status'); documentHeader.append(printButton, printNote);
-    if (data.description) { const description = document.createElement('p'); description.className = 'reader-description'; description.textContent = data.description; documentHeader.insertBefore(description, printButton); }
+    const actions = document.createElement('div'); actions.className = 'reader-actions'; actions.append(printButton);
+    const printNote = document.createElement('p'); printNote.className = 'reader-print-note'; printNote.setAttribute('role', 'status'); documentHeader.append(actions, printNote);
+    if (data.description) { const description = document.createElement('p'); description.className = 'reader-description'; description.textContent = data.description; documentHeader.insertBefore(description, actions); }
     const dialog = document.createElement('dialog'); dialog.className = 'reader-image-dialog'; dialog.setAttribute('aria-labelledby', 'reader-zoom-title');
     const dialogTitle = document.createElement('h2'); dialogTitle.id = 'reader-zoom-title'; dialogTitle.textContent = '画像を拡大して確認';
     const toolbar = document.createElement('div'); toolbar.className = 'reader-zoom-toolbar';
@@ -564,6 +580,11 @@ const SHARE_JS = `(() => {
       const target = zoomSpots?.current();
       spotZoom.hidden = !target; more.hidden = !zoomSpots?.multiple;
       if (target) spotZoom.textContent = '操作箇所' + zoomSpots.count();
+
+      // In practice, show readable context from the beginning of the image.
+      // The dedicated frame button remains available for jumping to the mark.
+      const overview = mode === 'context';
+      if (overview) mode = zoomSource.naturalWidth > stage.offsetWidth * 2 || zoomSource.naturalHeight > stage.offsetHeight * 2 ? 'actual' : '200';
       stage.dataset.zoom = mode;
       const width = zoomSource.naturalWidth, height = zoomSource.naturalHeight;
       const fitted = Math.min(stage.offsetWidth / width, stage.offsetHeight / height, 1);
@@ -577,7 +598,7 @@ const SHARE_JS = `(() => {
       enlarge.setAttribute('aria-pressed', String(mode === '200'));
       actual.setAttribute('aria-pressed', String(mode === 'actual'));
       spotZoom.setAttribute('aria-pressed', String(mode === 'spot'));
-      if (target && mode !== 'fit') {
+      if (!overview && target && mode !== 'fit') {
         stage.scrollTo((target.x + target.width / 2) * width * ratio - stage.clientWidth / 2,
           (target.y + target.height / 2) * height * ratio - stage.clientHeight / 2);
       } else stage.scrollTo(0, 0);
@@ -598,7 +619,7 @@ const SHARE_JS = `(() => {
     stage.addEventListener('pointerdown', event => { if (stage.dataset.zoom === 'fit' || event.button !== 0 || event.pointerType === 'touch') return; drag = { x: event.clientX, y: event.clientY, left: stage.scrollLeft, top: stage.scrollTop }; stage.setPointerCapture(event.pointerId); event.preventDefault(); stage.focus(); });
     stage.addEventListener('pointermove', event => { if (drag) { stage.scrollLeft = drag.left + drag.x - event.clientX; stage.scrollTop = drag.top + drag.y - event.clientY; } });
     stage.addEventListener('pointerup', () => { drag = null; }); stage.addEventListener('pointercancel', () => { drag = null; }); stage.addEventListener('lostpointercapture', () => { drag = null; });
-    const items = [], tocLinks = [];
+    const items = [], tocLinks = [], zoomForStep = [];
     let lastIndex = -1;
     const select = index => {
       currentIndex = Math.max(0, Math.min(index, steps.length - 1));
@@ -683,6 +704,7 @@ const SHARE_JS = `(() => {
           setZoom(mode); close.focus();
         };
         zoom.addEventListener('click', () => openZoom(zoom, 'fit'));
+        zoomForStep[index] = trigger => openZoom(trigger, 'context');
         const load = async () => {
           await loadImage(image, step.assetId, status, error, retry, zoom, step.annotations || []);
           if (epoch !== renderEpoch || image.hidden || zoom.disabled || !step.annotations?.length) return;
@@ -710,7 +732,12 @@ const SHARE_JS = `(() => {
       });
     };
     addEventListener('scroll', onScroll, { passive: true });
-    cleanupReader = () => { removeEventListener('scroll', onScroll); cancelAnimationFrame(scrollFrame); if (dialog.open) dialog.close(); dialog.remove(); document.body.classList.remove('reader-zoom-open'); };
+    const detachPractice = attachPractice(steps, items, actions, button, zoomForStep, () => {
+      if (epoch !== renderEpoch || content.hidden || document.visibilityState === 'hidden') return false;
+      if (deadline <= Date.now()) { endAccess(true); return false; }
+      return !imagePending && !imageFailures;
+    });
+    cleanupReader = () => { detachPractice(); removeEventListener('scroll', onScroll); cancelAnimationFrame(scrollFrame); if (dialog.open) dialog.close(); dialog.remove(); document.body.classList.remove('reader-zoom-open'); };
     content.hidden = false; select(currentIndex); updatePrint();
     if (currentIndex > 0) go(currentIndex);
   }

@@ -198,6 +198,145 @@ test("shared highlights magnify only the painted output, follow the selected fra
     assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
   } finally { await context?.close(); server.closeAllConnections?.(); await new Promise((resolve) => server.close(resolve)); }
 });
+test("shared practice is optional, operates on painted pixels only and resets with the grant", { timeout: 35_000 }, async () => {
+  const marks = [
+    { id: "name", type: "rectangle", x: .05, y: .30, width: .2, height: .1, color: "#a14eba", strokeWidth: 4 },
+    { id: "send", type: "rectangle", x: .82, y: .75, width: .16, height: .12, color: "#bb2255", strokeWidth: 4 }
+  ];
+  const { baseUrl, server, state } = await startViewerServer({ multiImage: true, marks });
+  let context;
+  try {
+    const launched = await launchPage(); context = launched.context; const page = launched.page;
+    await page.setViewportSize({ width: 320, height: 680 });
+    await page.goto(`${baseUrl}/s/#token=${SHARE_TOKEN}`);
+    const launch = page.locator(".reader-practice"), exercise = page.locator(".shared-practice");
+    assert.equal(await launch.count(), 0);
+    await page.locator("#share-passcode").fill("correct-passcode");
+    await page.locator("#share-submit").click();
+    await page.waitForFunction(() => document.querySelector(".reader-print")?.disabled === false);
+    assert.equal(await launch.count(), 1, "offer practice when the approved images have targets");
+    assert.equal(await exercise.count(), 0);
+    const before = await page.evaluate(() => [localStorage.length, sessionStorage.length, location.href]);
+    const requests = []; page.on("request", request => { if (request.url().startsWith("http")) requests.push(request.resourceType()); });
+    const target = exercise.locator(".reader-target"), next = exercise.locator(".practice-next");
+    await launch.click();
+    assert.match(await exercise.innerText(), /実際の画面.*変更/);
+    assert.match(await exercise.innerText(), /選択肢は開きません/);
+    assert.match(await exercise.innerText(), /タブを離れると練習はリセット/);
+    assert.equal(await target.count(), 1);
+    await target.hover();
+    await target.evaluate(node => Promise.all(node.getAnimations().map(a => a.finished)));
+    assert.equal(await target.evaluate(node => getComputedStyle(node).backgroundColor), "rgba(0, 0, 0, 0)", "hover must not cover the operation");
+    assert.deepEqual(await exercise.locator(".practice-picture canvas").evaluate(c => [...c.getContext("2d").getImageData(48,180,1,1).data]), [161,78,186,255]);
+    const tap = await target.boundingBox();
+    assert.ok(tap.width >= 44 && tap.height >= 44);
+    await target.focus(); await page.keyboard.press("Enter");
+    assert.match(await exercise.locator(".practice-count").innerText(), /1\s*\/\s*2/u);
+    assert.equal(await target.evaluate(e => e === document.activeElement), true);
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.activeElement === document.querySelector(".reader-practice"));
+    assert.equal(await exercise.count(), 0);
+    assert.equal(await launch.innerText(), "練習を再開");
+    await launch.click();
+    assert.match(await exercise.locator(".practice-count").innerText(), /1\s*\/\s*2/u);
+    await next.click();
+    assert.match(await exercise.innerText(), /承認待ちを確認/);
+    assert.equal(await target.count(), 0, "no invented mark for an unannotated image");
+    await next.click();
+    assert.match(await exercise.innerText(), /本文のみで説明/);
+    assert.equal(await exercise.locator(".practice-picture").isVisible(), false);
+    await next.click();
+    assert.match(await exercise.innerText(), /まだ押していない/);
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.activeElement === document.querySelector(".reader-practice"));
+    await launch.click();
+    assert.match(await exercise.innerText(), /まだ押していない/);
+    await exercise.locator(".practice-resume").click();
+    await exercise.locator(".practice-detail").click();
+    assert.match(await exercise.innerText(), /すべての枠を押しました/);
+    assert.match(await exercise.innerText(), /2\s*\/\s*2/u);
+    await exercise.locator(".practice-replay").click();
+    assert.match(await exercise.locator(".practice-count").innerText(), /0\s*\/\s*2/u);
+    await page.emulateMedia({ media: "print" });
+    assert.equal(await exercise.isVisible(), false);
+    await page.emulateMedia({ media: "screen" });
+    assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length, location.href]), before);
+    assert.equal(state.assetAttempts, 2);
+    assert.deepEqual(requests, []);
+    await page.evaluate(() => dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })));
+    assert.equal(await page.locator(".reader-practice, .shared-practice, canvas, .reader-target").count(), 0);
+    assert.equal(await page.evaluate(() => document.body.classList.contains("reader-practice-open")), false);
+    await page.evaluate(() => dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+    await page.waitForFunction(() => document.querySelector(".reader-print")?.disabled === false);
+    assert.equal(await launch.innerText(), "操作を練習");
+    await launch.click();
+    assert.match(await exercise.locator(".practice-count").innerText(), /0\s*\/\s*2/u);
+  } finally { await context?.close(); server.closeAllConnections?.(); await new Promise((resolve) => server.close(resolve)); }
+});
+test("shared practice ignores a double tap on one detail and supports checking context during practice", { timeout: 25_000 }, async () => {
+  const marks = [
+    { id: "field", type: "rectangle", x: .05, y: .2, width: .14, height: .1, color: "#a14eba", strokeWidth: 4 },
+    { id: "submit", type: "rectangle", x: .80, y: .7, width: .14, height: .1, color: "#a14eba", strokeWidth: 4 }
+  ];
+  const { baseUrl, server, state } = await startViewerServer({ multiImage: true, marks });
+  let context;
+  try {
+    const launched = await launchPage(); context = launched.context; const page = launched.page;
+    await page.clock.install(); state.expiresAt = new Date(Date.now() + 60_000).toISOString();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openReader(page, baseUrl);
+    await page.locator(".reader-practice").click();
+    await page.locator(".practice-detail").dblclick({ delay: 10 });
+    assert.match(await page.locator(".practice-count").innerText(), /1\s*\/\s*2/u);
+    assert.equal(await page.locator(".practice-position").innerText(), "手順 1 / 3");
+    const zoom = page.locator(".practice-zoom");
+    await zoom.click();
+    assert.equal(await page.locator(".reader-zoom-actual").getAttribute("aria-pressed"), "true", "small screens should start with legible text");
+    assert.equal(await page.locator(".reader-image-stage").evaluate(el => el.scrollLeft), 0);
+    assert.equal(await page.locator(".reader-zoom-image").getAttribute("src"), await page.locator("#reader-step-1 .reader-image-frame img").getAttribute("src"));
+    await page.locator(".reader-zoom-actual").click();
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.activeElement === document.querySelector(".practice-zoom"));
+    assert.match(await page.locator(".practice-count").innerText(), /1\s*\/\s*2/u);
+    assert.equal(state.assetAttempts, 2);
+    await zoom.click();
+    await page.clock.fastForward(61_000);
+    await page.waitForFunction(() => document.querySelector("#share-content").dataset.accessState === "expired");
+    assert.equal(await page.locator("#share-content > *, .reader-image-dialog, .shared-practice, canvas").count(), 0);
+    assert.equal(await page.evaluate(() => document.body.classList.length), 0);
+  } finally { await context?.close(); server.closeAllConnections?.(); await new Promise(resolve => server.close(resolve)); }
+});
+
+test("a late denial from a discarded share cannot clear a revalidated screen", { timeout: 20_000 }, async () => {
+  const { baseUrl, server } = await startViewerServer({ multiImage: true });
+  let context;
+  try {
+    const launched = await launchPage(); context = launched.context; const page = launched.page;
+    // Model a response that beat cancellation but is delivered to the old continuation late.
+    await page.addInitScript(() => {
+      const original = window.fetch;
+      window.fetch = (input, options) => {
+        if (String(input).endsWith("/s/api/assets/asset-2") && !window.releaseFirstResponse) {
+          return new Promise(resolve => {
+            window.releaseFirstResponse = () => resolve(new Response("", { status: 401 }));
+          });
+        }
+        return original(input, options);
+      };
+    });
+    await openReader(page, baseUrl);
+    await page.waitForFunction(() => !!window.releaseFirstResponse);
+    await page.evaluate(() => {
+      dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+      dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    });
+    await page.waitForFunction(() => document.querySelector(".reader-practice")?.disabled === false);
+    await page.locator(".reader-practice").click();
+    await page.evaluate(() => { window.releaseFirstResponse(); return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))); });
+    assert.equal(await page.locator("#share-content").getAttribute("data-access-state"), "ready");
+    assert.equal(await page.locator(".shared-practice .reader-target").isVisible(), true);
+  } finally { await context?.close(); server.closeAllConnections?.(); await new Promise(resolve => server.close(resolve)); }
+});
 
 test("share viewer renders a snapshot, passes grant headers to image fetch, and removes the token fragment", { timeout: 30_000 }, async () => {
   const { baseUrl, server, state } = await startViewerServer();
@@ -285,8 +424,34 @@ test("share viewer hides auth for an invalid token and retries a rejected passco
   }
 });
 
-test("share viewer keeps a failed image visible with a retry action when the grant is rejected", { timeout: 30_000 }, async () => {
-  const { baseUrl, server, state } = await startViewerServer({ assetStatus: 401 });
+for (const [deny, status] of [["assets/asset-2", 401], ["logos/synthetic-logo", 403]]) {
+  test("grant rejection from " + deny + " closes a previously painted step and open zoom", { timeout: 30_000 }, async () => {
+    const { baseUrl, server } = await startViewerServer({ multiImage: true });
+    let context;
+    const delayed = Promise.withResolvers();
+    try {
+      const launched = await launchPage(); context = launched.context; const page = launched.page;
+      await page.route(baseUrl + "/s/api/" + deny, async route => {
+        await delayed.promise;
+        await route.fulfill({ status, json: { code: "SHARE_UNAVAILABLE" } });
+      });
+      await page.goto(`${baseUrl}/s/#token=${SHARE_TOKEN}`);
+      await page.locator("#share-passcode").fill("correct-passcode"); await page.locator("#share-submit").click();
+      await page.locator(".reader-spot").click();
+      assert.equal(await page.locator(".reader-image-dialog").isVisible(), true);
+      assert.equal(await page.locator(".reader-practice").isDisabled(), true);
+      delayed.resolve();
+      await page.waitForFunction(() => document.querySelector("#share-content").hidden || document.querySelector(".share-image-error:not([hidden])"));
+      assert.equal(await page.locator("#share-content").getAttribute("data-access-state"), "unavailable");
+      assert.equal(await page.locator("#share-content > *, .reader-image-dialog, .reader-spots, .shared-practice").count(), 0);
+      assert.equal(await page.evaluate(() => document.body.classList.contains("reader-zoom-open")), false);
+      assert.match(await page.locator("#share-message").innerText(), /閲覧権限を確認できません/);
+    } finally { delayed.resolve(); await context?.close(); server.closeAllConnections?.(); await new Promise(resolve => server.close(resolve)); }
+  });
+}
+
+test("share viewer keeps a failed image visible with a retry action when the approved asset is missing", { timeout: 30_000 }, async () => {
+  const { baseUrl, server, state } = await startViewerServer({ assetStatus: 404 });
   let context;
   try {
     const launched = await launchPage();
