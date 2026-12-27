@@ -247,10 +247,28 @@ export function createImageEditor({ dialog, canvas, screenshot, onSave, onCancel
     catch { showImageError(); setStatus("画像の編集内容を確認できません。キャンセルすると元の画像へ戻れます。"); return false; }
   }
 
+  function revealReplacementButton() {
+    if (disposed || document.activeElement !== replacementAddButton) return;
+    const tools = replacementAddButton.closest(".image-editor-tools");
+    if (!tools) return;
+    // Some narrow layouts scroll the workspace instead of the tools. Leave the page and canvas alone.
+    const pane = getComputedStyle(tools).overflowY === "visible" ? tools.closest(".image-editor-workspace") : tools;
+    if (!pane) return;
+    const bounds = pane.getBoundingClientRect();
+    const button = replacementAddButton.getBoundingClientRect();
+    const clearance = 6; // Include the focus ring and its offset.
+    if (button.top < bounds.top + clearance || button.bottom > bounds.bottom - clearance) {
+      pane.scrollTop += (button.top + button.bottom - bounds.top - bounds.bottom) / 2;
+    }
+  }
+  function focusReplacementButton() {
+    replacementAddButton.focus({ preventScroll: true });
+    revealReplacementButton();
+  }
   function selectTool(next) {
     if (disposed || isBusy()) return;
     editGroup = null; tool = next; toolButtons.forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.editorTool === next))); setStatus(`${TOOL_LABELS[next]}を選択中`); refreshSelection();
-    if (next === "replacement") replacementAddButton.focus({ preventScroll: true });
+    if (next === "replacement") focusReplacementButton();
   }
   function selectItem(kind, id) {
     selected = { kind, id }; const item = itemFor();
@@ -300,8 +318,8 @@ export function createImageEditor({ dialog, canvas, screenshot, onSave, onCancel
     if (isBusy() || tool !== "replacement") return;
     remember("replacement:add");
     createReplacementAt({ x: 0.36, y: 0.42 }, { x: 0.36, y: 0.42, width: 0.28, height: 0.12 });
-    replacementAddButton.focus({ preventScroll: true });
     setStatus("置換範囲を追加しました。矢印キーで移動し、適用または取消を選べます。");
+    focusReplacementButton();
   }
   function findTarget(point) {
     const mask = [...working.masks].reverse().find((candidate) => point.x >= candidate.x && point.x <= candidate.x + candidate.width && point.y >= candidate.y && point.y <= candidate.y + candidate.height);
@@ -405,6 +423,7 @@ export function createImageEditor({ dialog, canvas, screenshot, onSave, onCancel
   colorHexInput?.addEventListener("input", () => { const valid=/^#[\da-f]{6}$/i.test(colorHexInput.value);colorHexInput.setAttribute("aria-invalid",String(!valid));if(valid)applyColor(colorHexInput.value);else setStatus("色は # と6桁のカラーコードで入力してください。最後に確認できた色を保持しています。"); }, { signal });
   textInput?.addEventListener("input", handleTextInput, { signal }); textInput?.addEventListener("compositionend", handleTextInput, { signal }); fontSizeInput?.addEventListener("input", handleFontSizeInput, { signal }); replacementTypeInput?.addEventListener("change", handleReplacementTypeInput, { signal }); replacementPersonInput?.addEventListener("change", handleReplacementPersonInput, { signal });
   replacementAddButton.addEventListener("click", addKeyboardReplacement, { signal });
+  dialog.ownerDocument?.defaultView?.addEventListener("resize", revealReplacementButton, { signal });
   canvas.addEventListener("pointerdown", handlePointerDown, { signal }); canvas.addEventListener("pointermove", handlePointerMove, { signal }); canvas.addEventListener("pointerup", handlePointerUp, { signal }); canvas.addEventListener("pointercancel", handlePointerCancel, { signal });
   dialog.addEventListener("keydown", handleKeydown, { signal }); saveButton?.addEventListener("click", save, { signal }); cancelButtons.forEach((button) => button.addEventListener("click", cancel, { signal }));
   dialog.querySelector("form")?.addEventListener("submit", (event) => event.preventDefault(), { signal });

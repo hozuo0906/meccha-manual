@@ -279,6 +279,74 @@ test("copies explicitly distinguish missing references from intentional text and
   });
 });
 
+test("guided copy previews the shorter manual and only rewrites selected templates", { timeout: 45_000 }, async () => {
+  await withLocalReader(9, async (page, id) => {
+    const click = (selector) => page.locator(selector).click();
+    const read = () => page.evaluate(async () => (await import("/storage/draft-store.js")).draftStore.list());
+    await page.evaluate(async (draftId) => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      const draft = await draftStore.get(draftId);
+      draft.title = "新しい手順書";
+      const kinds = ["click","navigation","scroll","input","scroll","click","navigation","click","navigation"];
+      const captions = ["【一覧】をクリック","次のページへ移動する","画面を下へスクロールする","「状態」で項目を選びます。",
+        "画面を下へスクロールする","【参照】をクリック\n担当者の追記","次のページへ移動する","【登録】をクリック","次のページへ移動する"];
+      draft.steps.forEach((step, i) => {
+        Object.assign(step, {
+          at: 1000 + i * 500, kind: kinds[i], instruction: captions[i],
+          imageState: { status: "protected", version: 1 }, privacyReview: { reviewRequired: true }
+        });
+        const image = draft.screenshots[i];
+        image.privacyReview = { reviewRequired: true };
+        if (i !== 4) image.masks = [];
+        if (i === 0 || i === 7) image.annotations = [{ id: "target-" + i, type: "rectangle", x: .1, y: .2, width: .15, height: .1, color: "#E20000", strokeWidth: 3 }];
+      });
+      await draftStore.put(draft);
+    }, id);
+    await page.reload();
+    await page.locator('#step-step-1 canvas[data-preview-rendered="true"]').waitFor();
+    const before = (await read())[0];
+    const quick = page.locator("#quickCopy");
+    await quick.waitFor();
+    assert.match(await quick.textContent(), /7手順にまとめる/);
+    await quick.click();
+    assert.equal(await page.locator("#copyName").inputValue(), "「登録」までの操作手順");
+    assert.equal(await page.locator("#copyChoices li:visible").count(), 7);
+    assert.match(await page.locator("#copyChoices li").nth(3).textContent(), /下にスクロール/);
+    assert.match(await page.locator("#copyChoices li").last().textContent(), /「登録」をクリックした後/);
+    assert.equal(await page.locator("#copyDialog").evaluate((dialog) => getComputedStyle(dialog).animationName), "none");
+    await click("#applyWording");
+    assert.match(await page.locator("#copyChoices li").first().textContent(), /【一覧】をクリック/);
+    await click("#applyWording");
+    await click("#showOmitted");
+    assert.equal(await page.locator("#copyChoices li:visible").count(), 9);
+    await click('#copyChoices input[value="step-3"]');
+    assert.doesNotMatch(await page.locator("#copyChoices li").nth(3).textContent(), /下にスクロール/);
+    await click('#copyChoices input[value="step-3"]');
+    await click('#copyChoices input[value="step-8"]');
+    assert.doesNotMatch(await page.locator("#copyChoices li").last().textContent(), /登録/);
+    await click('#copyChoices input[value="step-8"]');
+    await click("#showOmitted");
+    await page.setViewportSize({ width: 320, height: 640 });
+    assert.equal(await page.locator("#saveCopy").evaluate((node) => {
+      const r = node.getBoundingClientRect();
+      return r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth && r.height >= 44;
+    }), true);
+    await click("#saveCopy");
+    await page.locator("#openCopy").waitFor();
+    const all = await read();
+    assert.deepEqual(all.find((value) => value.id === id), before);
+    const copy = all.find((value) => value.id !== id);
+    assert.equal(copy.steps.length, 7);
+    assert.equal(copy.screenshots.length, 7);
+    assert.equal(copy.steps[0].instruction, "「一覧」をクリックします。");
+    assert.match(copy.steps[1].instruction, /「状態」で項目を選びます。\n見つからない場合/);
+    assert.equal(copy.screenshots[2].masks.length, 1, "even an intermediate screen with a mask stays selected");
+    assert.equal(copy.steps[3].instruction, before.steps[5].instruction);
+    assert.equal(copy.steps.at(-1).instruction, "「登録」をクリックした後の画面を確認します。");
+    assert.equal(copy.steps.every((step) => step.privacyReview.reviewRequired), true);
+  });
+});
+
 test("copying selected steps keeps the original and never reuses its cloud destination or excluded images", { timeout: 35_000 }, async () => {
   await withLocalReader(5, async (page, id) => {
     const click = (selector) => page.locator(selector).click();
@@ -835,6 +903,8 @@ test("image editor cancel, empty text, and save retry preserve draft values", { 
       await page.setViewportSize({width, height:900});
       assert.ok(await page.locator("#saveState").evaluate(node => { const box=node.getBoundingClientRect(); return box.top >= 0 && box.bottom <= innerHeight; }), "保存失敗の状態が画面上端で切れない");
       assert.ok(await page.locator("#retrySave").evaluate(node => { const box=node.getBoundingClientRect(), header=document.querySelector('.editor-header').getBoundingClientRect(); return box.top >= header.top && box.bottom <= header.bottom; }), "再試行はヘッダー内に収まる");
+      assert.ok(await page.locator("#retrySave").evaluate(node => node.getBoundingClientRect().height >= 44));
+      assert.ok(await page.locator("#status").evaluate(node => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight + 1), "保存失敗の説明を省略しない");
       await captureEditorEvidence(page, "image-save-failed-" + width, { failure: "synthetic-IDB-write", stateFullyVisible:true });
     }
     await page.setViewportSize({width:1280,height:720});
@@ -843,7 +913,7 @@ test("image editor cancel, empty text, and save retry preserve draft values", { 
       const { draftStore } = await import("/storage/draft-store.js");
       draftStore.put = globalThis.__originalPut;
     });
-    await page.locator("[data-editor-save]").click();
+    await page.locator("#retrySave").click();
     await page.locator("#imageEditorDialog").waitFor({ state: "hidden" });
     const retried = await readScreenshot(page, draftId);
     assert.equal(retried.annotations.find((item) => item.type === "text")?.text, "保存再試行");
@@ -2130,16 +2200,45 @@ test("a manually added step accepts a sanitized image and opens the editor", { t
     const replacementAdd = page.locator('[data-replacement-action="add"]');
     assert.equal(await replacementAdd.isVisible(), true);
     assert.equal(await replacementAdd.evaluate((element) => document.activeElement === element), true, "置換モード開始時は範囲追加へフォーカスを移す");
+    // A focused button can still be clipped by the tool pane or covered by the footer.
+    async function expectReplacementFocusInView(width) {
+      await page.waitForFunction((expectedWidth) => {
+        const button = document.querySelector('[data-replacement-action="add"]');
+        if (innerWidth !== expectedWidth || document.activeElement !== button) return false;
+        const rect = button.getBoundingClientRect();
+        const x = rect.left + rect.width / 2;
+        const pane = button.closest(".image-editor-tools").getBoundingClientRect();
+        const workspace = button.closest(".image-editor-workspace").getBoundingClientRect();
+        return rect.top >= Math.max(pane.top, workspace.top, 0) + 5
+          && rect.bottom <= Math.min(pane.bottom, workspace.bottom, innerHeight) - 5
+          && rect.left >= Math.max(pane.left, workspace.left, 0) + 5
+          && rect.right <= Math.min(pane.right, workspace.right, innerWidth) - 5
+          && document.elementFromPoint(x, rect.top + 1) === button
+          && document.elementFromPoint(x, rect.bottom - 1) === button;
+      }, width);
+    }
+    await expectReplacementFocusInView(1024);
     await page.keyboard.press("Enter");
     await page.locator('[data-editor-selection] button').first().waitFor({ state: "visible" });
     await page.keyboard.press("ArrowRight");
     assert.equal(await page.locator('[data-editor-save]').isVisible(), true);
     assert.equal(await page.locator('[data-editor-cancel]').first().isVisible(), true);
-    await captureEditorEvidence(page, "replacement-keyboard-1024", { operation: "replacement-add-enter-and-arrow", addButtonFocused: true, sourceTextHidden: true });
+    await expectReplacementFocusInView(1024);
+    const observations = { addButtonFocused: true, addButtonInView: true, sourceTextHidden: true };
+    await captureEditorEvidence(page, "replacement-keyboard-1024", { operation: "replacement-add-enter-and-arrow", ...observations });
     await page.setViewportSize({ width: 1366, height: 768 });
-    await captureEditorEvidence(page, "replacement-keyboard-1366", { operation: "replacement-mode-responsive", sourceTextHidden: true });
+    await expectReplacementFocusInView(1366);
+    await captureEditorEvidence(page, "replacement-keyboard-1366", { operation: "replacement-mode-responsive", ...observations });
     await page.setViewportSize({ width: 390, height: 844 });
-    await captureEditorEvidence(page, "replacement-keyboard-390", { operation: "replacement-mode-responsive", sourceTextHidden: true });
+    await expectReplacementFocusInView(390);
+    await captureEditorEvidence(page, "replacement-keyboard-390", { operation: "replacement-mode-responsive", ...observations });
+    await page.setViewportSize({ width: 320, height: 640 });
+    await expectReplacementFocusInView(320);
+    await page.setViewportSize({ width: 768, height: 768 });
+    await expectReplacementFocusInView(768);
+    await page.keyboard.press("Shift+Tab");
+    await page.setViewportSize({ width: 1024, height: 768 });
+    assert.equal(await page.locator("[data-editor-replacement-person]").evaluate((field) => field === document.activeElement), true, "幅が変わっても別の入力欄からフォーカスを奪わない");
     await page.locator("[data-editor-cancel]").first().click();
     assert.equal(await page.locator("#imageEditorDialog").isVisible(), false);
   } finally {

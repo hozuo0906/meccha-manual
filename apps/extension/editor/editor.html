@@ -62,6 +62,7 @@
       <div class="review-progress">
         <div><span id="reviewCount"></span><button type="button" id="jumpReview" class="text-button" hidden>次の要確認へ</button></div>
         <progress id="reviewProgress" value="0" max="1" aria-label="画像の確認状況"></progress>
+        <button id="quickCopy" type="button" aria-haspopup="dialog" hidden data-icon="copy"><span></span></button>
         <button id="organizeSteps" type="button" class="secondary" aria-haspopup="dialog" hidden data-icon="organize">手順を整理 <span></span></button>
       </div>
       <ol id="steps"></ol>
@@ -154,6 +155,10 @@
       <p id="copyHint">元の手順書を残し、選んだ手順とその画像をこの端末に保存します。共有設定は引き継ぎません。</p>
       <label for="copyName">新しい手順書のタイトル</label>
       <input id="copyName" required maxlength="64" autocomplete="off">
+      <div id="copyProposal" hidden>
+        <label><input type="checkbox" id="applyWording">「です・ます」調にする</label>
+        <button class="text-button" type="button" aria-controls="copyChoices" id="showOmitted"></button>
+      </div>
       <div class="copy-options">
         <button type="button" class="text-button" id="copyAll">すべて</button>
         <button type="button" class="text-button" id="copyMain" title="クリックと入力、最後の手順を選択">操作と最後の手順</button>

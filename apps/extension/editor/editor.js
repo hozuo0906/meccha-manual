@@ -158,7 +158,7 @@ const cleanup = createStepCleanup({
     await persist(ids.size + "件の画面を外して、この端末に保存しました。");
   }
 });
-createDraftCopy({
+const draftCopy = createDraftCopy({
   draft, snapshot, imageStatus, screenshotFor,
   showSource(stepId) {
     selectStep(stepId);
@@ -297,6 +297,7 @@ function updateImageSummary() {
   document.querySelector("#reviewCount").textContent = pending ? "準備中 " + pending + "件" : "画像確認 " + reviewed + " / " + total;
   document.querySelector("#stepCount").textContent = draft.steps.length;
   cleanup.refresh();
+  draftCopy.refresh();
   updateHistoryButtons();
   if (outputGate.open) renderOutputSummary();
 }
@@ -1159,7 +1160,16 @@ contextTools.querySelectorAll("[data-open-tool]").forEach((control) => {
   });
 });
 document.querySelector("#reviewPrivacy").addEventListener("click", () => { const step = draft.steps.find((entry) => entry.id === selectedStepId); if (!step) return; if (shownReplacements.has(step.id)) shownReplacements.delete(step.id); else shownReplacements.add(step.id); renderStepArticle(step); });
-document.querySelector("#retrySave").addEventListener("click", () => draftConflict ? showConflict() : persist());
+document.querySelector("#retrySave").addEventListener("click", () => {
+  if (draftConflict) { showConflict(); return; }
+  // A failed image candidate lives in the open editor. Saving only the
+  // previous draft here would report success while losing that edit.
+  if (imageDialog.open) {
+    imageDialog.querySelector("[data-editor-save]")?.click();
+    return;
+  }
+  void persist();
+});
 window.addEventListener("beforeunload", (event) => { if (localWriteFailed || pendingImages.size || queuedWrites > 0) { event.preventDefault(); event.returnValue = ""; } });
 
 function renderOutputSummary() {
