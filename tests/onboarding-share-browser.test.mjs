@@ -233,9 +233,26 @@ test("pending saves resume the same authenticated status check, including Office
         }, cloudRef);
         await page.goto(destination);
         assert.equal(page.url(), destination);
+        // The 403 and 404 produce identical guidance. Wait for each new GET
+        // before reading it, so a previous error cannot advance the fixture.
+        const statusUrl = origin + "/api/onboarding/claims/" + claimIntentId + "?operationId=" + operationId;
+        async function checkStatus(expected, click = () => button.click()) {
+          const [reply] = await Promise.all([page.waitForResponse(statusUrl), click()]);
+          assert.equal(reply.request().method(), "GET");
+          assert.equal(reply.status(), expected);
+        }
         for (const code of [403, 404]) {
           response = code;
-          await button.click();
+          if (code === 403) await checkStatus(code);
+          else await checkStatus(code, async () => {
+            // Read before the extension can answer, even with a fast test browser.
+            const pending = await button.evaluate(control => {
+              control.click();
+              const status = document.getElementById("status");
+              return [control.disabled, control.textContent, status.classList.contains("error"), status.textContent];
+            });
+            assert.deepEqual(pending, [true, "確認中…", false, "保存状況を確認しています。"]);
+          });
           await notice.filter({ hasText: "前回と同じアカウント" }).waitFor();
           assert.equal(completions().length, 0);
         }
@@ -248,13 +265,13 @@ test("pending saves resume the same authenticated status check, including Office
         if (webReceipt) invalid.push({ status: "completed", manualId, cloudRef: { ...cloudRef, revisionId: id(9) } });
         for (const value of invalid) {
           receipt = value;
-          await button.click();
+          await checkStatus(200);
           await page.locator("#status.error").waitFor();
           assert.equal(completions().length, 0, "a different or incomplete claim cannot replace the original receipt");
           assert.deepEqual(failures, [], "a completion record cannot become permission to prepare a new write");
         }
         receipt = { status: "completed", manualId, cloudRef };
-        await button.evaluate(element => { element.click(); element.click(); });
+        await checkStatus(200, () => button.evaluate(element => { element.click(); element.click(); }));
         await page.locator("#status.success").waitFor();
         assert.equal(completions().length, 1);
         assert.deepEqual(completions()[0].cloudRef, cloudRef);

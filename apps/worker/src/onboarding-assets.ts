@@ -881,6 +881,7 @@ export const ONBOARDING_JS = `(() => {
   // is an error, not a reason to proceed with an ordinary bootstrap.
   async function checkPreviousResult(context) {
     setButton("前回の結果を確認中…", true);
+    message("前回の保存結果を確認しています。");
     try {
       if (!context?.resultOnly || !hasRecoveryIdentity(context)) throw new Error("CLAIM_RESULT_INVALID");
       const extensionId = extensionIdFor(context);
@@ -903,6 +904,10 @@ export const ONBOARDING_JS = `(() => {
   async function runBootstrap() {
     let context = currentOperation();
     if (fragmentResultOnly || context?.resultOnly) return checkPreviousResult(context);
+    // Clear a previous refusal before waiting for the extension. The visible
+    // button should follow runExclusive from the first click, even on retry.
+    setButton("確認中…", true);
+    message("保存状況を確認しています。");
     try {
       context = await recoverExtensionContext(context);
       if (context?.claimStatus === "expired" && context.state === "expired") return showExpiredHandoff();
