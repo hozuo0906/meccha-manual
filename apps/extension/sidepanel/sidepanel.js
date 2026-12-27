@@ -9,6 +9,9 @@ const start = document.querySelector("#start");
 const finish = document.querySelector("#finish");
 const pause = document.querySelector("#pause");
 const resume = document.querySelector("#resume");
+const targetNotice = document.querySelector("#targetNotice");
+const targetMessage = document.querySelector("#targetMessage");
+const returnToTab = document.querySelector("#returnToTab");
 const cancel = document.querySelector("#cancel");
 const discardDialog = document.querySelector("#discardDialog");
 const restore = document.querySelector("#restore");
@@ -38,6 +41,7 @@ const controls = document.querySelector(".controls");
 const SEMANTIC_LABELS = new Set(["ボタン", "リンク", "メニュー", "入力欄", "選択欄", "ファイル選択", "保護された入力欄", "操作対象"]);
 const DRAFT_POLL_INTERVAL_MS = 3_000;
 const EDITOR_READY_TIMEOUT_MS = 8_000;
+const RETURN_FAILED = "記録タブに戻れませんでした。もう一度お試しください。";
 const SITE_GUIDANCE = "記録したいサイトを開き、「めっちゃマニュアル」のアイコンを押してください。\n「新しいタブ」や拡張機能の管理画面では記録できません。";
 const START_FAILURES = {
   unavailable: SITE_GUIDANCE,
@@ -71,6 +75,23 @@ async function send(message) {
   const response = await chrome.runtime.sendMessage(message);
   if (!response?.ok) throw new Error(response?.error || "操作を完了できませんでした");
   return response.value;
+}
+
+async function readCaptureStatus() {
+  if (panelWindowId === undefined && chrome.windows?.getCurrent) {
+    try {
+      const { id } = await chrome.windows.getCurrent();
+      if (Number.isSafeInteger(id) && id >= 0) panelWindowId = id;
+    } catch {
+      // Recording and restore controls must remain available without a window hint.
+    }
+  }
+  return send({ type: "capture:status", windowId: panelWindowId });
+}
+
+function outsideRecordingTab(state) {
+  return ["recording", "paused", "reinjection_failed"].includes(state.phase)
+    && !state.restorePending && !state.captureLimitReached && state.targetActive === false;
 }
 
 function instructionFor(event) {
@@ -444,7 +465,7 @@ async function reopenDraft(draftId) {
   await openDraftEditor(draftId, { waitForReady: mayClose });
   // A different window may have started recording while the editor was loading.
   if (!mayClose || !captureStateAvailable || !captureIsIdle(currentCaptureState)) return;
-  const latest = await send({ type: "capture:status" }).catch(() => null);
+  const latest = await readCaptureStatus().catch(() => null);
   if (!captureIsIdle(latest)) return;
   if (!await closeSidePanel().catch(() => false)) {
     showStatus("編集画面を開きました。記録パネルは手動で閉じてください。", "success");
@@ -511,6 +532,9 @@ function showCaptureGuidance(state, waitingForRestore, active) {
   if (waitingForRestore) return showStatus(state.finishFailed
     ? "記録の終了結果を確認できません。画面を元に戻してから、もう一度終了してください。"
     : "画面を元に戻せません。対象タブを確認して、もう一度復元してください。", "warning");
+  if (outsideRecordingTab(state) && state.targetUnavailable) {
+    return showStatus("「終了して編集」でここまでの手順を保存できます。");
+  }
   if (state.phase === "reinjection_failed") return showStatus("ページ移動後に記録を再開できません。元のタブで再開するか、ここまでの手順を編集してください。", "warning");
   if (state.phase === "cancel_failed") return showStatus("キャンセルが完了していません。もう一度キャンセルしてください。", "error");
   if (state.phase === "finish_failed") return showStatus("記録の終了結果を確認できません。元のタブを開き、もう一度終了してください。", "error");
@@ -520,13 +544,16 @@ function showCaptureGuidance(state, waitingForRestore, active) {
   if (draftListUnavailable) return showStatus(active
     ? "保存済みの手順書一覧を更新できませんでした。操作の記録は続けられます。"
     : "保存済みの手順書一覧を読み込めませんでした。端末の下書きは変更していません。自動で再確認します。", "warning");
-  if (state.phase === "paused") return showStatus("記録を始めたタブで「再開」を押してください。");
+  if (state.phase === "paused") return showStatus(outsideRecordingTab(state)
+    ? "戻ってから「再開」を押してください。" : "記録を始めたタブで「再開」を押してください。");
   if (!active && status.getAttribute?.("data-tone") === "success") return;
   showStatus(active ? "画像は未加工です。編集時に個人情報が写っていないか確認してください。" : "");
 }
 
 function renderStatus(state = {}, imageEntries = []) {
   if (start.getAttribute?.("aria-busy") === "true" && state.phase === "starting") return;
+  const outside = outsideRecordingTab(state);
+  if (statusOverride === RETURN_FAILED && (!outside || state.targetUnavailable || state.sessionId !== liveSessionId)) statusOverride = "";
   currentCaptureState = state;
   captureStateAvailable = true;
   const waitingForRestore = Boolean(state.restorePending || state.phase === "starting" || state.phase === "restore_pending");
@@ -540,12 +567,13 @@ function renderStatus(state = {}, imageEntries = []) {
   const starting = phase === "idle" && start.getAttribute?.("aria-busy") === "true";
   setText(recordingState, starting ? "開始中" : ({
     start_failed: "開始できません", editor_failed: "編集待ち", action_failed: "要確認",
-    recording: "操作を記録中", paused: "一時停止中", finish_failed: "終了を再試行",
+    recording: outside ? (state.targetUnavailable ? "記録先が不明です" : "別タブを記録中") : "操作を記録中",
+    paused: "一時停止中", finish_failed: "終了を再試行",
     reinjection_failed: "再開が必要です", cancel_failed: "取消を再試行", restore_pending: "復元が必要です"
   })[phase] || "準備完了");
   recordingState.setAttribute?.("data-phase", starting ? "starting" : phase);
   syncDraftRecoveryPlacement(phase === "editor_failed");
-  setText(liveTitle, state.phase === "recording" ? "記録中の手順" : "ここまでの手順");
+  setText(liveTitle, state.phase === "recording" && !state.targetUnavailable ? "記録中の手順" : "ここまでの手順");
   setText(liveProgressLabel, state.phase === "recording" ? "現在の手順" : "最後に記録した手順");
   if (!operationInFlight) {
     setText(cancel, state.phase === "cancel_failed" ? "もう一度キャンセル" : "破棄");
@@ -598,7 +626,7 @@ function renderStatus(state = {}, imageEntries = []) {
         : state.phase === "cancel_failed" ? "キャンセルを再試行してください。"
           : state.phase === "finish_failed" ? "終了をもう一度お試しください。"
             : "再開または終了を選んでください。");
-    setText(liveCurrentStatus, state.phase === "recording" ? "操作を待っています" : "手順はまだありません");
+    setText(liveCurrentStatus, state.phase === "recording" && !outside ? "操作を待っています" : "手順はまだありません");
     liveCurrentStatus.dataset.state = "queued";
   }
   showCaptureGuidance(state, waitingForRestore, active);
@@ -646,7 +674,7 @@ async function refresh(forceDraftPoll = false) {
   const operation = (async () => {
     let state;
     try {
-      state = await send({ type: "capture:status" });
+      state = await readCaptureStatus();
       if (!state || typeof state !== "object" || Array.isArray(state)) throw new Error("INVALID_CAPTURE_STATUS");
     } catch {
       captureStateAvailable = false;
@@ -730,7 +758,7 @@ async function showFinishFailureOutcome() {
   let current = {};
   let statusAvailable = true;
   try {
-    current = await send({ type: "capture:status" });
+    current = await readCaptureStatus();
     if (!current || typeof current !== "object" || Array.isArray(current)) throw new Error("INVALID_CAPTURE_STATUS");
   } catch {
     statusAvailable = false;
@@ -749,6 +777,7 @@ async function showFinishFailureOutcome() {
 function eligibleCoverSession() {
   const state = currentCaptureState;
   return captureStateAvailable && state.phase === "recording" && !state.restorePending
+    && !outsideRecordingTab(state)
     && !state.paused && !state.finishFailed && !state.reinjectionFailed && !state.captureLimitReached
     && Array.isArray(state.events) && state.events.length === 0 && typeof state.sessionId === "string"
     && state.sessionId ? (state.coverSessionId ?? state.sessionId) : null;
@@ -769,7 +798,7 @@ function syncCoverChoice() {
       ? "再試行時は画面を撮影しません。手順は後から追加できます。"
       : "このまま終了すると、画像のない下書きが開きます。手順は後から追加できます。");
   if (hadFocus && !eligible && !operationInFlight) {
-    const next = [pause, resume, restore, finish, start].find((button) => !button.hidden && !button.disabled && button.getClientRects?.().length);
+    const next = [returnToTab, pause, resume, restore, finish, start].find((button) => !button.hidden && !button.disabled && button.getClientRects?.().length);
     (next || status).focus?.();
   }
 }
@@ -785,12 +814,25 @@ function syncControlAvailability() {
   for (const button of [start, pause, finish, resume, cancel, restore]) button.disabled = operationInFlight || !captureStateAvailable;
   start.disabled = operationInFlight || active || unavailable || !captureStateAvailable;
   mode.disabled = start.disabled;
+  const outside = outsideRecordingTab(currentCaptureState);
+  const missing = currentCaptureState.targetUnavailable;
+  targetNotice.hidden = !captureStateAvailable || !outside;
+  returnToTab.hidden = targetNotice.hidden || Boolean(missing) || panelWindowId === undefined;
+  returnToTab.disabled = operationInFlight || returnToTab.hidden || !liveSessionId;
+  if (outside) {
+    resume.disabled = true;
+    setText(targetMessage, missing ? "記録タブが見つかりません。"
+      : currentCaptureState.phase === "recording" ? "このタブの操作は記録されません。" : "このタブでは再開できません。");
+    if (!operationInFlight) setText(returnToTab, currentCaptureState.targetInOtherWindow ? "別ウィンドウの記録タブに戻る" : "記録タブに戻る");
+  }
   syncCoverChoice();
 }
 
 async function withError(action, fallback, button, pendingLabel) {
   if (operationInFlight) return;
   operationInFlight = true;
+  const actionSessionId = liveSessionId;
+  const switchingWindow = button === returnToTab && currentCaptureState.targetInOtherWindow;
   const originalLabel = button?.textContent;
   const hadFocus = document.activeElement === button;
   if (button) {
@@ -810,7 +852,8 @@ async function withError(action, fallback, button, pendingLabel) {
       const phase = currentCaptureState.phase;
       const recovered = button === start && startSection.hidden
         || button === pause && phase === "paused"
-        || button === resume && phase === "recording"
+        || button === resume && (phase === "recording" || outsideRecordingTab(currentCaptureState))
+        || button === returnToTab && (returnToTab.hidden || liveSessionId !== actionSessionId)
         || button === cancel && phase === "cancel_failed";
       if (captureStateAvailable && !recovered) {
         if (button === start && error?.message === "RESPONSIVE_VIEWPORT_UNAVAILABLE") statusOverride = START_FAILURES.resize;
@@ -830,9 +873,9 @@ async function withError(action, fallback, button, pendingLabel) {
     const focusUnclaimed = !document.activeElement || document.activeElement === document.body || document.activeElement === button;
     if (hadFocus && focusUnclaimed && button?.dataset?.draftId && statusOverride) {
       status.focus?.();
-    } else if (hadFocus && focusUnclaimed) {
+    } else if (hadFocus && focusUnclaimed && (!switchingWindow || statusOverride)) {
       const target = !button.hidden && !button.disabled && button.getClientRects?.().length
-        ? button : [pause, resume, restore, start, finish].find((candidate) => !candidate.hidden && !candidate.disabled && candidate.getClientRects?.().length);
+        ? button : [returnToTab, pause, resume, restore, start, finish].find((candidate) => !candidate.hidden && !candidate.disabled && candidate.getClientRects?.().length);
       target?.focus({ preventScroll: true });
     }
   }
@@ -939,11 +982,36 @@ pause.addEventListener("click", () => withError(async () => {
 }, "一時停止の結果を確認できません。記録を始めたタブに戻って状態を確認してください。", pause, "停止中…"));
 
 resume.addEventListener("click", () => withError(async () => {
+  const sessionId = liveSessionId;
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  await send({ type: "capture:resume", tabId: tab?.id });
+  await send({ type: "capture:resume", tabId: tab?.id, sessionId });
   statusOverride = "";
   await refresh(true);
 }, "記録を再開できませんでした。記録を始めたタブに戻って、もう一度お試しください。", resume, "再開中…"));
+
+async function refreshRecordingTarget() {
+  if (refreshInFlight) await refreshInFlight.catch(() => undefined);
+  await refresh();
+}
+
+chrome.tabs?.onActivated?.addListener(({ windowId }) => {
+  if (windowId !== panelWindowId || !liveSessionId || operationInFlight) return;
+  coverSessionId = null;
+  syncCoverChoice();
+  void refreshRecordingTarget().catch(() => undefined);
+});
+
+returnToTab.addEventListener("click", () => {
+  if (returnToTab.hidden || returnToTab.disabled || !outsideRecordingTab(currentCaptureState)) return;
+  const request = {
+    type: "capture:return-to-tab", sessionId: liveSessionId, windowId: panelWindowId,
+    ...(currentCaptureState.targetInOtherWindow === true ? { allowWindowSwitch: true } : {})
+  };
+  return withError(async () => {
+    await send(request);
+    await refreshRecordingTarget();
+  }, RETURN_FAILED, returnToTab, "戻っています…");
+});
 
 function discardRecording(sessionId) {
   return withError(async () => {
@@ -987,6 +1055,7 @@ let statusOverride = "";
 let liveImages = [];
 let localDrafts = [];
 let liveSessionId = null;
+let panelWindowId;
 let coverSessionId = null;
 let followLiveTail = true;
 let programmaticFollowPending = false;

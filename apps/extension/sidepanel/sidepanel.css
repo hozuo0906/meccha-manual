@@ -126,6 +126,13 @@ label { display: block; margin-bottom: 8px; font-size: .875rem; font-weight: 700
 .shell:has(#liveSection:not([hidden])) .mode-badge { display: inline-flex; }
 .shell:has(#liveSection:not([hidden])) .status { order: 2; margin: 0; padding: 9px 10px; max-height: 18dvh; overflow-y: auto; font-size: .8125rem; }
 .shell:has(#liveSection:not([hidden])) .status[data-tone="info"] { padding-inline: 0; background: none; }
+.target-notice {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px;
+  padding: 8px 10px; background: #fff5e3; color: #70400d; border-radius: 10px;
+  font-size: .8125rem; font-weight: 650; text-wrap: balance;
+}
+.target-notice button { flex: none; max-width: 54%; padding: 6px 9px; font-size: inherit; }
+.shell:has(.target-notice:not([hidden])) .live-description { display: none; }
 .live-progress { position: sticky; top: 0; z-index: 1; display: grid; gap: 4px; padding: 12px 14px; border-radius: 12px; background: linear-gradient(105deg, var(--mint), #eaf8fb); }
 .live-progress strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: .9rem; text-wrap: balance; }
 .live-progress strong:empty { display: none; }
@@ -211,6 +218,7 @@ label { display: block; margin-bottom: 8px; font-size: .875rem; font-weight: 700
 }
 @media (max-height: 610px) {
   .shell:has(#liveSection:not([hidden])) .intro { padding: 8px 0; }
+  .target-notice { padding-block: 5px; margin-bottom: 5px; }
   .live-progress { padding: 9px 10px; gap: 2px; }
   .controls { padding-block: 8px; }
 }

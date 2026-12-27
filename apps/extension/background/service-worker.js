@@ -1044,11 +1044,13 @@ async function recordEventWithoutImage(session, event) {
   return persistStepImageState(next, normalized.eventId || `event:${normalized.at}`, { status: "unavailable", reason: "capture_not_requested", attempts: 0, version: 1 });
 }
 
-async function resumeCapture(tabId) {
+async function resumeCapture(tabId, expectedSessionId) {
   const session = await getSession();
   if (session?.captureLimitReached) throw new Error("CAPTURE_LIMIT_REACHED");
   if (!session || !["paused", "reinjection_failed"].includes(session.phase)) throw new Error("再開できる記録がありません");
+  if (expectedSessionId !== undefined && expectedSessionId !== session.id) throw new Error("記録が切り替わりました。");
   if (tabId !== session.tabId) throw new Error("記録対象のタブを開いてから再開してください");
+  await visibleCaptureTab(session);
   let retainedEvents;
   let resumeBase = session;
   try {
@@ -1080,9 +1082,41 @@ async function resumeCapture(tabId) {
   }
 }
 
-async function captureStatus() {
+// Return position flags only. The panel never needs a URL, tab title or tab id.
+async function captureTargetLocation(session, windowId) {
+  if (!Number.isInteger(windowId) || windowId < 0 || !session ||
+      !["recording", "paused", "reinjection_failed"].includes(session.phase) ||
+      session.restorePending || session.captureLimitReached) return {};
+  const missing = { targetActive: false, targetUnavailable: true };
+  if (!Number.isInteger(session.tabId) || !Number.isInteger(session.windowId)) return missing;
+  let target;
+  try { target = await chrome.tabs.get(session.tabId); } catch { return missing; }
+  if (target?.id !== session.tabId || target.windowId !== session.windowId) return missing;
+  return windowId === target.windowId
+    ? { targetActive: target.active === true }
+    : { targetActive: false, targetInOtherWindow: true };
+}
+
+async function returnToCaptureTab({ sessionId, windowId, allowWindowSwitch }) {
+  const session = await getSession();
+  if (!session || !sessionId || session.id !== sessionId) throw new Error("記録が切り替わりました。");
+  const position = await captureTargetLocation(session, windowId);
+  if (position.targetActive === undefined || position.targetUnavailable ||
+      (position.targetInOtherWindow && allowWindowSwitch !== true)) {
+    throw new Error("記録タブを確認できません。");
+  }
+  if (!position.targetActive) {
+    const tab = await chrome.tabs.update(session.tabId, { active: true });
+    if (!tab?.active || tab.windowId !== session.windowId) throw new Error("記録タブの移動を確認してください。");
+    if (position.targetInOtherWindow) await chrome.windows.update(session.windowId, { focused: true });
+  }
+  return { returned: true };
+}
+
+async function captureStatus(windowId) {
   const session = await getSession();
   return {
+    ...await captureTargetLocation(session, windowId),
     recording: session?.phase === "recording",
     phase: session?.phase ?? null,
     mode: session?.mode,
@@ -1393,10 +1427,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message?.type === "capture:pause" && fromExtensionPage) return serializeSessionOperation(() => pauseCapture());
     if (message?.type === "capture:cancel" && fromExtensionPage) return serializeSessionOperation(() => cancelCapture(message.sessionId));
     if (message?.type === "capture:restore" && fromExtensionPage) return serializeSessionOperation(() => retryRestore());
-    if (message?.type === "capture:resume" && fromExtensionPage) return serializeSessionOperation(() => resumeCapture(message.tabId));
+    if (message?.type === "capture:resume" && fromExtensionPage) return serializeSessionOperation(() => resumeCapture(message.tabId, message.sessionId));
+    if (message?.type === "capture:return-to-tab" && fromExtensionPage) return serializeSessionOperation(() => returnToCaptureTab(message));
     if (message?.type === "capture:close-panel" && fromExtensionPage) return serializeSessionOperation(() => closeCaptureSidePanel(message.windowId));
     if (message?.type === "editor:ready" && fromExtensionPage) return { ready: message.ready === true };
-    if (message?.type === "capture:status") return captureStatus();
+    if (message?.type === "capture:status") return captureStatus(fromExtensionPage ? message.windowId : undefined);
     if (message?.type === "capture:prepare-click") return serializeSessionOperation(() => prepareClick(message, sender));
     if (message?.type === "capture:event") {
       const prepared = consumePreparedClick(message, sender);

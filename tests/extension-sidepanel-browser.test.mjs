@@ -443,7 +443,94 @@ test("zero-step capture needs explicit consent and excludes the paused screen wh
   }
 });
 
-test("narrow sidepanel keeps cover consent scoped to a single recording and leaves recovery controls available", { timeout: 40_000 }, async () => {
+test("the sidepanel returns to the recorded tab without resuming, capturing another tab or switching windows implicitly", { timeout: 60_000 }, async () => {
+  const server = createServer((_request, response) => {
+    response.setHeader("Content-Type", "text/html; charset=utf-8");
+    response.end('<!doctype html><html lang="ja"><title>合成ページ識別子</title><button>予約一覧</button></html>');
+  });
+  await new Promise((ready) => server.listen(0, "127.0.0.1", ready));
+  const url = `http://127.0.0.1:${server.address().port}/`;
+  let context;
+  try {
+    context = await chromium.launchPersistentContext("", {
+      channel: "chromium", headless: true, viewport: null,
+      args: ["--window-size=1366,860", "--enable-unsafe-extension-debugging", `--disable-extensions-except=${extensionRoot}`, `--load-extension=${extensionRoot}`]
+    });
+    const worker = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker", { timeout: 15_000 });
+    const extensionId = new URL(worker.url()).hostname;
+    const target = await context.newPage();
+    await target.goto(url);
+    await target.bringToFront();
+    const browserCdp = await context.browser().newBrowserCDPSession();
+    const { targetId } = await waitForTabTarget(browserCdp, url);
+    await waitForActionListener(worker);
+    const panel = await openNativePanel(worker, browserCdp, extensionId, targetId);
+    const until = async (expression) => assert.equal(await panel.waitForNativeValue(expression, Boolean), true, expression);
+    await until(START_READY_EXPRESSION);
+    await panel.clickNative("#start");
+    await until("!saveCover.disabled");
+    await panel.clickNative("#saveCover");
+    const original = await worker.evaluate(async () => {
+      const { activeCaptureSession: session } = await chrome.storage.session.get("activeCaptureSession");
+      return { windowId: session.windowId, tabId: session.tabId };
+    });
+    const isTargetSelected = () => worker.evaluate(async (id) => (await chrome.tabs.get(id)).active, original.tabId);
+    const other = await context.newPage();
+    await other.goto(url + "unrelated");
+    await other.bringToFront();
+    await until("!returnToTab.disabled && !targetNotice.hidden");
+    assert.match(await panel.evaluateNative("targetMessage.innerText"), /記録されません/);
+    assert.doesNotMatch(await panel.evaluateNative("document.body.innerText"), /合成ページ識別子|127\.0\.0\.1/);
+    assert.equal(await panel.evaluateNative("coverOption.hidden && !saveCover.checked"), true);
+    await other.locator("button").click();
+    await panel.clickNative("#returnToTab");
+    await until("targetNotice.hidden && !saveCover.disabled");
+    assert.equal(await isTargetSelected(), true);
+    assert.equal(await panel.evaluateNative("saveCover.checked"), false);
+    await panel.clickNative("#pause");
+    await until("!resume.hidden && !resume.disabled");
+    await other.bringToFront();
+    await until("resume.disabled && !returnToTab.disabled");
+    await panel.clickNative("#returnToTab");
+    await until("targetNotice.hidden && !resume.disabled && !resume.hidden");
+    assert.equal(await isTargetSelected(), true);
+    assert.equal(await panel.evaluateNative("introTitle.dataset.phase"), "paused");
+    await target.locator("button").click();
+    await panel.clickNative("#resume");
+    await until("!pause.hidden && !pause.disabled && introTitle.dataset.phase === 'recording'");
+    assert.equal(await panel.evaluateNative("liveCount.innerText"), "0");
+    await target.locator("button").click();
+    await until("liveCount.innerText === '1' && document.querySelectorAll('.step-card img').length === 1");
+    await panel.clickNative("#pause");
+    await until("!resume.hidden && !resume.disabled");
+
+    // Open the panel in another synthetic window. Headless browsers may mark
+    // both windows focused, so check the original tab selection directly.
+    await other.bringToFront();
+    await until("!returnToTab.disabled");
+    await worker.evaluate((windowId) => chrome.sidePanel.close({ windowId }), original.windowId);
+    await waitForExtensionValue(
+      () => worker.evaluate(async () => (await chrome.runtime.getContexts({ contextTypes: ["SIDE_PANEL"] })).length),
+      (value) => value === 0, "previous sidepanel should be closed"
+    );
+    const secondUrl = url + "other-window";
+    await worker.evaluate(async (url) => { await chrome.windows.create({ url, focused: true }); }, secondUrl);
+    const secondTarget = await waitForTabTarget(browserCdp, secondUrl);
+    const otherPanel = await openNativePanel(worker, browserCdp, extensionId, secondTarget.targetId);
+    assert.equal(await otherPanel.waitForNativeValue("!returnToTab.disabled && !targetNotice.hidden", Boolean), true);
+    assert.match(await otherPanel.evaluateNative("returnToTab.innerText"), /別ウィンドウ/);
+    assert.equal(await isTargetSelected(), false, "opening the panel must not change the other window");
+    await otherPanel.clickNative("#returnToTab");
+    await waitForExtensionValue(isTargetSelected, Boolean, "explicit switch should select the original tab");
+    assert.equal(await otherPanel.evaluateNative("introTitle.dataset.phase"), "paused");
+    assert.equal(await otherPanel.evaluateNative("resume.disabled"), true);
+  } finally {
+    await context?.close();
+    await new Promise((resolveServer) => server.close(resolveServer));
+  }
+});
+
+async function withSyntheticPanel(run) {
   const browser = await chromium.launch({ headless: true, channel: "chromium" });
   try {
     const page = await browser.newPage();
@@ -459,7 +546,7 @@ test("narrow sidepanel keeps cover consent scoped to a single recording and leav
       const listeners = new Set();
       const fixture = window.panelFixture = {
         state: { phase: "recording", events: [], sessionId: "one", coverSessionId: "first" },
-        finishes: [], closeCalls: 0, requests: 0, failOpen: true
+        finishes: [], returns: [], closeCalls: 0, requests: 0, failOpen: true
       };
       window.chrome = {
         runtime: {
@@ -468,8 +555,16 @@ test("narrow sidepanel keeps cover consent scoped to a single recording and leav
           sendMessage: async (message) => {
             if (message.type === "capture:status") {
               fixture.requests++;
+              fixture.statusWindowId = message.windowId;
               if (fixture.offline) throw Error("OFFLINE");
               return { ok: true, value: structuredClone(fixture.state) };
+            }
+            if (message.type === "capture:return-to-tab") {
+              fixture.returns.push(message);
+              if (fixture.beforeReturn) Object.assign(fixture.state, fixture.beforeReturn);
+              if (fixture.rejectReturn || message.sessionId !== fixture.state.sessionId || fixture.state.restorePending) return { ok: false };
+              if (!fixture.state.targetInOtherWindow) fixture.state.targetActive = true;
+              return { ok: true, value: { returned: true } };
             }
             if (message.type === "capture:finish") {
               fixture.finishes.push(message);
@@ -489,6 +584,15 @@ test("narrow sidepanel keeps cover consent scoped to a single recording and leav
       };
     });
     await page.goto("http://127.0.0.1/sidepanel/sidepanel.html");
+    await page.waitForSelector("#introTitle[data-phase=recording]");
+    await run(page);
+  } finally {
+    await browser.close();
+  }
+}
+
+test("narrow sidepanel keeps cover consent scoped to a single recording and leaves recovery controls available", { timeout: 40_000 }, async () => {
+  await withSyntheticPanel(async (page) => {
     const cover = page.getByRole("checkbox", { name: "操作がない場合、今の画面を1枚残す" });
     await cover.waitFor();
     for (const [width, height] of [[360, 816], [320, 480], [280, 360]]) {
@@ -562,9 +666,74 @@ test("narrow sidepanel keeps cover consent scoped to a single recording and leav
     });
     await page.waitForSelector("#restore:enabled");
     assert.equal(await page.evaluate(() => panelFixture.closeCalls), 0, "do not close a panel that now needs restoration");
-  } finally {
-    await browser.close();
-  }
+  });
+});
+
+test("the return button is keyboard accessible and cannot outlive its recording or interfere with recovery", { timeout: 35_000 }, async () => {
+  await withSyntheticPanel(async (page) => {
+    const back = page.locator("#returnToTab");
+    const update = (state) => page.evaluate((next) => Object.assign(panelFixture.state, next), state);
+    const focused = (id) => page.waitForFunction((expected) => document.activeElement.id === expected, id);
+    const checkTarget = async (width, height) => {
+      await page.setViewportSize({ width, height });
+      await back.focus();
+      assert.ok(await back.evaluate((button) => {
+        const rect = button.getBoundingClientRect();
+        return button === document.activeElement && rect.height >= 44 && document.documentElement.scrollWidth <= innerWidth
+          && document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === button;
+      }), `return action remains focused and visible at ${width} × ${height}`);
+    };
+    assert.equal(await page.evaluate(() => panelFixture.statusWindowId), 1);
+    await page.locator("#saveCover").check();
+    await update({ targetActive: false });
+    await back.waitFor();
+    await focused("returnToTab");
+    assert.equal(await page.locator("#saveCover").isChecked(), false);
+    assert.equal(await page.locator("#saveCover").isVisible(), false);
+    await update({ phase: "paused" });
+    await page.waitForSelector("#introTitle[data-phase=paused]");
+    assert.equal(await page.locator("#resume").isDisabled(), true);
+    for (const [width, height] of [[360, 816], [320, 480], [280, 360]]) await checkTarget(width, height);
+    await page.evaluate(() => { panelFixture.rejectReturn = true; });
+    await page.keyboard.press("Enter");
+    await page.waitForSelector("#status[data-tone=error]");
+    await focused("returnToTab");
+    await page.evaluate(() => { panelFixture.rejectReturn = false; });
+    await page.keyboard.press("Space");
+    await focused("resume");
+    assert.equal(await page.locator("#introTitle").innerText(), "一時停止中");
+    assert.equal(await back.isVisible(), false);
+    const sameWindow = { type: "capture:return-to-tab", sessionId: "one", windowId: 1 };
+    assert.deepEqual(await page.evaluate(() => panelFixture.returns), [sameWindow, sameWindow]);
+    await update({ phase: "reinjection_failed", targetActive: false, targetInOtherWindow: true });
+    await back.waitFor();
+    await checkTarget(280, 360);
+    assert.match(await back.innerText(), /別ウィンドウ/);
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => panelFixture.returns.length === 3 && !document.querySelector("#returnToTab").disabled);
+    assert.deepEqual(await page.evaluate(() => panelFixture.returns.at(-1)), { ...sameWindow, allowWindowSwitch: true });
+    assert.equal(await page.locator("#resume").isDisabled(), true);
+    await update({ targetUnavailable: true, targetInOtherWindow: false });
+    await back.waitFor({ state: "hidden" });
+    assert.match(await page.locator("#targetMessage").innerText(), /見つかりません/);
+    await update({ targetUnavailable: false, captureLimitReached: "steps" });
+    await page.locator("#targetNotice").waitFor({ state: "hidden" });
+    await update({ phase: "recording", captureLimitReached: null });
+    await back.waitFor();
+    await page.evaluate(() => { panelFixture.beforeReturn = { sessionId: "next", targetActive: true }; });
+    await back.click();
+    await back.waitFor({ state: "hidden" });
+    assert.equal(await page.evaluate(() => panelFixture.returns.length), 4);
+    assert.equal(await page.evaluate(() => panelFixture.returns.at(-1).sessionId), "one");
+    assert.doesNotMatch(await page.locator("#status").innerText(), /戻れません/);
+    await update({ targetActive: false });
+    await back.waitFor();
+    await page.evaluate(() => { panelFixture.beforeReturn = { restorePending: true }; });
+    await back.click();
+    await page.waitForSelector("#restore:enabled");
+    assert.equal(await back.isVisible(), false);
+    assert.equal(await page.evaluate(() => panelFixture.returns.length), 5);
+  });
 });
 
 test("real MV3 navigation does not warn while recording, preserves events, and keeps site warnings", { timeout: 60_000 }, async () => {

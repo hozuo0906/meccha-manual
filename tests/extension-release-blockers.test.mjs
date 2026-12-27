@@ -414,8 +414,8 @@ test("finish retains drained events before either persistence attempt", async ()
 
 test("successful recorder resume reconciles the durable recovery phase before reporting success", async () => {
   const source = await readFile(new URL("../apps/extension/background/service-worker.js", import.meta.url), "utf8");
-  const start = source.indexOf("async function resumeCapture(tabId)");
-  const end = source.indexOf("async function captureStatus()", start);
+  const start = source.indexOf("async function resumeCapture(tabId, expectedSessionId)");
+  const end = source.indexOf("async function captureTargetLocation(session, windowId)", start);
   const body = source.slice(start, end);
   const journalRecording = body.indexOf('await persistRecoveryJournal(session.id, resumedSession.events || [], "recording")');
   const persistSession = body.indexOf("await setSession(resumedSession)");

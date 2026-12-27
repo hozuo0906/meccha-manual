@@ -14,6 +14,8 @@ async function harness({ screenshotFails = false, draftPutFails = false, initial
   let lastCaptureAt;
   const screenshotTimes = [];
   const panelClosures = [];
+  const tabVisits = [], focusedWindows = [];
+  let targetWindowId = 2;
   class CaptureDate extends Date { static now() { return virtualTime ? clock : Date.now(); } }
   let session = { id: "capture-1", tabId: 1, windowId: 2, mode, phase: "recording", events: [], startedAt: 1 };
   let journal;
@@ -75,8 +77,18 @@ async function harness({ screenshotFails = false, draftPutFails = false, initial
       },
       scripting: { executeScript: async (options) => { if (options.func?.name === "captureDocumentIdentity") return [{ result: { ...documentIdentity, visibilityState: targetActive ? "visible" : "hidden" } }]; if (options.func?.toString().includes("document.visibilityState")) return [{ result: { ready: targetActive, reason: targetActive ? null : "TARGET_TAB_NOT_VISIBLE" } }]; if (options.func?.toString().includes("click-target")) return [{ result: currentTarget }]; if (options.func?.name === "screenshotSceneLease") return [{ result: options.args[0] === "begin" || sceneValid }]; if (options.files) { injections.push(...options.files); if (injectionFailure) throw new Error("injection denied"); return []; } recorderStopCalls += 1; const command = options.args?.[0] || "drain"; if (command === "retain") { if (recorderRetainFailure || (recorderRetainFailureAfter > 0 && recorderStopCalls > recorderRetainFailureAfter)) throw new Error("recorder retain unavailable"); if (recorderRetainEmptyResults) return []; if (recorderRetainMissingAck) return [{ result: { events: [] } }]; if (recorderRetainMissingEvents) return [{ result: { retainAck: true } }]; if (!retainedPendingEvents && !drained) retainedPendingEvents = pendingEvents.slice(); drained = true; if (failBothAfterStop && recorderStopCalls === 1) { sessionStorageFailure = true; localStorageFailure = true; } return [{ result: { retainAck: true, recorderPresent: true, events: (retainedPendingEvents || []).slice() } }]; } if (command === "release") { recorderReleaseCalls += 1; if (recorderReleaseFailure) throw new Error("recorder release unavailable"); if (recorderReleaseMissingAck) return [{ result: { releaseAck: false } }]; if (recorderReleaseEmptyResults) return []; retainedPendingEvents = null; return [{ result: { releaseAck: true, result: [] } }]; } const result = retainedPendingEvents ? retainedPendingEvents.slice() : (drained ? [] : pendingEvents); retainedPendingEvents = null; drained = true; return [{ result }]; } },
       runtime: { onMessage: { addListener(callback) { onMessage = callback; } } },
-      tabs: { get: async () => ({ active: targetActive, windowId: 2 }), captureVisibleTab: async () => { screenshotTimes.push(CaptureDate.now()); if (activateDuringCapture) { targetActive = false; onActivated?.({ tabId: 2, windowId: 2 }); } if (switchDuringEmptyFinish) { targetActive = false; onActivated?.({ tabId: 99, windowId: 9 }); targetActive = true; onActivated?.({ tabId: 1, windowId: 2 }); } if (activateUnrelatedWindow) onActivated?.({ tabId: 99, windowId: 9 }); if (screenshotDelayMs) await new Promise((resolve) => setTimeout(resolve, screenshotDelayMs)); return "data:image/jpeg;base64,AA"; }, onActivated: { addListener(callback) { onActivated = callback; } }, onUpdated: { addListener(callback) { onUpdated = callback; } }, onRemoved: { addListener(callback) { onRemoved = callback; } }, query: async () => windowExists ? [{ id: 2 }] : [] },
-      windows: { get: async () => { if (windowExists) return {}; throw new Error("window is gone"); } }
+      tabs: {
+        get: async (id) => {
+          if (targetWindowId === null) throw new Error("tab no longer exists");
+          return { id, active: targetActive, windowId: targetWindowId, title: "unused", url: "https://synthetic.invalid/" };
+        },
+        update: async (id, { active }) => {
+          tabVisits.push(id);
+          targetActive = active;
+          return { id, windowId: targetWindowId, active };
+        },
+        captureVisibleTab: async () => { screenshotTimes.push(CaptureDate.now()); if (activateDuringCapture) { targetActive = false; onActivated?.({ tabId: 2, windowId: 2 }); } if (switchDuringEmptyFinish) { targetActive = false; onActivated?.({ tabId: 99, windowId: 9 }); targetActive = true; onActivated?.({ tabId: 1, windowId: 2 }); } if (activateUnrelatedWindow) onActivated?.({ tabId: 99, windowId: 9 }); if (screenshotDelayMs) await new Promise((resolve) => setTimeout(resolve, screenshotDelayMs)); return "data:image/jpeg;base64,AA"; }, onActivated: { addListener(callback) { onActivated = callback; } }, onUpdated: { addListener(callback) { onUpdated = callback; } }, onRemoved: { addListener(callback) { onRemoved = callback; } }, query: async () => windowExists ? [{ id: 2 }] : [] },
+      windows: { update: async (id, { focused }) => { if (focused) focusedWindows.push(id); }, get: async () => { if (windowExists) return {}; throw new Error("window is gone"); } }
     }
   });
   const restart = async () => {
@@ -91,7 +103,7 @@ async function harness({ screenshotFails = false, draftPutFails = false, initial
     seedTiming: (value) => { lastCaptureAt = value; },
     prepare: () => new Promise((resolve) => onMessage({ type: "capture:prepare-click", token: crypto.randomUUID() },
       { frameId: 0, documentId: "current", tab: { id: 1, windowId: 2, active: true } }, resolve)),
-    injections, screenshotTimes, setLivePutFails: (value) => { livePutFails = value; }, status: () => context.status(), restore: () => context.restore(), restart,
+    injections, screenshotTimes, setLivePutFails: (value) => { livePutFails = value; }, status: (windowId) => context.status(windowId), restore: () => context.restore(), restart,
     setScreenshotFails: (value) => { screenshotFailure = value; }, setDraftPutFails: (value) => { draftPutFailure = value; }, setRestoreSucceeds: (value) => { restoreSuccess = value; }, setWindowExists: (value) => { windowExists = value; }, setLiveCleanupFails: (value) => { clearFails = value; }, setLiveReadFails: (value) => { liveStoreReadFailure = value; }, setLiveCountFails: (value) => { liveStoreCountFailure = value; }, setReleaseOutcome: (fails, missingAck = false, emptyResults = false) => { recorderReleaseFailure = fails; recorderReleaseMissingAck = missingAck; recorderReleaseEmptyResults = emptyResults; }, setRetainOutcome: (fails, missingAck = false, emptyResults = false, missingEvents = false, failureAfter = 0) => { recorderRetainFailure = fails; recorderRetainMissingAck = missingAck; recorderRetainEmptyResults = emptyResults; recorderRetainMissingEvents = missingEvents; recorderRetainFailureAfter = failureAfter; }, setInjectionFails: (value) => { injectionFailure = value; }, seedLiveImages: (entries) => { liveEntries = entries; }, liveImages: () => liveEntries,
     setStorageFails: (sessionValue, localValue) => {
       sessionStorageFailure = sessionValue;
@@ -104,6 +116,11 @@ async function harness({ screenshotFails = false, draftPutFails = false, initial
     panelClosures,
     closePanel: () => new Promise((resolve) => onMessage({ type: "capture:close-panel", windowId: 2 }, {}, resolve)),
     cancelQueued: (sessionId) => new Promise((resolve) => onMessage({ type: "capture:cancel", sessionId }, {}, resolve)),
+    tabVisits, focusedWindows,
+    moveTarget: (windowId) => { targetWindowId = windowId; },
+    returnToTab: (sessionId, windowId, allowWindowSwitch, sender = {}) => new Promise((resolve) =>
+      onMessage({ type: "capture:return-to-tab", sessionId, windowId, allowWindowSwitch }, sender, resolve)),
+    resumeQueued: (sessionId) => new Promise((resolve) => onMessage({ type: "capture:resume", sessionId, tabId: 1 }, {}, resolve)),
     navigate: async (status = "complete") => { onUpdated(1, { status }); await context.settle(); },
     event: async (event) => new Promise((resolve) => onMessage({ type: "capture:event", event }, { tab: { id: 1 } }, async (response) => { await context.settle(); resolve(response); })),
     close: async (isWindowClosing = true) => { session.mode = "tabletPortrait"; onRemoved(1, { isWindowClosing }); await context.settle(); },
@@ -1154,6 +1171,60 @@ test("a pending real step takes precedence over the cover choice", async () => {
   assert.equal(capture.draft().steps.length, 1);
   assert.equal(capture.draft().screenshots.length, 0);
   assert.equal(capture.screenshotTimes.length, 0);
+});
+
+test("returning to the recording tab selects it without exposing tab metadata, capturing, or resuming", async () => {
+  const capture = await harness({ pendingEvents: [], localFails: false });
+  await capture.pause();
+  await capture.activateOtherTab();
+  const status = await capture.status(2);
+  assert.equal(status.targetActive, false);
+  assert.ok(["tabId", "windowId", "title", "url", "targetInOtherWindow", "targetUnavailable"].every((key) => !(key in status)));
+  assert.equal((await capture.resumeQueued(status.sessionId)).ok, false);
+  assert.equal((await capture.returnToTab(status.sessionId, 2)).ok, true);
+  assert.deepEqual(capture.tabVisits, [1]);
+  assert.deepEqual(capture.focusedWindows, []);
+  assert.equal((await capture.status(2)).targetActive, true);
+  assert.equal((await capture.resumeQueued("different")).ok, false);
+  assert.equal(capture.session().phase, "paused");
+  assert.deepEqual(capture.screenshotTimes, []);
+  assert.equal((await capture.resumeQueued(status.sessionId)).ok, true);
+  assert.equal(capture.session().phase, "recording");
+});
+
+test("cross-window focus requires the explicit return action and current recording", async () => {
+  const capture = await harness({ pendingEvents: [] });
+  const status = await capture.status(3);
+  assert.equal(status.targetInOtherWindow, true);
+  assert.equal(status.targetActive, false);
+  for (const [id, win, allow, sender] of [
+    ["previous", 3, true], [undefined, 2, true], [status.sessionId, undefined, true],
+    [status.sessionId, 3], [status.sessionId, 3, 1], [status.sessionId, 3, true, { tab: { id: 1 } }]
+  ]) assert.equal((await capture.returnToTab(id, win, allow, sender)).ok, false);
+  assert.deepEqual(capture.tabVisits, []);
+  assert.deepEqual(capture.focusedWindows, []);
+  assert.equal((await capture.returnToTab(status.sessionId, 3, true)).ok, true);
+  assert.deepEqual(capture.tabVisits, [1]);
+  assert.deepEqual(capture.focusedWindows, [2]);
+  assert.deepEqual(capture.screenshotTimes, []);
+});
+
+test("a closed, moved or restoring recording is not activated from a stale panel", async () => {
+  const capture = await harness({ pendingEvents: [] });
+  const { sessionId } = await capture.status(2);
+  for (const windowId of [null, 8]) {
+    capture.moveTarget(windowId);
+    assert.equal((await capture.status(2)).targetUnavailable, true);
+    assert.equal((await capture.returnToTab(sessionId, 2, true)).ok, false);
+  }
+  capture.moveTarget(2);
+  for (const state of [{ restorePending: true }, { restorePending: false, captureLimitReached: "images" }, { captureLimitReached: undefined, phase: "finish_failed" }]) {
+    Object.assign(capture.session(), state);
+    assert.equal((await capture.status(2)).targetActive, undefined);
+    assert.equal((await capture.returnToTab(sessionId, 2, true)).ok, false);
+  }
+  assert.deepEqual(capture.tabVisits, []);
+  assert.deepEqual(capture.focusedWindows, []);
 });
 
 test("a panel does not close over a newer recording", async () => {
