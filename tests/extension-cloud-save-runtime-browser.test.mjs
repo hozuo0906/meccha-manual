@@ -95,14 +95,20 @@ function profilePath(path) {
 
 async function openExtension(profile) {
   const context = await chromium.launchPersistentContext(profile, {
+    channel: "chromium",
     headless: true,
     ignoreHTTPSErrors: true,
     args: [`--disable-extensions-except=${extensionRoot}`, `--load-extension=${extensionRoot}`]
   });
-  const worker = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker", { timeout: 15_000 });
-  const extensionId = new URL(worker.url()).hostname;
-  assert.match(extensionId, /^[a-p]{32}$/);
-  return { context, worker, extensionId };
+  try {
+    const worker = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker", { timeout: 15_000 });
+    const extensionId = new URL(worker.url()).hostname;
+    assert.match(extensionId, /^[a-p]{32}$/);
+    return { context, worker, extensionId };
+  } catch (error) {
+    await closeContext(context);
+    throw error;
+  }
 }
 
 async function closeContext(context) {

@@ -255,7 +255,12 @@ test("DOCX and PPTX fit every image orientation in EMU bounds and keep multiple 
     assert.ok(x >= 0 && y >= 0);
     assert.ok(width > 0 && height > 0);
     assert.ok(x + width <= 12192000 && y + height <= 6858000);
-    assert.ok(width <= 6.55 * 914400 && height <= 5.3 * 914400);
+    assert.ok(height <= 5.3 * 914400);
+    if (index === 4) {
+      assert.deepEqual([x, y, width, height], [540000, 2671000, 11112000, 2778000], "a wide capture fills the lower frame at its original 4:1 aspect ratio");
+    } else {
+      assert.ok(width <= 6.55 * 914400, "long introductions, portrait images and thumbnails retain their original column");
+    }
     if (index === 1) assert.deepEqual([x, y, width, height], [5602680, 2215504, 5989320, 3368993]);
     if (index === 3) assert.deepEqual([width, height], [3048000, 1714500]);
     assert.ok(pptxEntries.has(`ppt/media/image${index}.png`));
@@ -282,6 +287,98 @@ test("OOXML keeps styles relationships and converts source newlines to Office br
   const slide = entryText(pptxEntries, "ppt/slides/slide1.xml");
   assert.match(slide, /<a:t>タイトル<\/a:t><\/a:r><a:br\/><a:r>[\s\S]*?<a:t>次の行/);
   assert.ok(!slide.includes("タイトル\n次の行"));
+});
+
+test("training exports promote a full action line once and keep the details and every edited image", () => {
+  const input = {
+    title: "会議室の予約を確認する",
+    description: "空き状況を確認してから始めます。",
+    steps: [
+      { instruction: "日付を選びます。\r\n対象日を確認します。", image: imageWithDimensions(1600, 700) },
+      { title: "部屋を選びます。", instruction: "部屋を選びます。\n利用時間も確認します。", image: imageWithDimensions(1600, 700) },
+      { title: "予約", instruction: "予約内容と人数を確認します。", image: imageWithDimensions(1600, 700) }
+    ]
+  };
+  const docx = zipEntries(buildDocx(input));
+  const pptx = zipEntries(buildPptx(input));
+  const word = entryText(docx, "word/document.xml");
+  assert.match(word, /手順 1：日付を選びます。/u);
+  assert.match(word, /手順 2：部屋を選びます。/u);
+  assert.equal((word.match(/<w:pageBreakBefore w:val="1"\/>/gu) || []).length, 1, "短い図入り手順を2件ずつ同じページに収める");
+  assert.match(word, /<w:pStyle w:val="Normal"\/><w:keepNext\/>/u);
+  assert.equal((word.match(/<wp:inline /gu) || []).length, 3);
+  assertRelationshipTargets(docx);
+  assertRelationshipTargets(pptx);
+  const slides = input.steps.map((_, i) => entryText(pptx, "ppt/slides/slide" + (i + 1) + ".xml"));
+  for (const [i, slide] of slides.entries()) {
+    const label = "手順 " + (i + 1);
+    assert.equal(slide.split(label).length - 1, 1, "スライドの手順番号を二か所に繰り返さない");
+    assert.equal(slide.includes(input.description), i === 0);
+    assert.ok(slide.includes(input.title));
+    assert.equal((slide.match(/<p:txBody>/gu) || []).length, 3, "見出し、進み具合、操作は編集可能な文字");
+    const text = slide.match(/name="操作と補足"[\s\S]*?<a:off x="\d+" y="(\d+)"\/><a:ext cx="\d+" cy="(\d+)"\/>/u);
+    const image = slide.match(/<p:pic>[\s\S]*?<a:off x="(\d+)" y="(\d+)"\/><a:ext cx="(\d+)" cy="(\d+)"\/>/u);
+    assert.ok(text && image && Number(text[1]) + Number(text[2]) < Number(image[2]), "操作と補足の下に余白を設ける");
+    const [, x, y, width, height] = image.map(Number);
+    assert.equal(x, Math.round((12192000 - width) / 2), "EMU単位で最も近い位置に中央揃えする");
+    assert.ok(width >= 10000000 && y + height <= 6500000, "横長の画面を余白の内側で大きく表示する");
+    assert.ok(Math.abs(width / height - 1600 / 700) < 0.00001);
+    assert.deepEqual(pptx.get("ppt/media/image" + (i + 1) + ".png"), input.steps[i].image.bytes);
+    assert.deepEqual(docx.get("word/media/image" + (i + 1) + ".png"), input.steps[i].image.bytes);
+  }
+  for (const source of [word, slides.join("")]) {
+    for (const line of input.steps.flatMap(step => step.instruction.split(/\r?\n/u))) {
+      assert.equal(source.split(line).length - 1, 1, "操作も補足も欠落・重複しない");
+    }
+  }
+});
+
+test("PPTX widens a landscape screen without stretching a smaller crop or using unedited pixels", () => {
+  const steps = [
+    { instruction: "会議室を選択します。\n使用する日付と部屋を確認します。", image: imageWithDimensions(1314, 508) },
+    { instruction: "保存します。", image: imageWithDimensions(638, 377) }
+  ];
+  const slides = zipEntries(buildPptx({ title: "会議室の予約", steps }));
+  for (const [i, step] of steps.entries()) {
+    const slide = entryText(slides, "ppt/slides/slide" + (i + 1) + ".xml");
+    const image = slide.match(/<p:pic>[\s\S]*?<a:ext cx="(\d+)" cy="(\d+)"\/>/u);
+    assert.ok(image);
+    const [, width, height] = image.map(Number);
+    assert.equal(width, i === 0 ? 11112000 : 638 * 9525);
+    assert.equal(height, Math.round(width * step.image.height / step.image.width));
+    assert.deepEqual(slides.get("ppt/media/image" + (i + 1) + ".png"), step.image.bytes);
+  }
+});
+
+test("PPTX retains a full text column and gutter for long notes and tall captures", () => {
+  const steps = [
+    { instruction: "予約を開く。\n" + "詳細を確認してください。".repeat(12), image: imageWithDimensions(1314, 508) },
+    { instruction: "担当者を確認する。\n氏名を照合する。\n日時を照合する。", image: imageWithDimensions(1314, 508) },
+    { instruction: "確認する。", image: imageWithDimensions(540, 1400) }
+  ];
+  const slides = zipEntries(buildPptx({ title: "画面の確認", steps }));
+  for (const [i, step] of steps.entries()) {
+    const slide = entryText(slides, "ppt/slides/slide" + (i + 1) + ".xml");
+    const text = slide.match(/name="操作と補足"[\s\S]*?<a:off x="(\d+)" y="\d+"\/><a:ext cx="(\d+)" cy="3200000"\/>/u);
+    const image = slide.match(/<p:pic>[\s\S]*?<a:off x="(\d+)" y="\d+"\/><a:ext cx="(\d+)" cy="(\d+)"\/>/u);
+    assert.ok(text && image && Number(text[1]) + Number(text[2]) < Number(image[1]));
+    assert.ok(Number(image[2]) <= 6.55 * 914400 && Number(image[3]) <= 5.3 * 914400);
+    assert.ok(step.instruction.split("\n").every((line) => slide.includes(line)));
+    assert.equal(slide.match(/<a:normAutofit\/>/gu).length, 3);
+  }
+});
+
+test("text-only training steps retain their editable text and use the page without a blank image column", () => {
+  const input = { title: "配布資料", steps: [{ instruction: "手順 1\n説明はそのまま残す。" }, { instruction: "終了します。" }] };
+  const docx = entryText(zipEntries(buildDocx(input)), "word/document.xml");
+  const slide = entryText(zipEntries(buildPptx(input)), "ppt/slides/slide1.xml");
+  assert.doesNotMatch(docx, /<w:pageBreakBefore w:val="1"|<wp:inline/);
+  assert.doesNotMatch(slide, /<p:pic>/);
+  assert.match(slide, /name="操作と補足"[\s\S]*?<a:ext cx="10992000"/u);
+  for (const source of [docx, slide]) {
+    assert.equal(source.split("手順 1").length - 1, 1);
+    assert.match(source, /説明はそのまま残す。/u);
+  }
 });
 
 test("data URL rendered image can be exported without cloud login", () => {

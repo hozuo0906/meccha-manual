@@ -264,6 +264,17 @@ function relsXml(relationships) {
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="${REL_PACKAGE}">${relationships.map((item) => `<Relationship Id="${xml(item.id)}" Type="${xml(item.type)}" Target="${xml(item.target)}"${item.targetMode ? ` TargetMode="${xml(item.targetMode)}"` : ""}/>`).join("")}</Relationships>`;
 }
 
+// The extension supplies action text; the cloud editor can also provide a
+// heading. Promote only a complete line. Prefix matches are not duplicates.
+function stepCopy(step) {
+  const lines = step.instruction.replace(/\r\n?/gu, "\n").split("\n");
+  const first = lines[0].trim();
+  const heading = step.title || (Array.from(first).length <= 64 ? first : "");
+  if (heading && heading === step.instruction) return { heading, detail: "" };
+  const detail = heading && first === heading ? lines.slice(1).join("\n") : step.instruction;
+  return { heading, detail };
+}
+
 function paragraph(value, style = "Normal", extra = "") {
   const properties = extra || `<w:pPr><w:pStyle w:val="${xml(style)}"/></w:pPr>`;
   const runs = xmlText(value).split("\n").map((line, index) => `${index ? "<w:br/>" : ""}<w:t xml:space="preserve">${line}</w:t>`).join("");
@@ -298,16 +309,36 @@ function docxContentTypes(images) {
 function docxDocument(manual, imageIds) {
   const body = [paragraph(manual.title, "Title")];
   if (manual.description) body.push(paragraph(manual.description, "Subtitle"));
+  // Give short landscape captures room to share a page. Let native Word flow
+  // handle longer instructions and explicit line breaks without shrinking text.
+  let illustrated = 0;
+  let tallImage = false;
   manual.steps.forEach((step, index) => {
-    body.push(paragraph(`手順 ${step.number}${step.title ? `：${step.title}` : ""}`, "Heading1", index === 0 ? "" : `<w:pPr><w:pStyle w:val="Heading1"/><w:pageBreakBefore/></w:pPr>`));
-    body.push(paragraph(step.instruction));
-    if (step.image) body.push(imageParagraph(step.image, imageIds[index]));
+    const { heading, detail } = stepCopy(step);
+    const label = `手順 ${step.number}`;
+    const title = heading && heading !== label ? `${label}：${heading}` : label;
+    const tall = step.image && fitImageDimensions(step.image, 6.3, 7.6).height > 4.2 * EMU_PER_INCH;
+    const startPage = step.image && illustrated && (illustrated >= 2 || tall || tallImage);
+    if (startPage) illustrated = 0;
+    const pageBreak = index ? `<w:pageBreakBefore w:val="${startPage ? 1 : 0}"/>` : "";
+    const next = detail || step.image ? "<w:keepNext/>" : '<w:keepNext w:val="0"/>';
+    const spacing = `<w:spacing w:before="${index && !startPage ? 320 : 200}" w:after="100"/>`;
+    body.push(paragraph(title, "Heading1", `<w:pPr><w:pStyle w:val="Heading1"/>${next}<w:keepLines/>${pageBreak}${spacing}</w:pPr>`));
+    if (detail) {
+      const keepImage = step.image ? "<w:keepNext/>" : "";
+      body.push(paragraph(detail, "Normal", `<w:pPr><w:pStyle w:val="Normal"/>${keepImage}<w:widowControl/></w:pPr>`));
+    }
+    if (step.image) {
+      body.push(imageParagraph(step.image, imageIds[index]));
+      illustrated++;
+      tallImage = tall;
+    }
   });
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><w:body>${body.join("")}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>`;
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><w:body>${body.join("")}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1020" w:right="1160" w:bottom="1020" w:left="1160"/></w:sectPr></w:body></w:document>`;
 }
 
 function docxStyles() {
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Aptos" w:hAnsi="Aptos" w:eastAsia="Yu Gothic"/><w:sz w:val="22"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="300" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:next w:val="Subtitle"/><w:rPr><w:b/><w:color w:val="087F7A"/><w:sz w:val="36"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Subtitle"><w:name w:val="Subtitle"/><w:basedOn w:val="Normal"/><w:rPr><w:color w:val="52666A"/><w:sz w:val="22"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/></w:pPr><w:rPr><w:b/><w:color w:val="126B5C"/><w:sz w:val="28"/></w:rPr></w:style></w:styles>`;
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Aptos" w:hAnsi="Aptos" w:eastAsia="Yu Gothic"/><w:color w:val="202124"/><w:sz w:val="23"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="300" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:next w:val="Subtitle"/><w:rPr><w:b/><w:color w:val="08645F"/><w:sz w:val="36"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Subtitle"><w:name w:val="Subtitle"/><w:basedOn w:val="Normal"/><w:rPr><w:color w:val="506369"/><w:sz w:val="22"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/></w:pPr><w:rPr><w:b/><w:color w:val="202124"/><w:sz w:val="28"/></w:rPr></w:style></w:styles>`;
 }
 
 export function buildDocx(value) {
@@ -333,32 +364,71 @@ export function buildDocx(value) {
   return zip(entries);
 }
 
-function pptTextShape(id, x, y, width, height, value, options = {}) {
-  const fontSize = options.fontSize || 2200;
-  const color = options.color || "162033";
-  // normAutofit is required for long Japanese instructions: PowerPoint may
-  // otherwise clip text at the fixed shape height instead of reducing the
-  // font size to fit the allocated text box.
-  const runs = xmlText(value).split("\n").map((line, index) => `${index ? "<a:br/>" : ""}<a:r><a:rPr lang="ja-JP" sz="${fontSize}" b="${options.bold ? 1 : 0}"><a:solidFill><a:srgbClr val="${color}"/></a:solidFill></a:rPr><a:t>${line}</a:t></a:r>`).join("");
-  return `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="Text ${id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${x}" y="${y}"/><a:ext cx="${width}" cy="${height}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="square"><a:normAutofit/></a:bodyPr><a:lstStyle/><a:p><a:pPr algn="${options.align || "l"}"/>${runs}<a:endParaRPr lang="ja-JP"/></a:p></p:txBody></p:sp>`;
+function pptTextShape(id, name, x, y, width, height, paragraphs, align = "l") {
+  // Keep the runs and paragraphs editable. A long instruction must still use
+  // native text autofit, including when the source contains manual line breaks.
+  const content = paragraphs.map(({ value, fontSize, color, bold, before }) => {
+    const font = `<a:rPr lang="ja-JP" sz="${fontSize}" b="${bold ? 1 : 0}"><a:solidFill><a:srgbClr val="${color}"/></a:solidFill><a:latin typeface="Aptos"/><a:ea typeface="Yu Gothic"/></a:rPr>`;
+    const runs = xmlText(value).split("\n").map((line, index) => `${index ? "<a:br/>" : ""}<a:r>${font}<a:t>${line}</a:t></a:r>`).join("");
+    const spacing = before ? `<a:spcBef><a:spcPts val="${before}"/></a:spcBef>` : "";
+    return `<a:p><a:pPr algn="${align}">${spacing}</a:pPr>${runs}<a:endParaRPr lang="ja-JP" sz="${fontSize}"/></a:p>`;
+  }).join("");
+  return `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${xml(name)}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${x}" y="${y}"/><a:ext cx="${width}" cy="${height}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0"><a:normAutofit/></a:bodyPr><a:lstStyle/>${content}</p:txBody></p:sp>`;
 }
 
-function pptImageShape(id, image, relationshipId) {
-  const { width, height } = fitImageDimensions(image, 6.55, 5.3);
-  const x = 12192000 - 600000 - width;
-  const y = 1400000 + Math.round((5000000 - height) / 2);
+function pptImageShape(id, image, relationshipId, top = 0) {
+  // Below a short instruction, give a wide capture the whole slide width.
+  // Keep its aspect ratio, native pixel ceiling and the original height cap.
+  const maxWidth = top ? 11112000 / EMU_PER_INCH : 6.55;
+  const maxHeight = top ? Math.min(5.3, (6500000 - top) / EMU_PER_INCH) : 5.3;
+  const { width, height } = fitImageDimensions(image, maxWidth, maxHeight);
+  const x = top ? Math.round((12192000 - width) / 2) : 12192000 - 600000 - width;
+  const y = top ? top + Math.round((6500000 - top - height) / 2) : 1400000 + Math.round((5000000 - height) / 2);
   return `<p:pic><p:nvPicPr><p:cNvPr id="${id}" name="Edited step image"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="${xml(relationshipId)}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="${x}" y="${y}"/><a:ext cx="${width}" cy="${height}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`;
 }
 
 function pptSlide(manual, step, index, imageRelationshipId) {
-  const title = `${manual.title}  —  手順 ${step.number}`;
-  const description = manual.description ? `${manual.description}\n\n` : "";
-  const shapes = [
-    pptTextShape(2, 600000, 360000, 11200000, 600000, title, { fontSize: 2600, bold: true, color: "087F7A" }),
-    pptTextShape(3, 650000, 1320000, 5000000, 720000, step.title || `手順 ${step.number}`, { fontSize: 3000, bold: true, color: "162033" }),
-    pptTextShape(4, 650000, 2200000, 5000000, 3200000, description + step.instruction, { fontSize: 2000, color: "374151" })
+  const { heading, detail } = stepCopy(step);
+  const intro = index === 0 ? manual.description : "";
+  // Reserve one line for the action and a second for the note at the native
+  // type sizes. Retain the two-column layout for multiline or lengthy copy.
+  const fitsLine = (value, limit) => !/[\r\n]/u.test(value) && Array.from(value).length <= limit;
+  const wide = step.image && step.image.width >= 1.6 * step.image.height && step.image.width >= 600
+    && heading && fitsLine(heading, 34) && fitsLine(detail, 50)
+    && fitsLine(manual.title, 38) && fitsLine(intro, 96);
+  const header = [{ value: manual.title, fontSize: wide ? 1650 : 2000, bold: true, color: "08645F" }];
+  if (intro) header.push({ value: intro, fontSize: 1350, color: "506369", before: wide ? 300 : 600 });
+  const label = `手順 ${step.number}`;
+  const counter = heading === label ? `全 ${manual.steps.length} 手順` : `${label} / ${manual.steps.length}`;
+  const instructions = [];
+  if (heading) {
+    const fontSize = wide ? (Array.from(heading).length > 30 ? 2250 : 2550) : (Array.from(heading).length > 30 ? 2150 : 2450);
+    instructions.push({ value: heading, fontSize, bold: true, color: "202124" });
+  }
+  if (detail) {
+    const fontSize = wide ? (Array.from(detail).length > 45 ? 1600 : 1800) : heading ? 1750 : 2000;
+    instructions.push({ value: detail, fontSize, color: "37474D", before: wide ? 500 : heading ? 1400 : 0 });
+  }
+  // At its widest the existing image frame starts at 5,602,680 EMU.
+  // Reserve a gutter between it and the native text. Text-only steps can
+  // use the full width, with no decorative or placeholder image.
+  const textWidth = step.image ? 4650000 : 10992000;
+  const actionY = intro ? 1110000 : 660000;
+  const actionHeight = detail ? 880000 : 500000;
+  const shapes = wide ? [
+    pptTextShape(2, "手順書", 540000, 190000, 9000000, intro ? 850000 : 370000, header),
+    pptTextShape(3, "進み具合", 9712000, 190000, 1940000, 370000, [
+      { value: counter, fontSize: 1650, bold: true, color: "08645F" }
+    ], "r"),
+    pptTextShape(4, "操作と補足", 540000, actionY, 11112000, actionHeight, instructions)
+  ] : [
+    pptTextShape(2, "手順書", 600000, 260000, 10992000, 1060000, header),
+    pptTextShape(3, "進み具合", 600000, 1810000, textWidth, 440000, [
+      { value: counter, fontSize: 1650, bold: true, color: "08645F" }
+    ]),
+    pptTextShape(4, "操作と補足", 600000, 2350000, textWidth, 3200000, instructions)
   ];
-  if (step.image) shapes.push(pptImageShape(5, step.image, imageRelationshipId));
+  if (step.image) shapes.push(pptImageShape(5, step.image, imageRelationshipId, wide ? actionY + actionHeight + 80000 : 0));
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>${shapes.join("")}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`;
 }
 

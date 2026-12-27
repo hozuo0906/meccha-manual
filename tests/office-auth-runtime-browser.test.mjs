@@ -113,19 +113,25 @@ function profilePath(path) {
 
 async function openExtension(profile) {
   const context = await chromium.launchPersistentContext(profile, {
+    channel: "chromium",
     headless: true,
     ignoreHTTPSErrors: true,
     args: [`--disable-extensions-except=${extensionRoot}`, `--load-extension=${extensionRoot}`]
   });
-  const worker = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker", { timeout: 15_000 });
-  const extensionId = new URL(worker.url()).hostname;
-  assert.match(extensionId, /^[a-p]{32}$/);
-  return { context, worker, extensionId };
+  try {
+    const worker = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker", { timeout: 15_000 });
+    const extensionId = new URL(worker.url()).hostname;
+    assert.match(extensionId, /^[a-p]{32}$/);
+    return { context, worker, extensionId };
+  } catch (error) {
+    await closeContext(context);
+    throw error;
+  }
 }
 
 async function closeContext(context) {
   if (!context) return;
-  await Promise.race([Promise.resolve().then(() => context.close()).catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 5_000))]);
+  await Promise.race([Promise.resolve().then(() => context.close()).catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 5_000).unref())]);
 }
 
 async function putDraft(worker, draft) {
@@ -218,6 +224,13 @@ async function installStagingRoutes(context, fixture, provider, options = {}) {
   await context.route("**/*", async (route) => {
     const url = new URL(route.request().url());
     if (url.origin === STAGING_ORIGIN && url.pathname === "/onboarding/continue" && options.onboardingReferers) {
+      if (options.newTab) {
+        // MV3 creates an inactive about:blank tab before navigating it. A local
+        // response can arrive before Playwright attaches to that target.
+        const target = await options.newTab;
+        if (target.url() === "about:blank") await target.waitForLoadState("domcontentloaded");
+        options.newTab = null;
+      }
       options.onboardingReferers.push({ callbackCount: options.callbackCount ?? 0, referer: route.request().headers().referer ?? null });
     }
     if (url.origin === providerConfig.origin && url.pathname === providerConfig.authorizationPath) {
@@ -402,7 +415,7 @@ test("actual MV3 Office claims use product-auth Google and ChatGPT sessions", { 
           assert.match(editorPage.url(), new RegExp(`^chrome-extension://${extensionId}/editor/editor\\.html#${draft.id}$`));
           const download = await Promise.race([
             downloadPromise,
-            new Promise((_, reject) => setTimeout(() => reject(new Error("Office download did not start")), 30_000))
+            new Promise((_, reject) => setTimeout(() => reject(new Error("Office download did not start")), 30_000).unref())
           ]);
           const filePath = await download.path();
           assert.ok(filePath, "Office download must expose a file path");
@@ -449,7 +462,8 @@ test("editor startRegistration creates the real Office handoff for both syntheti
         try {
           ({ context } = await openExtension(profile));
           const onboardingReferers = [];
-          await installStagingRoutes(context, fixture, provider, { cancelFirst: true, onboardingReferers });
+          const routes = { cancelFirst: true, onboardingReferers };
+          await installStagingRoutes(context, fixture, provider, routes);
           const worker = context.serviceWorkers()[0];
           const extensionId = new URL(worker.url()).hostname;
           const draftId = `office-generated-${provider}-${officeFormat}`;
@@ -468,17 +482,10 @@ test("editor startRegistration creates the real Office handoff for both syntheti
           await editor.locator("#outputGate").waitFor({ state: "visible", timeout: 10_000 });
           await editor.locator("#startRegistration:not([disabled])").waitFor({ timeout: 15_000 });
 
-          const stagingPagePromise = (async () => {
-            const deadline = Date.now() + 30_000;
-            while (Date.now() < deadline) {
-              const page = context.pages().find((candidate) => candidate.url().startsWith(`${STAGING_ORIGIN}/onboarding/continue`));
-              if (page) return page;
-              await new Promise((resolve) => setTimeout(resolve, 100));
-            }
-            throw new Error(`generated staging page did not open for ${provider}/${officeFormat}`);
-          })();
-          const registrationClick = editor.locator("#startRegistration").click();
-          const stagingPage = await stagingPagePromise;
+          const newTab = context.waitForEvent("page", { timeout: 15_000 });
+          routes.newTab = newTab;
+          const [stagingPage] = await Promise.all([newTab, editor.locator("#startRegistration").click()]);
+          await stagingPage.waitForURL((url) => url.origin === STAGING_ORIGIN && url.pathname === "/onboarding/continue", { waitUntil: "commit", timeout: 30_000 });
           await stagingPage.waitForSelector("#bootstrap", { timeout: 20_000 });
           const intent = await (async () => {
             const deadline = Date.now() + 10_000;
@@ -577,7 +584,6 @@ test("editor startRegistration creates the real Office handoff for both syntheti
             await bootstrapButton.click();
           }
           await stagingPage.getByRole("button", { name: "この内容で保存する" }).click();
-          await registrationClick;
           await waitForCompleted(worker, handoffStorageKey(handoffId));
           const completed = await getStorage(worker, handoffStorageKey(handoffId));
           assert.equal(completed.outputAction, "office");
@@ -590,7 +596,7 @@ test("editor startRegistration creates the real Office handoff for both syntheti
 
           const download = await Promise.race([
             downloadPromise,
-            new Promise((_, reject) => setTimeout(() => reject(new Error("Office download did not start while the editor remained open")), 30_000))
+            new Promise((_, reject) => setTimeout(() => reject(new Error("Office download did not start while the editor remained open")), 30_000).unref())
           ]);
           const downloadedPath = await download.path();
           assert.ok(downloadedPath);
