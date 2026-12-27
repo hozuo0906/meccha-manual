@@ -27,7 +27,7 @@ export async function applyResponsiveViewport({ windowId, tabId, viewport, windo
 
   let actual = await measure(tabId);
   let bounds = targetOuterBounds(viewport, actual, current);
-  let previousClamp;
+  let previousWidth;
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     await windowsApi.update(windowId, bounds);
     actual = await measure(tabId);
@@ -43,11 +43,18 @@ export async function applyResponsiveViewport({ windowId, tabId, viewport, windo
       Math.abs(actual.innerHeight - viewport.height) <= tolerance &&
       current.width > bounds.width + tolerance &&
       Math.abs(current.width - bounds.width - (actual.innerWidth - viewport.width)) <= tolerance;
-    if (clamped && previousClamp?.width === actual.innerWidth &&
-        previousClamp.height === actual.innerHeight && attempt === maxAttempts - 1) {
-      return { actual, attempts: attempt + 1 };
+    if (clamped && previousWidth === actual.innerWidth && attempt === maxAttempts - 1) {
+      // The last correction may have just fixed the height as the panel
+      // docked. Verify the settled page and outer bounds without resizing.
+      const settled = await measure(tabId);
+      const outer = await windowsApi.get(windowId);
+      if (settled.innerWidth === actual.innerWidth && settled.innerHeight === actual.innerHeight &&
+          outer.width === current.width && outer.height === current.height &&
+          outer.state === "normal" && current.state === "normal") {
+        return { actual, attempts: attempt + 1 };
+      }
     }
-    previousClamp = clamped ? { width: actual.innerWidth, height: actual.innerHeight } : null;
+    previousWidth = actual.innerWidth;
     bounds = {
       width: Math.max(320, current.width + viewport.width - actual.innerWidth),
       height: Math.max(320, current.height + viewport.height - actual.innerHeight)

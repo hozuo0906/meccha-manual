@@ -76,6 +76,34 @@ test("phone portrait allows only a stable browser minimum width at the correct h
   ]) await assert.rejects(resize(options), /RESPONSIVE_VIEWPORT_UNAVAILABLE/);
 });
 
+test("a late side panel height correction must settle without a fourth window resize", async () => {
+  const run = async (overrides = {}) => {
+    const sizes = [[1180,813], [788,844], [402,836], [402,844], overrides.inner ?? [402,844]];
+    let reads = 0, writes = 0;
+    let current = { id: 1, width: 1180, height: 900, state: "normal" };
+    const windowsApi = {
+      get: async () => reads === 5 ? { ...current, ...overrides.outer } : current,
+      async update(id, bounds) {
+        assert.equal(id, 1);
+        assert.ok(++writes <= 3);
+        current = { ...current, ...bounds, width: Math.max(788, bounds.width) };
+      }
+    };
+    const measure = async () => {
+      const [innerWidth, innerHeight] = sizes[reads++];
+      return { innerWidth, innerHeight };
+    };
+    const result = await applyResponsiveViewport({ windowId: 1, tabId: 3, viewport: VIEWPORTS.smartphonePortrait, windowsApi, measure });
+    assert.equal(reads, 5);
+    assert.equal(writes, 3);
+    return result;
+  };
+  assert.deepEqual(await run(), { attempts: 3, actual: { innerWidth: 402, innerHeight: 844 } });
+  for (const changed of [{ inner: [402,836] }, { inner: [403,844] }, { outer: { width: 800 } }, { outer: { height: 953 } }, { outer: { state: "maximized" } }]) {
+    await assert.rejects(run(changed), /RESPONSIVE_VIEWPORT_UNAVAILABLE/);
+  }
+});
+
 test("restore returns to normal, restores bounds, then restores non-normal state", async () => {
   const calls = [];
   const windowsApi = { get: async () => ({ state: "fullscreen" }), update: async (_id, value) => { calls.push(value); } };
