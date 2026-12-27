@@ -325,7 +325,9 @@ test("guided copy previews the shorter manual and only rewrites selected templat
       assert.match(await page.locator("#copyHint").textContent(), /途中の画面1件とスクロール1件/);
       assert.equal(await page.locator("#saveCopy").evaluate(hittable), true, size + " keeps the action visible");
       assert.equal(await page.locator("#copyFields").evaluate((el) => el.scrollWidth <= el.clientWidth), true);
-      for (const selector of ["#applyWording", "#showOmitted", ...Array(7).fill("#copyChoices input"), "#cancelCopy", "#saveCopy"]) {
+      const stepBox = "#copyChoices input[type=checkbox]";
+      for (const selector of ["#applyWording", "#showOmitted", stepBox, stepBox, "#copyChoices input[type=text]",
+        ...Array(5).fill(stepBox), "#cancelCopy", "#saveCopy"]) {
         await page.keyboard.press("Tab");
         assert.equal(await page.locator(":focus").evaluate(hittable), true, size + " must not cover " + selector);
         assert.equal(await page.locator(selector + ":focus").count(), 1, size + " reaches " + selector);
@@ -392,6 +394,112 @@ test("guided copy previews the shorter manual and only rewrites selected templat
     assert.equal(copy.steps[3].instruction, before.steps[5].instruction);
     assert.equal(copy.steps.at(-1).instruction, "「登録」をクリックした後の画面を確認します。");
     assert.equal(copy.steps.every((step) => step.privacyReview.reviewRequired), true);
+  });
+});
+
+test("guided copy uses only author-entered option names for known selection instructions", { timeout: 45_000 }, async () => {
+  await withLocalReader(16, async (page, id) => {
+    const read = () => page.evaluate(async () => (await import("/storage/draft-store.js")).draftStore.list());
+    await page.evaluate(async (draftId) => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      const draft = await draftStore.get(draftId);
+      const fieldNames = ["状態", "ステータス", "カテゴリ", "カテゴリー", "種類", "並び順", "表示件数"];
+      const instructions = [
+        "画面を下へスクロールする", ...fieldNames.map((name) => "「" + name + "」で項目を選びます。"),
+        "選択欄から項目を選ぶ", "画面を上へスクロールする", "「独自の欄」で項目を選びます。",
+        "「状態」で項目を選びます。\n手動の補足", "「状態」で「保留」を選びます。", "保護された入力欄に入力する",
+        "選択欄から項目を選ぶ ", "「状態」で項目を選びます。"
+      ];
+      draft.steps.forEach((step, index) => {
+        const kind = index === 0 || index === 9 ? "scroll" : index === 15 ? "click" : "input";
+        Object.assign(step, { kind, instruction: instructions[index], at: index * 500,
+          imageState: { status: "protected", version: 1 }, privacyReview: { reviewRequired: true } });
+        draft.screenshots[index].masks = [];
+        draft.screenshots[index].privacyReview = { reviewRequired: true };
+      });
+      await draftStore.put(draft);
+    }, id);
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.reload();
+    const [original] = await read();
+    const click = (selector) => page.locator(selector).click();
+    const options = page.locator("#copyChoices input[type=text]");
+    const state = options.first();
+    const caption = (index) => page.locator("#copyChoices li").nth(index).locator("label > span").first().textContent();
+    await click("#quickCopyCompact");
+    assert.equal(await options.count(), 8);
+    assert.deepEqual(await options.evaluateAll((inputs) => inputs.map((el) => el.value)), Array(8).fill(""));
+    assert.match(await state.getAttribute("aria-label"), /「状態」で選ぶ項目名/);
+    assert.match(await page.locator(".copy-option small").first().textContent(), /個人情報/);
+    await state.fill("取り消す例");
+    await click("#cancelCopy");
+    await click("#quickCopyCompact");
+    assert.equal(await state.inputValue(), "");
+    assert.deepEqual(await read(), [original]);
+    const session = await page.context().newCDPSession(page);
+    try {
+      await state.focus();
+      await session.send("Input.imeSetComposition", { text: "かりよやく", selectionStart: 5, selectionEnd: 5 });
+      assert.equal(await state.inputValue(), "かりよやく");
+      assert.doesNotMatch(await caption(1), /かりよやく/);
+      await session.send("Input.insertText", { text: "仮予約" });
+    } finally {
+      await session.detach();
+    }
+    await state.press("Enter");
+    assert.equal(await state.evaluate((el) => el === document.activeElement), true);
+    assert.match(await caption(1), /「状態」で「仮予約」を選びます。見つからない場合は下にスクロール/);
+    await options.nth(1).fill("この項目名は折り返して複数行に表示されます".repeat(2));
+    assert.equal(await options.nth(1).evaluate((input) => {
+      const r = input.getBoundingClientRect();
+      return [r.top + 1, r.bottom - 1].every((y) => document.elementFromPoint(r.x + r.width / 2, y) === input);
+    }), true, "the entire field stays visible as the preview wraps");
+    await options.nth(1).fill("確定");
+    await options.nth(2).fill("　 ");
+    assert.equal(await caption(3), "3. 「カテゴリ」で項目を選びます。");
+    await options.last().fill("例<青>");
+    assert.equal(await caption(8), "8. 選択欄で「例<青>」を選びます。");
+    const check = page.locator('#copyChoices input[value="step-2"]');
+    await check.uncheck();
+    assert.equal(await state.isVisible(), false);
+    assert.doesNotMatch(await caption(1), /仮予約/);
+    await check.check();
+    assert.equal(await state.inputValue(), "仮予約");
+    await click("#applyWording");
+    assert.match(await caption(1), /「状態」で「仮予約」を選ぶ見つからない場合は下にスクロールする/);
+    assert.equal(await caption(8), "8. 選択欄で「例<青>」を選ぶ");
+    await click("#applyWording");
+    await click("#showOmitted");
+    await click('#copyChoices input[value="step-1"]');
+    assert.doesNotMatch(await caption(1), /スクロール/);
+    await click('#copyChoices input[value="step-1"]');
+    await click("#saveCopy");
+    await page.locator("#openCopy").waitFor();
+    const all = await read();
+    assert.deepEqual(all.find((entry) => entry.id === id), original);
+    const copy = all.find((entry) => entry.id !== id);
+    assert.equal(copy.steps[0].instruction, "「状態」で「仮予約」を選びます。\n見つからない場合は下にスクロールしてください。");
+    assert.equal(copy.steps[1].instruction, "「ステータス」で「確定」を選びます。");
+    assert.equal(copy.steps[7].instruction, "選択欄で「例<青>」を選びます。");
+    assert.deepEqual(copy.steps.slice(8).map((step) => step.instruction), original.steps.slice(10).map((step) => step.instruction));
+    assert.doesNotMatch(JSON.stringify(copy), /取り消す例|かりよやく/);
+    await click("#closeCopy");
+    await click("#quickCopyCompact");
+    assert.equal(await state.inputValue(), "");
+    await state.fill("空き");
+    await options.nth(1).fill("選択から外した例");
+    await click('#copyChoices input[value="step-3"]');
+    await click("#applyWording");
+    await click("#saveCopy");
+    await page.locator("#openCopy").waitFor();
+    const plain = (await read()).find((entry) => entry.id !== id && entry.id !== copy.id);
+    assert.equal(plain.steps[0].instruction, "「状態」で「空き」を選ぶ\n見つからない場合は下にスクロールする");
+    assert.equal(plain.steps[6].instruction, "選択欄から項目を選ぶ");
+    assert.doesNotMatch(JSON.stringify(plain), /選択から外した例|仮予約/);
+    await click("#closeCopy");
+    await click(".description-details summary");
+    await click("#copyDraft");
+    assert.equal(await options.count(), 0);
   });
 });
 

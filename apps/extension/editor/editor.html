@@ -154,6 +154,12 @@
     </footer>
   </dialog>
   <dialog id="copyDialog" aria-labelledby="copyTitle" aria-describedby="copyHint">
+    <template id="copyOptionTemplate">
+      <label class="copy-option">
+        <span>項目名（任意）<small>個人情報は入力しない</small></span>
+        <input type="text" autocomplete="off" spellcheck="false" maxlength="64">
+      </label>
+    </template>
     <form method="dialog" id="copyForm">
       <div id="copyFields">
         <h2 id="copyTitle">手順を選んで複製</h2>

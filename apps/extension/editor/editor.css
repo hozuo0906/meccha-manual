@@ -498,41 +498,6 @@ dialog::backdrop { background:#172d3666 }
   #steps button[aria-current=step],#readerToc button[aria-current] { outline:2px solid Highlight;outline-offset:-2px }
   button,summary { border:1px solid ButtonText }
 }
-body:has(.image-editor-dialog[open]) .mobile-actions { display:none }
-.image-editor-dialog .image-editor-tools .tool-group>.tool-grid+.tool-grid,.image-editor-dialog .image-editor-tools .advanced-tools+.tool-grid { margin-top:7px }
-.image-editor-dialog .image-editor-tools .tool-grid button { padding:8px 2px;min-height:44px;border-radius:8px }
-.image-editor-dialog .image-editor-tools select { min-height:44px;font-size:14px }
-.image-editor-dialog .image-editor-form>header { background:#fff }
-.image-editor-dialog .image-editor-tools .tool-label { font-size:14px;color:var(--ink);font-weight:700 }
-.image-editor-dialog .image-editor-tools .selection-group button { min-height:44px }
-.image-editor-dialog .image-editor-canvas-wrap { gap:10px }
-.image-editor-dialog .image-editor-form { overflow:hidden }
-.image-editor-dialog .image-editor-workspace { min-height:0 }
-.image-editor-dialog [data-editor-status] { padding:8px 12px;border-radius:8px;background:var(--soft);min-height:38px;flex:none }
-.image-editor-dialog .tool-grid button:hover:enabled { background:var(--soft);color:var(--teal) }
-.image-editor-dialog .tool-grid button[aria-pressed=true] { background:var(--teal);color:white }
-.image-editor-dialog .selection-group button:hover:enabled { background:var(--soft);color:var(--teal) }
-.image-editor-dialog .advanced-tools { margin-top:6px }
-.image-editor-dialog .property-group label:has([data-editor-color]) { grid-template-columns:42px minmax(0,1fr);align-items:center;gap:8px }
-.image-editor-dialog [data-color-label] { grid-column:1/-1 }
-
-.image-editor-canvas-wrap{position:relative}.image-editor-error{position:absolute;inset:20px;display:grid;align-content:center;justify-items:center;gap:16px;padding:24px;border:1px dashed #bc8d6f;border-radius:10px;background:#fff9f2;text-align:center;color:#713c16}.image-editor-error[hidden]{display:none!important}.image-editor-error button{background:#fff;border-color:#bc8d6f;color:#713c16}
-
-button.secondary,input,textarea,.tool-grid button,.selection-group button{border-color:#789099}.image-action-row button,.zoom-controls button{min-height:44px}.output-gate .save-state{white-space:normal;word-break:keep-all;overflow-wrap:anywhere}
-
-/* Keep the caption immediately beneath the image controls. */
-.screenshot-preview{max-height:calc(100dvh - 390px)}
-@media(max-width:768px){.screenshot-preview{max-height:36dvh}}
-.image-editor-tools .tool-grid button{white-space:nowrap;min-width:0}
-[data-replacement-action=add]{width:100%;margin-top:2px}[data-replacement-action=help]{margin:0}
-@media(max-width:1150px) and (min-width:769px){.image-editor-tools .tool-grid{grid-template-columns:repeat(2,minmax(66px,1fr))}}
-
-@media(max-width:760px){.image-editor-actions{flex-wrap:wrap}.image-editor-actions>span{display:block;flex-basis:100%;margin:0;font-size:.78rem}}
-@media(max-width:768px){.image-editor-dialog{height:100%;overflow:hidden}.image-editor-form{height:100%;min-height:0}.image-editor-workspace{display:block;min-height:0;overflow:auto}.image-editor-canvas-wrap{min-height:120px;overflow:visible}.image-editor-tools{overflow:visible}.image-editor-actions{position:static}}
-.image-editor-tools [data-editor-replacement-type]{min-height:44px}
-
-@media(max-width:760px){.image-editor-dialog[open]{height:100%;min-height:0;overflow:hidden}.image-editor-dialog .image-editor-form{height:100%;min-height:0;overflow:hidden}.image-editor-dialog .image-editor-form>header{position:static;min-height:58px;padding:8px 12px;background:#fff;border-bottom:1px solid #d7e2e5}.image-editor-dialog .image-editor-workspace{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(140px,30dvh) minmax(0,1fr);flex:1;min-height:0;overflow:hidden}.image-editor-dialog .image-editor-canvas-wrap{display:flex;flex-direction:column;align-items:center;min-height:0;overflow:auto;padding:10px}.image-editor-dialog #imageEditorCanvas{width:auto;height:auto;min-height:0;max-width:100%;max-height:calc(100% - 24px);flex:none;object-fit:contain}.image-editor-dialog .image-editor-canvas-wrap>.editor-help{flex:none;font-size:12px;margin:2px 0}.image-editor-dialog .image-editor-tools{min-height:0;overflow:auto;padding:12px;display:flex;flex-direction:column}.image-editor-dialog .image-editor-actions{position:static;padding:8px 12px;min-height:64px;flex:none}}
-
 #quickCopy { display:grid;grid-template-columns:auto auto;gap:2px 8px;padding:7px 6px }
 #quickCopy .ui-icon { grid-row:1/3 }
 #quickCopy small,#quickCopyCompact small { font-size:12px;font-weight:500 }
@@ -576,6 +541,16 @@ button.secondary,input,textarea,.tool-grid button,.selection-group button{border
 #copyForm footer { position:static }
 #copyError { flex-basis:100% }
 #copyChoices { overscroll-behavior-y:auto }
+#copyDialog #copyChoices label.copy-option {
+  gap:10px;padding:2px 10px 10px 40px;font-size:13px;line-height:1.5;cursor:text
+}
+#copyChoices .copy-option small { display:block;font-size:12px;font-weight:400 }
+#copyChoices .copy-option input { width:0;flex:1;min-height:44px;height:44px;font-size:16px;scroll-margin-block:6px }
+@media (max-width:420px) {
+  #copyDialog #copyChoices label.copy-option { padding-inline:5px;gap:6px }
+  #copyChoices .copy-option small { font-size:11px }
+  #copyChoices .copy-option input { padding-inline:7px }
+}
 .copy-selection { display:flex;align-items:center;gap:4px 12px;flex-wrap:wrap;margin-right:auto }
 #copyMore { font-size:12px;color:var(--muted);white-space:nowrap }
 @media (max-width:540px) {
@@ -587,3 +562,38 @@ button.secondary,input,textarea,.tool-grid button,.selection-group button{border
   #copyForm { padding:12px 14px;gap:8px }
   #copyDialog #copyForm #copyChoices { max-height:none;overflow:visible }
 }
+
+body:has(.image-editor-dialog[open]) .mobile-actions { display:none }
+.image-editor-dialog .image-editor-tools .tool-group>.tool-grid+.tool-grid,.image-editor-dialog .image-editor-tools .advanced-tools+.tool-grid { margin-top:7px }
+.image-editor-dialog .image-editor-tools .tool-grid button { padding:8px 2px;min-height:44px;border-radius:8px }
+.image-editor-dialog .image-editor-tools select { min-height:44px;font-size:14px }
+.image-editor-dialog .image-editor-form>header { background:#fff }
+.image-editor-dialog .image-editor-tools .tool-label { font-size:14px;color:var(--ink);font-weight:700 }
+.image-editor-dialog .image-editor-tools .selection-group button { min-height:44px }
+.image-editor-dialog .image-editor-canvas-wrap { gap:10px }
+.image-editor-dialog .image-editor-form { overflow:hidden }
+.image-editor-dialog .image-editor-workspace { min-height:0 }
+.image-editor-dialog [data-editor-status] { padding:8px 12px;border-radius:8px;background:var(--soft);min-height:38px;flex:none }
+.image-editor-dialog .tool-grid button:hover:enabled { background:var(--soft);color:var(--teal) }
+.image-editor-dialog .tool-grid button[aria-pressed=true] { background:var(--teal);color:white }
+.image-editor-dialog .selection-group button:hover:enabled { background:var(--soft);color:var(--teal) }
+.image-editor-dialog .advanced-tools { margin-top:6px }
+.image-editor-dialog .property-group label:has([data-editor-color]) { grid-template-columns:42px minmax(0,1fr);align-items:center;gap:8px }
+.image-editor-dialog [data-color-label] { grid-column:1/-1 }
+
+.image-editor-canvas-wrap{position:relative}.image-editor-error{position:absolute;inset:20px;display:grid;align-content:center;justify-items:center;gap:16px;padding:24px;border:1px dashed #bc8d6f;border-radius:10px;background:#fff9f2;text-align:center;color:#713c16}.image-editor-error[hidden]{display:none!important}.image-editor-error button{background:#fff;border-color:#bc8d6f;color:#713c16}
+
+button.secondary,input,textarea,.tool-grid button,.selection-group button{border-color:#789099}.image-action-row button,.zoom-controls button{min-height:44px}.output-gate .save-state{white-space:normal;word-break:keep-all;overflow-wrap:anywhere}
+
+/* Keep the caption immediately beneath the image controls. */
+.screenshot-preview{max-height:calc(100dvh - 390px)}
+@media(max-width:768px){.screenshot-preview{max-height:36dvh}}
+.image-editor-tools .tool-grid button{white-space:nowrap;min-width:0}
+[data-replacement-action=add]{width:100%;margin-top:2px}[data-replacement-action=help]{margin:0}
+@media(max-width:1150px) and (min-width:769px){.image-editor-tools .tool-grid{grid-template-columns:repeat(2,minmax(66px,1fr))}}
+
+@media(max-width:760px){.image-editor-actions{flex-wrap:wrap}.image-editor-actions>span{display:block;flex-basis:100%;margin:0;font-size:.78rem}}
+@media(max-width:768px){.image-editor-dialog{height:100%;overflow:hidden}.image-editor-form{height:100%;min-height:0}.image-editor-workspace{display:block;min-height:0;overflow:auto}.image-editor-canvas-wrap{min-height:120px;overflow:visible}.image-editor-tools{overflow:visible}.image-editor-actions{position:static}}
+.image-editor-tools [data-editor-replacement-type]{min-height:44px}
+
+@media(max-width:760px){.image-editor-dialog[open]{height:100%;min-height:0;overflow:hidden}.image-editor-dialog .image-editor-form{height:100%;min-height:0;overflow:hidden}.image-editor-dialog .image-editor-form>header{position:static;min-height:58px;padding:8px 12px;background:#fff;border-bottom:1px solid #d7e2e5}.image-editor-dialog .image-editor-workspace{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(140px,30dvh) minmax(0,1fr);flex:1;min-height:0;overflow:hidden}.image-editor-dialog .image-editor-canvas-wrap{display:flex;flex-direction:column;align-items:center;min-height:0;overflow:auto;padding:10px}.image-editor-dialog #imageEditorCanvas{width:auto;height:auto;min-height:0;max-width:100%;max-height:calc(100% - 24px);flex:none;object-fit:contain}.image-editor-dialog .image-editor-canvas-wrap>.editor-help{flex:none;font-size:12px;margin:2px 0}.image-editor-dialog .image-editor-tools{min-height:0;overflow:auto;padding:12px;display:flex;flex-direction:column}.image-editor-dialog .image-editor-actions{position:static;padding:8px 12px;min-height:64px;flex:none}}

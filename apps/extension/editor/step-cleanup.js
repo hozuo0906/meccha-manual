@@ -119,18 +119,30 @@ function proposedSteps(steps, screenshotFor, imageStatus) {
   return omitted;
 }
 
-function proposedInstructions(steps, selected, omitted) {
+// Match only recorder templates. The author supplies any option name in
+// this dialog; the original page, captured images and events are never read.
+function selectionField(step) {
+  if (step.kind !== "input") return;
+  if (step.instruction === "選択欄から項目を選ぶ") return "選択欄";
+  return /^(「(?:状態|ステータス|カテゴリ|カテゴリー|種類|並び順|表示件数)」)で項目を選びます。$/u.exec(step.instruction)?.[1];
+}
+
+function proposedInstructions(steps, selected, omitted, polite, optionNameFor) {
   const proposals = new Map();
   steps.forEach((step, index) => {
     if (!selected.has(step.id)) return;
     const previous = steps[index - 1];
     const caption = clickedName(step);
     const previousClick = clickedName(previous);
+    const field = selectionField(step);
+    const option = field && optionNameFor(step.id);
     let text;
-    if (caption) text = "「" + caption + "」をクリックします。";
+    if (option) text = field + "で「" + option + "」を選" + (polite ? "びます。" : "ぶ");
+    else if (!polite) return;
+    else if (caption) text = "「" + caption + "」をクリックします。";
     else if (step.kind === "input" && step.instruction === "選択欄から項目を選ぶ") text = "選択欄で該当する項目を選びます。";
     else if (step.kind === "input" && step.instruction === "入力欄に入力する") text = "入力欄に必要な情報を入力します。";
-    else if (step.kind === "input" && /^「[^「」\r\n]{1,20}」で項目を選びます。$/u.test(step.instruction)) text = step.instruction;
+    else if (field) text = step.instruction;
     else if (step.kind === "navigation" && step.instruction === "次のページへ移動する") {
       text = previousClick && selected.has(previous.id)
         ? "「" + previousClick + "」をクリックした後の画面を確認します。"
@@ -138,7 +150,7 @@ function proposedInstructions(steps, selected, omitted) {
     } else if (scrollDirection(step)) text = "画面を" + scrollDirection(step) + "にスクロールします。";
     if (!text) return;
     if (scrollDirection(previous) && omitted.has(previous.id) && !selected.has(previous.id)) {
-      text += "\n見つからない場合は" + scrollDirection(previous) + "にスクロールしてください。";
+      text += "\n見つからない場合は" + scrollDirection(previous) + "にスクロール" + (polite ? "してください。" : "する");
     }
     proposals.set(step.id, text);
   });
@@ -203,9 +215,11 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
   let suggested = false;
   let expanded = false;
   let omitted = new Set();
-  const captions = new Map();
-  const instructionsFor = (ids) => suggested && wording.checked ? proposedInstructions(draft.steps, ids, omitted) : new Map();
-  const choices = () => new Set([...list.querySelectorAll("input:checked")].map((control) => control.value));
+  const rows = new Map();
+  const instructionsFor = (ids) => suggested
+    ? proposedInstructions(draft.steps, ids, omitted, wording.checked, (id) => rows.get(id)?.option?.value.trim())
+    : new Map();
+  const choices = () => new Set([...list.querySelectorAll("input[type=checkbox]:checked")].map((control) => control.value));
   const scrollAreas = [fields, list];
   function updateContinuation() {
     continuation.hidden = !scrollAreas.some((area) => area.scrollHeight - area.clientHeight - area.scrollTop > 1);
@@ -215,6 +229,15 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
     area.addEventListener("scroll", updateContinuation);
     resize.observe(area);
   }
+  function renderCaption(caption, number, text) {
+    const [line, ...more] = (text || "説明なし").split(/\r?\n/);
+    caption.textContent = number + ". " + line;
+    if (more.length) {
+      const note = document.createElement("em");
+      note.textContent = more.join(" ");
+      caption.append(note);
+    }
+  }
   function update() {
     const selected = choices();
     const count = selected.size;
@@ -223,20 +246,19 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
       let hidden = 0;
       let order = 0;
       for (const step of draft.steps) {
-        const caption = captions.get(step.id);
-        if (!caption) continue;
+        const row = rows.get(step.id);
+        if (!row) continue;
+        const { caption, option } = row;
         const removed = !selected.has(step.id);
         const item = caption.closest("li");
         item.hidden = !expanded && omitted.has(step.id) && removed;
         if (item.hidden) hidden++;
-        const [line, ...more] = (proposals.get(step.id) || step.instruction || "説明なし").split(/\r?\n/);
         const number = removed ? "元の手順" + step.order : ++order;
-        caption.textContent = number + ". " + line;
-        if (more.length) {
-          const note = document.createElement("em");
-          note.textContent = more.join(" ");
-          caption.append(note);
+        if (option) {
+          option.closest("label").hidden = removed;
+          if (!removed) option.setAttribute("aria-label", "手順" + number + " " + selectionField(step) + "で選ぶ項目名（任意）");
         }
+        renderCaption(caption, number, proposals.get(step.id) || step.instruction);
       }
       showOmitted.textContent = expanded ? "一覧をたたむ" : "省いた" + hidden + "件を表示";
       showOmitted.setAttribute("aria-expanded", String(expanded));
@@ -258,7 +280,7 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
     submit.disabled = saving || !count || (missing.length > 0 && !textOnly.checked) || !name.value.trim() || Array.from(name.value.trim()).length > 64;
   }
   function select(which) {
-    for (const box of list.querySelectorAll("input")) box.checked = which === "all" || (which === "main" && box.dataset.main === "true");
+    for (const box of list.querySelectorAll("input[type=checkbox]")) box.checked = which === "all" || (which === "main" && box.dataset.main === "true");
     update();
   }
   function open(summary) {
@@ -266,7 +288,7 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
     suggested = summary;
     expanded = false;
     omitted = summary ? proposedSteps(draft.steps, screenshotFor, imageStatus) : new Set();
-    captions.clear();
+    rows.clear();
     dialog.dataset.summary = String(summary);
     byId("copyTitle").textContent = summary ? "手順をまとめる" : "手順を選んで複製";
     if (summary) {
@@ -300,7 +322,6 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
       box.checked = !omitted.has(step.id);
       box.dataset.main = String(!["scroll", "navigation"].includes(step.kind) || index === draft.steps.length - 1);
       const caption = document.createElement("span");
-      captions.set(step.id, caption);
       caption.textContent = step.order + ". " + (step.instruction?.trim().split(/\r?\n/)[0] || "説明なし");
       label.append(box, caption);
       const state = imageStatus(step);
@@ -310,6 +331,28 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
         label.append(status);
       }
       item.append(label);
+      let option;
+      if (summary && selectionField(step)) {
+        const field = byId("copyOptionTemplate").content.firstElementChild.cloneNode(true);
+        const hint = field.querySelector("small");
+        hint.id = "copyOptionHint-" + index;
+        option = field.querySelector("input");
+        option.setAttribute("aria-describedby", hint.id);
+        const previewOption = (event) => {
+          if (event.isComposing || !box.checked) return;
+          // Leave the other controls and the live selection count untouched while typing.
+          const selected = choices();
+          const order = [...selected].indexOf(step.id) + 1;
+          renderCaption(caption, order, instructionsFor(selected).get(step.id) || step.instruction);
+          updateContinuation();
+          // A longer preview can wrap onto another line just above the active field.
+          if (document.activeElement === option) option.scrollIntoView({ block: "nearest" });
+        };
+        option.addEventListener("input", previewOption);
+        option.addEventListener("compositionend", previewOption);
+        item.append(field);
+      }
+      rows.set(step.id, { caption, option });
       list.append(item);
     });
     update();
@@ -317,6 +360,7 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
     dialog.setAttribute("aria-describedby", "copyHint");
     dialog.showModal();
     for (const area of scrollAreas) area.scrollTop = 0;
+    updateContinuation();
     name.select();
   }
   trigger.addEventListener("click", () => open(false));
@@ -330,7 +374,10 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
   byId("copyAll").addEventListener("click", () => select("all"));
   byId("copyNone").addEventListener("click", () => select("none"));
   byId("copyMain").addEventListener("click", () => select("main"));
-  list.addEventListener("change", update);
+  list.addEventListener("change", (event) => { if (event.target.type === "checkbox") update(); });
+  list.addEventListener("keydown", (event) => {
+    if (event.target.type === "text" && event.key === "Enter" && !event.isComposing) event.preventDefault();
+  });
   textOnly.addEventListener("change", update);
   byId("showMissingSource").addEventListener("click", () => {
     sourceId = missingSteps(choices())[0]?.id;
@@ -343,7 +390,7 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
   dialog.addEventListener("cancel", (event) => { if (saving) event.preventDefault(); });
   dialog.addEventListener("close", () => {
     list.replaceChildren();
-    captions.clear();
+    rows.clear();
     if (sourceId) {
       showSource(sourceId);
       sourceId = undefined;
