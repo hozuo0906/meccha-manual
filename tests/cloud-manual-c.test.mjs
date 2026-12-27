@@ -247,8 +247,8 @@ async function bootstrap() {
   return { workspaceId: result.payload.workspaceId, actorId: owner.id };
 }
 
-async function stageClaim({ operationId = "cloud-manual-operation-0002", assetCount = 1, bytes = ONE_PIXEL_PNG, slot = 0, contentType = "image/png" } = {}) {
-  const intent = await jsonRequest("/api/onboarding/claim-intents", { method: "POST", body: { operationId, assetCount } });
+async function stageClaim(expectedWorkspaceId, { operationId = "cloud-manual-operation-0002", assetCount = 1, bytes = ONE_PIXEL_PNG, slot = 0, contentType = "image/png" } = {}) {
+  const intent = await jsonRequest("/api/onboarding/claim-intents", { method: "POST", body: { expectedWorkspaceId, operationId, assetCount } });
   assert.equal(intent.response.status, 201, JSON.stringify(intent.payload));
   const staged = await uploadIntentAsset(intent.payload, operationId, slot, bytes, contentType);
   return { ...intent.payload, operationId, assetCount, bytes, sha256: await digest(bytes), staged };
@@ -279,10 +279,10 @@ test("製品session cookieが自然消去された業務routeはAccess設定不�
     productEnv,
     { ...env, OPENAI_SIWC_CLIENT_ID: "synthetic-chatgpt-client", OPENAI_SIWC_CLIENT_SECRET: "synthetic-secret", OPENAI_SIWC_ENABLED: "true" }
   ];
-  const makeRequest = async (headers = {}) => new Request(`${BASE_URL}/api/onboarding/claim-intents`, {
+  const makeRequest = async (headers = {}, expectedWorkspaceId) => new Request(`${BASE_URL}/api/onboarding/claim-intents`, {
     method: "POST",
     headers: { origin: BASE_URL, "content-type": "application/json", ...headers },
-    body: JSON.stringify({ operationId: "product-boundary-0001", assetCount: 0 })
+    body: JSON.stringify({ operationId: "product-boundary-0001", assetCount: 0, expectedWorkspaceId })
   });
 
   for (const providerEnv of providerEnvs) {
@@ -304,8 +304,8 @@ test("製品session cookieが自然消去された業務routeはAccess設定不�
   assert.equal(response?.status, 401);
   assert.equal((await response?.json()).code, "ACCESS_JWT_INVALID");
 
-  await bootstrap();
-  response = await handleCloudManualRoute(await makeRequest({ "Cf-Access-Jwt-Assertion": await accessToken() }), productEnv);
+  const { workspaceId } = await bootstrap();
+  response = await handleCloudManualRoute(await makeRequest({ "Cf-Access-Jwt-Assertion": await accessToken() }, workspaceId), productEnv);
   assert.equal(response?.status, 201, await response?.clone().text());
 
   response = await handleCloudManualRoute(await makeRequest({ "Cf-Access-Jwt-Assertion": await accessToken(OWNER_SUBJECT, { sub: "", common_name: "runner.example" }) }), productEnv);
@@ -338,7 +338,7 @@ test("bootstrap→画像付きclaim→list/detail→asset proxyは保存内容�
   const js = await jsonRequest(`/assets/cloud-manual.js?v=20260923`);
   assert.equal(js.response.status, 200);
   assert.match(js.response.headers.get("content-type") ?? "", /javascript/u);
-  const staged = await stageClaim();
+  const staged = await stageClaim(workspaceId);
   assert.equal(staged.staged.response.status, 200, JSON.stringify(staged.staged.payload));
 
   const claimed = await jsonRequest(`/api/onboarding/claims/${staged.claimIntentId}`, { method: "POST", body: claimBody(staged) });
@@ -366,7 +366,7 @@ test("bootstrap→画像付きclaim→list/detail→asset proxyは保存内容�
 
 test("manual detailはrevision読取後のcommitをstepへ混在させず同一snapshotを返す", async () => {
   const { workspaceId, actorId } = await bootstrap();
-  const staged = await stageClaim({ operationId: "detail-snapshot-race-0001", assetCount: 0 });
+  const staged = await stageClaim(workspaceId, { operationId: "detail-snapshot-race-0001", assetCount: 0 });
   const claimed = await jsonRequest(`/api/onboarding/claims/${staged.claimIntentId}`, {
     method: "POST",
     body: claimBody(staged, {
@@ -396,18 +396,18 @@ test("manual detailはrevision読取後のcommitをstepへ混在させず同一s
 
 test("MANUAL_ASSETSなしではcloud manual API・画面・static assetをmigrationとして拒否し副作用を残さない", async () => {
   const { workspaceId } = await bootstrap();
-  const staged = await stageClaim({ operationId: "binding-guard-operation-0001", assetCount: 0 });
+  const staged = await stageClaim(workspaceId, { operationId: "binding-guard-operation-0001", assetCount: 0 });
   const claimed = await jsonRequest(`/api/onboarding/claims/${staged.claimIntentId}`, { method: "POST", body: claimBody(staged, { title: "binding guard", description: "保存済み", steps: [] }) });
   assert.equal(claimed.response.status, 200, JSON.stringify(claimed.payload));
   const path = `/api/workspaces/${workspaceId}/manuals/${claimed.payload.manualId}`;
   const before = (await jsonRequest(path)).payload;
   const claimCount = count("claim_intents");
   const manualCount = count("manuals");
-  const pending = await jsonRequest("/api/onboarding/claim-intents", { method: "POST", body: { operationId: "binding-guard-operation-0002", assetCount: 0 } });
+  const pending = await jsonRequest("/api/onboarding/claim-intents", { method: "POST", body: { expectedWorkspaceId: workspaceId, operationId: "binding-guard-operation-0002", assetCount: 0 } });
   assert.equal(pending.response.status, 201);
   env.MANUAL_ASSETS = undefined;
 
-  const claim = await jsonRequest("/api/onboarding/claim-intents", { method: "POST", body: { operationId: "binding-guard-operation-0003", assetCount: 0 } });
+  const claim = await jsonRequest("/api/onboarding/claim-intents", { method: "POST", body: { expectedWorkspaceId: workspaceId, operationId: "binding-guard-operation-0003", assetCount: 0 } });
   assert.equal(claim.response.status, 503);
   assert.equal(claim.payload.code, "MANUAL_MIGRATION_IN_PROGRESS");
   assert.equal(count("claim_intents"), claimCount + 1);
@@ -443,7 +443,7 @@ test("MANUAL_ASSETSなしではcloud manual API・画面・static assetをmigrat
 
 test("cloud manualのstep URLは既存manual APIと同じHTTP/HTTPS正規化・拒否境界を使う", async () => {
   const { workspaceId } = await bootstrap();
-  const staged = await stageClaim({ operationId: "step-url-contract-0001", assetCount: 0 });
+  const staged = await stageClaim(workspaceId, { operationId: "step-url-contract-0001", assetCount: 0 });
   const claimed = await jsonRequest(`/api/onboarding/claims/${staged.claimIntentId}`, {
     method: "POST",
     body: claimBody(staged, { title: "URL契約", description: "正規化", steps: [{ type: "action", title: "移動", instruction: "開く", actionType: "navigate", targetText: null, url: "HTTPS://example.com:000443/?q=a", assetSlot: null }] })
@@ -452,7 +452,7 @@ test("cloud manualのstep URLは既存manual APIと同じHTTP/HTTPS正規化・�
   const path = `/api/workspaces/${workspaceId}/manuals/${claimed.payload.manualId}`;
   const detail = await jsonRequest(path);
   assert.equal(detail.payload.steps[0].url, "https://example.com/?q=a");
-  const invalidClaim = await stageClaim({ operationId: "step-url-contract-0002", assetCount: 0 });
+  const invalidClaim = await stageClaim(workspaceId, { operationId: "step-url-contract-0002", assetCount: 0 });
   const invalidClaimResult = await jsonRequest(`/api/onboarding/claims/${invalidClaim.claimIntentId}`, {
     method: "POST",
     body: claimBody(invalidClaim, { title: "拒否", description: "不正URL", steps: [{ type: "action", title: "移動", instruction: "開く", actionType: "navigate", targetText: null, url: "javascript:alert(1)", assetSlot: null }] })
@@ -494,7 +494,7 @@ test("cloud manualのstep URLは既存manual APIと同じHTTP/HTTPS正規化・�
 
 test("PATCHの一括snapshotでtitle/description/追加・削除・並べ替え・画像mappingを原子的に反映する", async () => {
   const { workspaceId, actorId } = await bootstrap();
-  const staged = await stageClaim();
+  const staged = await stageClaim(workspaceId);
   const claimed = await jsonRequest(`/api/onboarding/claims/${staged.claimIntentId}`, { method: "POST", body: claimBody(staged) });
   assert.equal(claimed.response.status, 200, JSON.stringify(claimed.payload));
   const path = `/api/workspaces/${workspaceId}/manuals/${claimed.payload.manualId}`;
@@ -532,27 +532,140 @@ test("PATCHの一括snapshotでtitle/description/追加・削除・並べ替え�
   assert.equal(count("manual_steps", " WHERE deleted_at IS NOT NULL"), 1);
 });
 
+test("new claims stop before staging if the account changes after workspace confirmation", async () => {
+  const { workspaceId: confirmed, actorId } = await bootstrap();
+  const other = "second-claim-owner";
+  const switched = await jsonRequest("/api/onboarding/bootstrap", {
+    method: "POST", subject: other, body: { operationId: "second-workspace-0001" }
+  });
+  assert.equal(switched.response.status, 200);
+  assert.notEqual(switched.payload.workspaceId, confirmed);
+  const post = (subject, body) => jsonRequest("/api/onboarding/claim-intents", { method: "POST", subject, body });
+  const operation = { operationId: OWNER_OPERATION, assetCount: 1 };
+  const legacy = await post(other, operation);
+  assert.equal(one("SELECT count(*) AS n FROM claim_intents WHERE workspace_id = ?", switched.payload.workspaceId).n, 0,
+    "an old tab without explicit confirmation must not create an intent for the new session");
+  assert.equal(legacy.response.status, 400);
+  assert.equal(legacy.payload.code, "CLAIM_WORKSPACE_INVALID");
+  const bound = { ...operation, expectedWorkspaceId: confirmed };
+  const mismatch = await post(other, bound);
+  assert.equal(mismatch.response.status, 403);
+  assert.equal(mismatch.payload.code, "ACCESS_FORBIDDEN");
+  assert.equal(count("claim_intents"), 0);
+  const accepted = await post(OWNER_SUBJECT, bound);
+  assert.equal(accepted.response.status, 201);
+  const intent = one("SELECT actor_application_id, workspace_id FROM claim_intents WHERE id = ?", accepted.payload.claimIntentId);
+  assert.equal(intent.actor_application_id, actorId);
+  assert.equal(intent.workspace_id, confirmed);
+  assert.equal((await post(other, bound)).response.status, 403);
+  const changed = await post(OWNER_SUBJECT, { ...bound, expectedWorkspaceId: switched.payload.workspaceId });
+  assert.equal(changed.response.status, 403);
+  assert.equal(changed.payload.claimIntentId, undefined);
+  assert.deepEqual((await post(OWNER_SUBJECT, bound)).payload, accepted.payload);
+  const finalize = await request(`/api/onboarding/claims/${accepted.payload.claimIntentId}`, {
+    method: "POST", subject: other, body: { operationId: OWNER_OPERATION, manual: {}, assets: [] }
+  });
+  const image = await request(`/api/onboarding/claim-intents/${accepted.payload.claimIntentId}/assets/0`, {
+    method: "PUT", subject: other, body: ONE_PIXEL_PNG, headers: {
+      "content-type": "image/png", "content-length": String(ONE_PIXEL_PNG.length),
+      "x-claim-operation-id": OWNER_OPERATION, "x-asset-sha256": await digest(ONE_PIXEL_PNG),
+      "x-asset-byte-length": String(ONE_PIXEL_PNG.length)
+    }
+  });
+  for (const input of [image, finalize]) {
+    const response = await handleCloudManualRoute(input, env);
+    assert.equal(response.status, 404);
+    assert.equal((await response.json()).code, "CLAIM_INTENT_NOT_FOUND");
+    assert.equal(input.bodyUsed, false, "a different session must be rejected before reading the payload");
+  }
+  assert.equal(count("claim_intents"), 1);
+  assert.equal(count("manuals"), 0);
+  assert.equal(count("claim_assets"), 0);
+  assert.equal(r2.putCount, 0);
+});
+
+test("new claims require a strict workspace UUID and the active personal creator, not any owner", async () => {
+  const { workspaceId } = await bootstrap();
+  const post = (expectedWorkspaceId, subject = OWNER_SUBJECT) => jsonRequest("/api/onboarding/claim-intents", {
+    method: "POST", subject, body: { operationId: "pin-new-claim-workspace", assetCount: 0, expectedWorkspaceId }
+  });
+  for (const invalid of [undefined, null, "", "bad", " " + workspaceId, [workspaceId], { workspaceId }, 1]) {
+    const denied = await post(invalid);
+    assert.equal(denied.response.status, 400);
+    assert.equal(denied.payload.code, "CLAIM_WORKSPACE_INVALID");
+  }
+  const team = await jsonRequest("/api/workspaces", { method: "POST", body: { name: "合成チーム", slug: "pin-team" } });
+  assert.equal(team.response.status, 201);
+  addEditorMember(workspaceId, "secondary-claim-owner", "owner");
+  addEditorMember(workspaceId, "secondary-claim-editor");
+  for (const [expected, subject] of [[team.payload.workspaceId], [crypto.randomUUID()],
+    [workspaceId, "secondary-claim-owner"], [workspaceId, "secondary-claim-editor"]]) {
+    const denied = await post(expected, subject);
+    assert.equal(denied.response.status, 403);
+    assert.equal(denied.payload.code, "ACCESS_FORBIDDEN");
+  }
+  assert.equal(count("claim_intents"), 0);
+  assert.equal(r2.putCount, 0);
+  const created = await post(workspaceId.toUpperCase());
+  assert.equal(created.response.status, 201);
+  assert.deepEqual((await post(workspaceId)).payload, created.payload);
+  assert.equal(count("claim_intents"), 1);
+});
+
+test("a competing claim insert checks the resolved workspace before returning the winning intent", async () => {
+  const { workspaceId, actorId } = await bootstrap();
+  const repository = new CloudManualRepository(d1);
+  const create = () => repository.createClaimIntent(actorId, "pin-claim-race-0001", 0, NOW, 900_000, workspaceId);
+  const intent = await create();
+  let reads = 0;
+  // The first lookup misses. SQLite then enforces the existing unique key.
+  repository.getClaimIntentByOperation = async () => ++reads === 1 ? null : { ...intent, workspaceId: crypto.randomUUID() };
+  await assert.rejects(create(), (error) => error.code === "forbidden");
+  assert.equal(reads, 2);
+  assert.equal(count("claim_intents"), 1);
+});
+
+test("a pre-editor D1 schema never falls back to unpinned claim creation", async () => {
+  const legacy = new DatabaseSync(":memory:");
+  try {
+    for (const name of migrationNames.slice(0, 4)) legacy.exec(await readFile(new URL(`../migrations/${name}`, import.meta.url), "utf8"));
+    env.DB = new LocalD1(legacy);
+    const boot = await jsonRequest("/api/onboarding/bootstrap", { method: "POST", body: { operationId: OWNER_OPERATION } });
+    assert.equal(boot.response.status, 200);
+    const result = await jsonRequest("/api/onboarding/claim-intents", {
+      method: "POST", body: { operationId: OWNER_OPERATION, assetCount: 0, expectedWorkspaceId: boot.payload.workspaceId }
+    });
+    assert.equal(result.response.status, 503);
+    assert.equal(result.payload.code, "D1_UNAVAILABLE");
+    assert.equal(legacy.prepare("SELECT count(*) AS n FROM claim_intents").get().n, 0);
+    assert.equal(r2.putCount, 0);
+  } finally {
+    env.DB = d1;
+    legacy.close();
+  }
+});
+
 test("同一operationのintent重複は同じintentを返し、assetCount変更は拒否する", async () => {
-  await bootstrap();
-  const first = await jsonRequest("/api/onboarding/claim-intents", { method: "POST", body: { operationId: "same-operation-00001", assetCount: 0 } });
+  const { workspaceId } = await bootstrap();
+  const first = await jsonRequest("/api/onboarding/claim-intents", { method: "POST", body: { expectedWorkspaceId: workspaceId, operationId: "same-operation-00001", assetCount: 0 } });
   assert.equal(first.response.status, 201);
   const concurrent = await Promise.all([
-    jsonRequest("/api/onboarding/claim-intents", { method: "POST", body: { operationId: "same-operation-race01", assetCount: 0 } }),
-    jsonRequest("/api/onboarding/claim-intents", { method: "POST", body: { operationId: "same-operation-race01", assetCount: 0 } })
+    jsonRequest("/api/onboarding/claim-intents", { method: "POST", body: { expectedWorkspaceId: workspaceId, operationId: "same-operation-race01", assetCount: 0 } }),
+    jsonRequest("/api/onboarding/claim-intents", { method: "POST", body: { expectedWorkspaceId: workspaceId, operationId: "same-operation-race01", assetCount: 0 } })
   ]);
   assert.deepEqual(concurrent.map((result) => result.response.status), [201, 201]);
   assert.equal(concurrent[0].payload.claimIntentId, concurrent[1].payload.claimIntentId);
-  const replay = await jsonRequest("/api/onboarding/claim-intents", { method: "POST", body: { operationId: "same-operation-00001", assetCount: 0 } });
+  const replay = await jsonRequest("/api/onboarding/claim-intents", { method: "POST", body: { expectedWorkspaceId: workspaceId, operationId: "same-operation-00001", assetCount: 0 } });
   assert.equal(replay.response.status, 201);
   assert.equal(replay.payload.claimIntentId, first.payload.claimIntentId);
-  const conflict = await jsonRequest("/api/onboarding/claim-intents", { method: "POST", body: { operationId: "same-operation-00001", assetCount: 1 } });
+  const conflict = await jsonRequest("/api/onboarding/claim-intents", { method: "POST", body: { expectedWorkspaceId: workspaceId, operationId: "same-operation-00001", assetCount: 1 } });
   assert.equal(conflict.response.status, 409, `${JSON.stringify(conflict.payload)} d1=${d1.lastError?.message ?? "none"}`);
   assert.equal(count("claim_intents"), 2);
 });
 
 test("assetはcontent-length、digest、slot、metadataの不一致で拒否され、R2/D1副作用を作らない", async () => {
-  await bootstrap();
-  const intent = await jsonRequest("/api/onboarding/claim-intents", { method: "POST", body: { operationId: "asset-negative-0001", assetCount: 1 } });
+  const { workspaceId } = await bootstrap();
+  const intent = await jsonRequest("/api/onboarding/claim-intents", { method: "POST", body: { expectedWorkspaceId: workspaceId, operationId: "asset-negative-0001", assetCount: 1 } });
   assert.equal(intent.response.status, 201);
   const bytes = ONE_PIXEL_PNG;
   const sha256 = await digest(bytes);
@@ -573,8 +686,8 @@ test("assetはcontent-length、digest、slot、metadataの不一致で拒否さ�
 });
 
 test("claim finalizeのD1途中失敗は全rollbackし、再送はmanualを重複作成しない", async () => {
-  await bootstrap();
-  const staged = await stageClaim();
+  const { workspaceId } = await bootstrap();
+  const staged = await stageClaim(workspaceId);
   d1.failAt = 1;
   const failed = await jsonRequest(`/api/onboarding/claims/${staged.claimIntentId}`, { method: "POST", body: claimBody(staged) });
   assert.equal(failed.response.status, 503, JSON.stringify(failed.payload));
@@ -596,8 +709,8 @@ test("claim finalizeのD1途中失敗は全rollbackし、再送はmanualを重�
 });
 
 test("R2 put後の応答不達はorphanを残さず、同じslotの再送で一度だけstagedになる", async () => {
-  await bootstrap();
-  const intentResponse = await jsonRequest("/api/onboarding/claim-intents", { method: "POST", body: { operationId: "r2-response-loss-0001", assetCount: 1 } });
+  const { workspaceId } = await bootstrap();
+  const intentResponse = await jsonRequest("/api/onboarding/claim-intents", { method: "POST", body: { expectedWorkspaceId: workspaceId, operationId: "r2-response-loss-0001", assetCount: 1 } });
   assert.equal(intentResponse.response.status, 201);
   const bytes = ONE_PIXEL_PNG;
   r2.failAfterPut = true;
@@ -611,7 +724,7 @@ test("R2 put後の応答不達はorphanを残さず、同じslotの再送で一�
   assert.equal(count("claim_assets"), 1);
   assert.equal(r2.objects.size, 1);
 
-  const unknownIntent = await jsonRequest("/api/onboarding/claim-intents", { method: "POST", body: { operationId: "r2-unknown-result-0001", assetCount: 1 } });
+  const unknownIntent = await jsonRequest("/api/onboarding/claim-intents", { method: "POST", body: { expectedWorkspaceId: workspaceId, operationId: "r2-unknown-result-0001", assetCount: 1 } });
   assert.equal(unknownIntent.response.status, 201);
   r2.failAfterPut = true;
   r2.failHead = true;
@@ -630,8 +743,8 @@ test("R2 put後の応答不達はorphanを残さず、同じslotの再送で一�
 });
 
 test("同じslotの異なる画像が予約行の競合結果を再利用せず409になる", async () => {
-  await bootstrap();
-  const intent = await jsonRequest("/api/onboarding/claim-intents", { method: "POST", body: { operationId: "asset-reservation-race-01", assetCount: 1 } });
+  const { workspaceId } = await bootstrap();
+  const intent = await jsonRequest("/api/onboarding/claim-intents", { method: "POST", body: { expectedWorkspaceId: workspaceId, operationId: "asset-reservation-race-01", assetCount: 1 } });
   assert.equal(intent.response.status, 201, JSON.stringify(intent.payload));
   const differentBytes = ONE_PIXEL_PNG.slice();
   differentBytes[differentBytes.length - 1] ^= 1;
@@ -658,8 +771,8 @@ test("同じslotの異なる画像が予約行の競合結果を再利用せず4
 });
 
 test("予約行の競合再利用はR2 HEAD結果不明を成功扱いしない", async () => {
-  await bootstrap();
-  const intent = await jsonRequest("/api/onboarding/claim-intents", { method: "POST", body: { operationId: "asset-reservation-head-01", assetCount: 1 } });
+  const { workspaceId } = await bootstrap();
+  const intent = await jsonRequest("/api/onboarding/claim-intents", { method: "POST", body: { expectedWorkspaceId: workspaceId, operationId: "asset-reservation-head-01", assetCount: 1 } });
   assert.equal(intent.response.status, 201, JSON.stringify(intent.payload));
   const reservationRaceD1 = new AssetReservationRaceD1(d1, () => { r2.failHead = true; });
   reservationRaceD1.intentId = intent.payload.claimIntentId;
@@ -684,8 +797,8 @@ test("予約行の競合再利用はR2 HEAD結果不明を成功扱いしない"
 });
 
 test("予約行の競合再利用はR2 HEADの固定metadata不一致を409にする", async () => {
-  await bootstrap();
-  const intent = await jsonRequest("/api/onboarding/claim-intents", { method: "POST", body: { operationId: "asset-reservation-head-02", assetCount: 1 } });
+  const { workspaceId } = await bootstrap();
+  const intent = await jsonRequest("/api/onboarding/claim-intents", { method: "POST", body: { expectedWorkspaceId: workspaceId, operationId: "asset-reservation-head-02", assetCount: 1 } });
   assert.equal(intent.response.status, 201, JSON.stringify(intent.payload));
   const reservationRaceD1 = new AssetReservationRaceD1(d1, () => {
     const object = r2.objects.values().next().value;
@@ -713,8 +826,8 @@ test("予約行の競合再利用はR2 HEADの固定metadata不一致を409に�
 });
 
 test("completed claimの期限切れ後も同一payloadの再送は同じmanualを返し、別payloadは拒否する", async () => {
-  await bootstrap();
-  const staged = await stageClaim({ operationId: "completed-expiry-0001" });
+  const { workspaceId } = await bootstrap();
+  const staged = await stageClaim(workspaceId, { operationId: "completed-expiry-0001" });
   const path = `/api/onboarding/claims/${staged.claimIntentId}`;
   const body = claimBody(staged);
   const first = await jsonRequest(path, { method: "POST", body });
@@ -730,9 +843,9 @@ test("completed claimの期限切れ後も同一payloadの再送は同じmanual�
 });
 
 test("並行slot uploadは合計100MiBを超えず、R2 orphanとD1予約超過を作らない", async () => {
-  await bootstrap();
+  const { workspaceId } = await bootstrap();
   const assetCount = 11;
-  const intent = await jsonRequest("/api/onboarding/claim-intents", { method: "POST", body: { operationId: "parallel-total-limit-01", assetCount } });
+  const intent = await jsonRequest("/api/onboarding/claim-intents", { method: "POST", body: { expectedWorkspaceId: workspaceId, operationId: "parallel-total-limit-01", assetCount } });
   assert.equal(intent.response.status, 201);
   const bytes = new Uint8Array(10 * 1024 * 1024);
   bytes.set(ONE_PIXEL_PNG);
@@ -748,7 +861,7 @@ test("並行slot uploadは合計100MiBを超えず、R2 orphanとD1予約超過�
 
 test("200stepsのclaimと再保存を受け入れ、順序と全stepを維持する", async () => {
   const { workspaceId } = await bootstrap();
-  const staged = await stageClaim({ operationId: "steps-boundary-0001", assetCount: 0 });
+  const staged = await stageClaim(workspaceId, { operationId: "steps-boundary-0001", assetCount: 0 });
   const steps = Array.from({ length: 200 }, (_, index) => ({
     type: index % 2 === 0 ? "action" : "note",
     title: `手順${index}`,
@@ -777,7 +890,7 @@ test("200stepsのclaimと再保存を受け入れ、順序と全stepを維持す
 
 test("100assetsを全slotで参照でき、viewer・他workspace・別manual asset越境は拒否する", async () => {
   const { workspaceId, actorId } = await bootstrap();
-  const stagedIntent = await jsonRequest("/api/onboarding/claim-intents", { method: "POST", body: { operationId: "assets-boundary-0001", assetCount: 100 } });
+  const stagedIntent = await jsonRequest("/api/onboarding/claim-intents", { method: "POST", body: { expectedWorkspaceId: workspaceId, operationId: "assets-boundary-0001", assetCount: 100 } });
   assert.equal(stagedIntent.response.status, 201);
   const uploadResults = await Promise.all(Array.from({ length: 100 }, (_, slot) => uploadIntentAsset(stagedIntent.payload, "assets-boundary-0001", slot, ONE_PIXEL_PNG)));
   assert.equal(uploadResults.filter((result) => result.response.status === 200).length, 100);
@@ -793,7 +906,7 @@ test("100assetsを全slotで参照でき、viewer・他workspace・別manual ass
   assert.equal(detail.payload.steps.length, 100);
   assert.equal(new Set(detail.payload.steps.map((step) => step.assetId)).size, 100);
 
-  const otherStaged = await stageClaim({ operationId: "assets-boundary-other-0001", assetCount: 0 });
+  const otherStaged = await stageClaim(workspaceId, { operationId: "assets-boundary-other-0001", assetCount: 0 });
   const otherClaim = await jsonRequest(`/api/onboarding/claims/${otherStaged.claimIntentId}`, { method: "POST", body: claimBody(otherStaged, { title: "別manual", description: "空", steps: [] }) });
   assert.equal(otherClaim.response.status, 200, JSON.stringify(otherClaim.payload));
   const otherPath = `/api/workspaces/${workspaceId}/manuals/${otherClaim.payload.manualId}`;
@@ -822,29 +935,29 @@ test("100assetsを全slotで参照でき、viewer・他workspace・別manual ass
 });
 
 test("owner限定・same-origin・service token・inactive identityの拒否は副作用0", async () => {
-  await bootstrap();
+  const { workspaceId } = await bootstrap();
   const before = count("claim_intents");
-  const noOrigin = await jsonRequest("/api/onboarding/claim-intents", { method: "POST", origin: null, body: { operationId: "negative-origin-0001", assetCount: 0 } });
+  const noOrigin = await jsonRequest("/api/onboarding/claim-intents", { method: "POST", origin: null, body: { expectedWorkspaceId: workspaceId, operationId: "negative-origin-0001", assetCount: 0 } });
   assert.equal(noOrigin.response.status, 403);
-  const otherOrigin = await jsonRequest("/api/onboarding/claim-intents", { method: "POST", origin: "https://other.example.invalid", body: { operationId: "negative-origin-0002", assetCount: 0 } });
+  const otherOrigin = await jsonRequest("/api/onboarding/claim-intents", { method: "POST", origin: "https://other.example.invalid", body: { expectedWorkspaceId: workspaceId, operationId: "negative-origin-0002", assetCount: 0 } });
   assert.equal(otherOrigin.response.status, 403);
-  const service = await jsonRequest("/api/onboarding/claim-intents", { method: "POST", claims: { sub: "", common_name: "runner.example" }, body: { operationId: "negative-origin-0003", assetCount: 0 } });
+  const service = await jsonRequest("/api/onboarding/claim-intents", { method: "POST", claims: { sub: "", common_name: "runner.example" }, body: { expectedWorkspaceId: workspaceId, operationId: "negative-origin-0003", assetCount: 0 } });
   assert.equal(service.response.status, 403);
-  const unknown = await jsonRequest("/api/onboarding/claim-intents", { method: "POST", subject: "unknown-actor", body: { operationId: "negative-origin-0004", assetCount: 0 } });
+  const unknown = await jsonRequest("/api/onboarding/claim-intents", { method: "POST", subject: "unknown-actor", body: { expectedWorkspaceId: workspaceId, operationId: "negative-origin-0004", assetCount: 0 } });
   assert.equal(unknown.response.status, 403);
   const ownerId = one("SELECT application_id AS id FROM identities WHERE subject = ?", OWNER_SUBJECT).id;
   const backupOwnerId = "backup-owner-application-0000000000000000000000000001";
   database.prepare("INSERT INTO identities(application_id, issuer, subject, status, created_at, updated_at) VALUES (?, ?, ?, 'active', ?, ?)").run(backupOwnerId, ISSUER, "backup-owner", NOW, NOW);
   database.prepare("INSERT INTO workspace_members(workspace_id, application_id, role, status, joined_at, updated_at) SELECT workspace_id, ?, 'owner', 'active', ?, ? FROM workspace_members WHERE application_id = ? AND role = 'owner' LIMIT 1").run(backupOwnerId, NOW, NOW, ownerId);
   database.prepare("UPDATE identities SET status = 'disabled' WHERE application_id = ?").run(ownerId);
-  const inactive = await jsonRequest("/api/onboarding/claim-intents", { method: "POST", body: { operationId: "negative-origin-0005", assetCount: 0 } });
+  const inactive = await jsonRequest("/api/onboarding/claim-intents", { method: "POST", body: { expectedWorkspaceId: workspaceId, operationId: "negative-origin-0005", assetCount: 0 } });
   assert.equal(inactive.response.status, 403);
   assert.equal(count("claim_intents"), before);
 });
 
 test("D1直接mutationはtenant/workspace/manual/asset境界を拒否する", async () => {
   const { workspaceId } = await bootstrap();
-  const staged = await stageClaim();
+  const staged = await stageClaim(workspaceId);
   const claimed = await jsonRequest(`/api/onboarding/claims/${staged.claimIntentId}`, { method: "POST", body: claimBody(staged) });
   assert.equal(claimed.response.status, 200);
   const manual = one("SELECT id, current_draft_revision_id AS revision_id FROM manuals WHERE id = ?", claimed.payload.manualId);
@@ -856,7 +969,7 @@ test("D1直接mutationはtenant/workspace/manual/asset境界を拒否する", as
 
 test("PATCHのCAS miss、archived、batch SQL失敗は変更前snapshotを保つ", async () => {
   const { workspaceId } = await bootstrap();
-  const staged = await stageClaim();
+  const staged = await stageClaim(workspaceId);
   const claimed = await jsonRequest(`/api/onboarding/claims/${staged.claimIntentId}`, { method: "POST", body: claimBody(staged) });
   const path = `/api/workspaces/${workspaceId}/manuals/${claimed.payload.manualId}`;
   const before = (await jsonRequest(path)).payload;
@@ -879,7 +992,7 @@ test("PATCHのCAS miss、archived、batch SQL失敗は変更前snapshotを保つ
 
 test("PATCH batch直前のrole取消はdraft metadataとstep配列へ副作用を残さない", async () => {
   const { workspaceId, actorId } = await bootstrap();
-  const staged = await stageClaim({ operationId: "patch-role-race-0001" });
+  const staged = await stageClaim(workspaceId, { operationId: "patch-role-race-0001" });
   const claimed = await jsonRequest(`/api/onboarding/claims/${staged.claimIntentId}`, { method: "POST", body: claimBody(staged) });
   assert.equal(claimed.response.status, 200);
   const path = `/api/workspaces/${workspaceId}/manuals/${claimed.payload.manualId}`;
@@ -906,7 +1019,7 @@ test("PATCH batch直前のrole取消はdraft metadataとstep配列へ副作用�
 
 test("PATCH batch直前のidentity無効化はmetadataとstep配列へ副作用を残さない", async () => {
   const { workspaceId, actorId } = await bootstrap();
-  const staged = await stageClaim({ operationId: "patch-identity-race-0001" });
+  const staged = await stageClaim(workspaceId, { operationId: "patch-identity-race-0001" });
   const claimed = await jsonRequest(`/api/onboarding/claims/${staged.claimIntentId}`, { method: "POST", body: claimBody(staged) });
   const path = `/api/workspaces/${workspaceId}/manuals/${claimed.payload.manualId}`;
   const before = (await jsonRequest(path)).payload;
@@ -921,7 +1034,7 @@ test("PATCH batch直前のidentity無効化はmetadataとstep配列へ副作用�
 
 test("PATCH batch直前のworkspace停止はmetadataとstep配列へ副作用を残さずclaim statusも隠す", async () => {
   const { workspaceId, actorId } = await bootstrap();
-  const staged = await stageClaim({ operationId: "patch-workspace-race-0001" });
+  const staged = await stageClaim(workspaceId, { operationId: "patch-workspace-race-0001" });
   const claimed = await jsonRequest(`/api/onboarding/claims/${staged.claimIntentId}`, { method: "POST", body: claimBody(staged) });
   const path = `/api/workspaces/${workspaceId}/manuals/${claimed.payload.manualId}`;
   const before = (await jsonRequest(path)).payload;
@@ -963,9 +1076,29 @@ test("/manuals requires an active identity, workspace, and owner membership", as
   assert.equal((await worker.fetch(await request("/manuals"), env, {})).status, 403);
 });
 
+test("a completed claim retry still checks membership after consuming a delayed body", async () => {
+  const { workspaceId, actorId } = await bootstrap();
+  const staged = await stageClaim(workspaceId, { operationId: "revoke-during-replay-001" });
+  const path = `/api/onboarding/claims/${staged.claimIntentId}`;
+  const options = { method: "POST", body: claimBody(staged) };
+  assert.equal((await jsonRequest(path, options)).response.status, 200);
+  addEditorMember(workspaceId, "replay-backup-owner", "owner");
+  const replay = await request(path, options);
+  const getReader = replay.body.getReader.bind(replay.body);
+  replay.body.getReader = () => {
+    database.prepare("DELETE FROM workspace_members WHERE workspace_id = ? AND application_id = ?").run(workspaceId, actorId);
+    return getReader();
+  };
+  const response = await handleCloudManualRoute(replay, env);
+  assert.equal(replay.bodyUsed, true);
+  assert.equal(response.status, 404);
+  assert.equal((await response.json()).code, "CLAIM_INTENT_NOT_FOUND");
+  assert.equal(count("manuals"), 1);
+});
+
 test("claim retries require an active owner membership", async () => {
   const { workspaceId, actorId } = await bootstrap();
-  const staged = await stageClaim({ operationId: "owner-revoke-retry-0001" });
+  const staged = await stageClaim(workspaceId, { operationId: "owner-revoke-retry-0001" });
   assert.equal(staged.staged.response.status, 200, JSON.stringify(staged.staged.payload));
 
   const backupOwnerId = crypto.randomUUID();
@@ -973,6 +1106,11 @@ test("claim retries require an active owner membership", async () => {
   database.prepare("INSERT INTO workspace_members(workspace_id, application_id, role, status, joined_at, updated_at) VALUES (?, ?, 'owner', 'active', ?, ?)").run(workspaceId, backupOwnerId, NOW, NOW);
   database.prepare("DELETE FROM workspace_members WHERE workspace_id = ? AND application_id = ?").run(workspaceId, actorId);
 
+  const retry = await jsonRequest("/api/onboarding/claim-intents", {
+    method: "POST", body: { operationId: staged.operationId, assetCount: staged.assetCount, expectedWorkspaceId: workspaceId }
+  });
+  assert.equal(retry.response.status, 403);
+  assert.equal(retry.payload.claimIntentId, undefined);
   const status = await jsonRequest(`/api/onboarding/claims/${staged.claimIntentId}?operationId=${staged.operationId}`);
   assert.equal(status.response.status, 404);
   const retryUpload = await uploadIntentAsset(staged, staged.operationId, 0, staged.bytes);
@@ -983,7 +1121,7 @@ test("claim retries require an active owner membership", async () => {
 
 async function editorFixture() {
   const { workspaceId, actorId } = await bootstrap();
-  const staged = await stageClaim();
+  const staged = await stageClaim(workspaceId);
   const claimed = await jsonRequest(`/api/onboarding/claims/${staged.claimIntentId}`, { method: "POST", body: claimBody(staged) });
   assert.equal(claimed.response.status, 200, JSON.stringify(claimed.payload));
   const manualId = claimed.payload.manualId;
@@ -1077,8 +1215,17 @@ test("repeat local saves update one existing manual and reconcile response loss 
   assert.equal(fixture.cloudRef.manualId, fixture.manualId);
   const target = { workspaceId: fixture.workspaceId, manualId: fixture.manualId, revisionId: fixture.detail.draft.id, expectedUpdatedAt: fixture.detail.draft.updatedAt };
   const operationId = "same-manual-update-operation-0001";
+  const mismatched = await editorRequest("/api/onboarding/claim-intents", {
+    method: "POST", body: { operationId, assetCount: 1, target, expectedWorkspaceId: crypto.randomUUID() }
+  });
+  assert.equal(mismatched.response.status, 403);
+  assert.equal(mismatched.payload.code, "ACCESS_FORBIDDEN");
   const intent = await editorRequest("/api/onboarding/claim-intents", { method: "POST", body: { operationId, assetCount: 1, target } });
   assert.equal(intent.response.status, 201, JSON.stringify(intent.payload));
+  const pinned = await editorRequest("/api/onboarding/claim-intents", {
+    method: "POST", body: { operationId, assetCount: 1, target, expectedWorkspaceId: target.workspaceId }
+  });
+  assert.deepEqual(pinned.payload, intent.payload);
   assert.equal((await uploadIntentAsset(intent.payload, operationId, 0, ONE_PIXEL_PNG)).response.status, 200);
   const body = claimBody({ operationId, assetCount: 1, sha256: await digest(ONE_PIXEL_PNG) }, { title: "同じ手順書の更新" });
   const concurrent = await Promise.all([editorRequest(`/api/onboarding/claims/${intent.payload.claimIntentId}`, { method: "POST", body }), editorRequest(`/api/onboarding/claims/${intent.payload.claimIntentId}`, { method: "POST", body })]);
@@ -1194,7 +1341,7 @@ test("new editor contracts reject cross-tenant targets and direct storage mutati
 const safeOverlay = (overrides = {}) => ({ id: "shape-1", type: "rectangle", x: .1, y: .2, width: .3, height: .2, color: "#A14EBA", strokeWidth: 3, ...overrides });
 test("claim and PATCH persist editable annotations, preserve omitted old-client layers and bind retries to overlay content", async () => {
   const { workspaceId } = await bootstrap();
-  const staged = await stageClaim();
+  const staged = await stageClaim(workspaceId);
   const body = claimBody(staged);
   body.manual.steps[0].annotations = [safeOverlay()];
   const claimed = await editorRequest(`/api/onboarding/claims/${staged.claimIntentId}`, { method: "POST", body });
@@ -1258,7 +1405,7 @@ async function manualBrandIntent(fixture, operationId, subject = OWNER_SUBJECT) 
 
 test("local branding claims pin an immutable manual snapshot, reconcile logo/finalize retries and never change team defaults", async () => {
   const fixture = await editorFixture();
-  const staged = await stageClaim({ operationId: "manual-local-branding-0001" });
+  const staged = await stageClaim(fixture.workspaceId, { operationId: "manual-local-branding-0001" });
   const upload = () => claimLogo(staged, staged.operationId);
   r2.failPut = true;
   assert.equal((await upload()).response.status, 503);
@@ -1397,7 +1544,7 @@ test("saved edited image A can be restored after B while stale never-attached up
   assert.throws(() => database.prepare("UPDATE manual_edit_assets SET first_attached_at = ? WHERE id = ?").run(NOW, uploadA.payload.assetId), /attachment provenance/);
   database.prepare("UPDATE workspace_members SET role = 'viewer' WHERE application_id = ?").run(editor);
   assert.equal((await editorRequest(`${fixture.path}/draft`, { method: "PATCH", subject: "undo-collaborator", body: patchPayload(fixture.detail, uploadB.payload.assetId) })).response.status, 403);
-  const second = await stageClaim({ operationId: "undo-other-manual-0001" });
+  const second = await stageClaim(fixture.workspaceId, { operationId: "undo-other-manual-0001" });
   const claimed = await editorRequest(`/api/onboarding/claims/${second.claimIntentId}`, { method: "POST", body: claimBody(second) });
   assert.equal(claimed.response.status, 200);
   const otherPath = `/api/workspaces/${fixture.workspaceId}/manuals/${claimed.payload.manualId}`;
@@ -1424,7 +1571,7 @@ test("failed draft saves never establish reusable attachment provenance", async 
 test("authenticated expired status is terminal and fences delayed finalization using an earlier server time", async () => {
   const { workspaceId, actorId } = await bootstrap();
   const operationId = "expiry-terminal-operation-01";
-  const created = await editorRequest("/api/onboarding/claim-intents", { method: "POST", body: { operationId, assetCount: 0 } });
+  const created = await editorRequest("/api/onboarding/claim-intents", { method: "POST", body: { expectedWorkspaceId: workspaceId, operationId, assetCount: 0 } });
   assert.equal(created.response.status, 201);
   const id = created.payload.claimIntentId;
   const repository = new CloudManualRepository(d1);
@@ -1472,7 +1619,7 @@ test("expired update claims fence in-flight old-time CAS and revoked expiry writ
   await assert.rejects(delayed, (error) => error.code === "conflict");
   assert.deepEqual((await editorRequest(fixture.path)).payload, fixture.detail, "terminal expiry protects the current draft from a delayed old write");
   const revokeOperation = "revoked-expiry-operation-01";
-  const second = await editorRequest("/api/onboarding/claim-intents", { method: "POST", body: { operationId: revokeOperation, assetCount: 0 } });
+  const second = await editorRequest("/api/onboarding/claim-intents", { method: "POST", body: { expectedWorkspaceId: fixture.workspaceId, operationId: revokeOperation, assetCount: 0 } });
   assert.equal(second.response.status, 201);
   database.prepare("UPDATE claim_intents SET expires_at = ? WHERE id = ?").run(new Date(Date.now() - 1).toISOString(), second.payload.claimIntentId);
   addEditorMember(fixture.workspaceId, "expiry-race-backup-owner", "owner");
@@ -1586,7 +1733,7 @@ test("sample seed rejects payload changes, methods and public use of the reserve
   }
   assert.equal((await jsonRequest(`/api/workspaces/${workspaceId}/sample-manual`)).response.status, 405);
   const reserved = "sample_manual_v1_" + "a".repeat(64);
-  const claim = await jsonRequest("/api/onboarding/claim-intents", { method: "POST", body: { operationId: reserved, assetCount: 0 } });
+  const claim = await jsonRequest("/api/onboarding/claim-intents", { method: "POST", body: { expectedWorkspaceId: workspaceId, operationId: reserved, assetCount: 0 } });
   assert.equal(claim.response.status, 400);
   assert.equal(claim.payload.code, "OPERATION_ID_INVALID");
   assert.equal(count("claim_intents"), 0);
@@ -1684,7 +1831,7 @@ test("sample provenance and step assets retain the existing D1 immutability and 
   const claim = one("SELECT * FROM claim_intents WHERE manual_id = ?", seeded.payload.manualId);
   assert.throws(() => database.prepare("UPDATE claim_intents SET operation_id = ? WHERE id = ?").run("changed-operation-0001", claim.id), /immutable/);
   assert.throws(() => database.prepare("UPDATE claim_intents SET manual_id = ? WHERE id = ?").run(crypto.randomUUID(), claim.id), /immutable/);
-  const staged = await stageClaim();
+  const staged = await stageClaim(workspaceId);
   const ordinaryBody = claimBody(staged);
   ordinaryBody.manual.title = "備品の貸出を申請する（架空の画面）";
   const ordinary = await jsonRequest(`/api/onboarding/claims/${staged.claimIntentId}`, { method: "POST", body: ordinaryBody });

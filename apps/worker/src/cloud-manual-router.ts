@@ -168,8 +168,8 @@ function operationField(value: unknown): string {
   return value;
 }
 
-function uuid(value: string, code = "RESOURCE_ID_INVALID"): string {
-  if (!UUID_PATTERN.test(value)) throw new CloudManualError(400, code, "識別子を確認してください。");
+function uuid(value: unknown, code = "RESOURCE_ID_INVALID"): string {
+  if (typeof value !== "string" || !UUID_PATTERN.test(value)) throw new CloudManualError(400, code, "識別子を確認してください。");
   return value.toLowerCase();
 }
 
@@ -277,7 +277,7 @@ function intentFingerprint(payload: { operationId: string; title: string; descri
 async function claimIntentRoute(request: Request, env: CloudManualEnv): Promise<Response> {
   const { actorId, repository } = await auth(request, env);
   const body = await readJson(request);
-  exactKeys(body, ["operationId", "assetCount", "target"]);
+  exactKeys(body, ["operationId", "assetCount", "target", "expectedWorkspaceId"]);
   const operationId = operationField(body.operationId);
   if (!Number.isInteger(body.assetCount) || Number(body.assetCount) < 0 || Number(body.assetCount) > MAX_ASSETS) throw new CloudManualError(400, "ASSET_COUNT_INVALID", "画像件数を確認してください。");
   let target: ClaimUpdateTarget | null = null;
@@ -286,9 +286,13 @@ async function claimIntentRoute(request: Request, env: CloudManualEnv): Promise<
     const row = body.target as Record<string, unknown>;
     exactKeys(row, ["workspaceId", "manualId", "revisionId", "expectedUpdatedAt"]);
     if (typeof row.expectedUpdatedAt !== "string" || Number.isNaN(Date.parse(row.expectedUpdatedAt))) throw new CloudManualError(400, "CLAIM_TARGET_INVALID", "保存先の版を確認してください。");
-    target = { workspaceId: uuid(String(row.workspaceId)), manualId: uuid(String(row.manualId)), revisionId: uuid(String(row.revisionId)), expectedUpdatedAt: row.expectedUpdatedAt };
+    target = { workspaceId: uuid(row.workspaceId), manualId: uuid(String(row.manualId)), revisionId: uuid(String(row.revisionId)), expectedUpdatedAt: row.expectedUpdatedAt };
   }
-  const result = await repository.createClaimIntent(actorId, operationId, Number(body.assetCount), new Date().toISOString(), CLAIM_INTENT_TTL_MS, target);
+  // Updates already identify their destination. A new claim must carry the
+  // workspace shown at confirmation, even if the browser session has changed.
+  const expectedWorkspaceId = target && body.expectedWorkspaceId === undefined
+    ? target.workspaceId : uuid(body.expectedWorkspaceId, "CLAIM_WORKSPACE_INVALID");
+  const result = await repository.createClaimIntent(actorId, operationId, Number(body.assetCount), new Date().toISOString(), CLAIM_INTENT_TTL_MS, expectedWorkspaceId, target);
   return json({ claimIntentId: result.id, expiresAt: result.expiresAt }, 201);
 }
 
@@ -456,6 +460,13 @@ function parseClaimBranding(value: unknown): { themeColor: string; logoId: strin
 
 async function finalizeRoute(request: Request, env: CloudManualEnv, claimIntentId: string): Promise<Response> {
   const { actorId, repository } = await auth(request, env);
+  const id = uuid(claimIntentId, "CLAIM_INTENT_ID_INVALID");
+  const authorizedIntent = async () => {
+    const intent = await repository.getClaimIntent(actorId, id);
+    if (!intent) throw new CloudManualError(404, "CLAIM_INTENT_NOT_FOUND", "保存操作が見つかりません。");
+    return intent;
+  };
+  await authorizedIntent();
   const body = await readJson(request);
   exactKeys(body, ["operationId", "manual", "assets"]);
   const operationId = operationField(body.operationId);
@@ -467,9 +478,9 @@ async function finalizeRoute(request: Request, env: CloudManualEnv, claimIntentI
   const description = textField(manual.description, 10000, "MANUAL_DESCRIPTION_INVALID", false);
   const steps = boundedSteps(parseSteps(manual.steps));
   const assets = parseAssets(body.assets);
-  const id = uuid(claimIntentId, "CLAIM_INTENT_ID_INVALID");
-  const intent = await repository.getClaimIntent(actorId, id);
-  if (!intent) throw new CloudManualError(404, "CLAIM_INTENT_NOT_FOUND", "保存操作が見つかりません。");
+  // The upload can outlive a membership. Even an idempotent completed
+  // response must not disclose a manual reference after access was revoked.
+  const intent = await authorizedIntent();
   if (intent.operationId !== operationId) throw new CloudManualError(409, "CLAIM_OPERATION_CONFLICT", "保存操作が一致しません。");
   return finalizeIntent(env, actorId, repository, intent, title, description, steps, assets, branding);
 }
@@ -551,7 +562,7 @@ async function sampleManualRoute(request: Request, env: CloudManualEnv, workspac
   if (!intent || intent.status !== "pending") {
     // Each archived/expired predecessor gives exactly one next operation, including concurrent retries.
     const operationId = SAMPLE_OPERATION_PREFIX + await digest(new TextEncoder().encode(`${workspaceId}:${intent?.id ?? "initial"}`));
-    intent = await repository.createClaimIntent(actorId, operationId, 3, new Date().toISOString(), CLAIM_INTENT_TTL_MS);
+    intent = await repository.createClaimIntent(actorId, operationId, 3, new Date().toISOString(), CLAIM_INTENT_TTL_MS, workspaceId);
   }
   if (intent.workspaceId !== workspaceId || intent.target) throw new D1RepositoryError("forbidden");
   if (intent.status === "completed" && intent.manualId) return json({ status: "alreadySeeded", manualId: intent.manualId });

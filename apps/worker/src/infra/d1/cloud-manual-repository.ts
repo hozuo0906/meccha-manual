@@ -155,6 +155,10 @@ interface ManualDetailRow {
 }
 
 const ACTIVE_ROLES = "('owner','admin','editor','viewer')";
+const CLAIM_ACCESS_SQL = `(
+  (c.target_manual_id IS NULL AND w.workspace_kind = 'personal' AND w.created_by = c.actor_application_id AND wm.role = 'owner')
+  OR (c.target_manual_id IS NOT NULL AND wm.role IN ('owner','admin','editor'))
+)`;
 // Reserved for server-created sample claims; public claim operations reject this prefix.
 export const SAMPLE_OPERATION_PREFIX = "sample_manual_v1_";
 const SAMPLE_PROVENANCE_SQL = `EXISTS (SELECT 1 FROM claim_intents sample
@@ -232,18 +236,22 @@ export class CloudManualRepository {
     }
   }
 
-  async createClaimIntent(actorId: string, operationId: string, assetCount: number, now: string, ttlMs: number, target: ClaimUpdateTarget | null = null): Promise<ClaimIntentRecord> {
-    if (!/^[A-Za-z0-9_-]{16,128}$/u.test(operationId) || !Number.isInteger(assetCount) || assetCount < 0 || assetCount > 100) {
+  async createClaimIntent(actorId: string, operationId: string, assetCount: number, now: string, ttlMs: number, expectedWorkspaceId: string, target: ClaimUpdateTarget | null = null): Promise<ClaimIntentRecord> {
+    if (!/^[A-Za-z0-9_-]{16,128}$/u.test(operationId) || !Number.isInteger(assetCount) || assetCount < 0 || assetCount > 100 ||
+        typeof expectedWorkspaceId !== "string" || !expectedWorkspaceId) {
       throw new D1RepositoryError("invalid_input");
     }
+    if (target && target.workspaceId !== expectedWorkspaceId) throw new D1RepositoryError("forbidden");
+    const checked = (intent: ClaimIntentRecord) => {
+      if (intent.actorId !== actorId || intent.workspaceId !== expectedWorkspaceId) throw new D1RepositoryError("forbidden");
+      if (intent.operationId !== operationId || intent.assetCount !== assetCount || JSON.stringify(intent.target) !== JSON.stringify(target)) throw new D1RepositoryError("conflict");
+      return intent;
+    };
     const id = crypto.randomUUID();
     const expiresAt = new Date(Date.parse(now) + ttlMs).toISOString();
     try {
       const existing = await this.getClaimIntentByOperation(actorId, operationId);
-      if (existing) {
-        if (existing.assetCount !== assetCount || JSON.stringify(existing.target) !== JSON.stringify(target)) throw new D1RepositoryError("conflict");
-        return existing;
-      }
+      if (existing) return checked(existing);
       if (target) {
         const detail = await this.getManual(actorId, target.workspaceId, target.manualId);
         if (!detail?.canEdit) throw new D1RepositoryError("forbidden");
@@ -253,28 +261,26 @@ export class CloudManualRepository {
           .bind(id, actorId, target.workspaceId, operationId, assetCount, expiresAt, now, target.manualId, target.revisionId, target.expectedUpdatedAt).run();
         const row = await this.getClaimIntent(actorId, id);
         if (!row) throw new D1RepositoryError("unavailable");
-        return row;
+        return checked(row);
       }
       const result = await this.db.prepare(`
         INSERT INTO claim_intents (id, actor_application_id, workspace_id, operation_id, asset_count, expires_at, status, created_at, updated_at)
         SELECT ?1, ?2, w.id, ?3, ?4, ?5, 'pending', ?6, ?6
           FROM workspaces w
           JOIN workspace_members m ON m.workspace_id = w.id AND m.application_id = ?2
-         WHERE w.created_by = ?2 AND w.workspace_kind = 'personal'
+          JOIN identities i ON i.application_id = m.application_id AND i.status = 'active'
+         WHERE w.id = ?7 AND w.created_by = ?2 AND w.workspace_kind = 'personal'
            AND w.status = 'active' AND m.status = 'active' AND m.role = 'owner'
-         LIMIT 1`).bind(id, actorId, operationId, assetCount, expiresAt, now).run();
+         LIMIT 1`).bind(id, actorId, operationId, assetCount, expiresAt, now, expectedWorkspaceId).run();
       if (changed(result) !== 1) throw new D1RepositoryError("forbidden");
       const row = await this.getClaimIntent(actorId, id);
       if (!row) throw new D1RepositoryError("unavailable");
-      return row;
+      return checked(row);
     } catch (error) {
       const mapped = repositoryError(error);
       if (mapped.code === "conflict") {
         const raced = await this.getClaimIntentByOperation(actorId, operationId);
-        if (raced) {
-          if (raced.assetCount !== assetCount || JSON.stringify(raced.target) !== JSON.stringify(target)) throw mapped;
-          return raced;
-        }
+        if (raced) return checked(raced);
       }
       throw mapped;
     }
@@ -285,7 +291,7 @@ export class CloudManualRepository {
       const row = await this.db.prepare(`SELECT c.id, c.actor_application_id, c.workspace_id, c.operation_id, c.asset_count, c.expires_at, c.status, c.request_fingerprint, c.manual_id, c.target_manual_id, c.target_revision_id, c.expected_updated_at, c.completed_revision_id, c.completed_updated_at, c.completed_content_version
         FROM claim_intents c JOIN identities i ON i.application_id = c.actor_application_id JOIN workspaces w ON w.id = c.workspace_id
         JOIN workspace_members wm ON wm.workspace_id = c.workspace_id AND wm.application_id = c.actor_application_id
-        WHERE c.id = ?1 AND c.actor_application_id = ?2 AND i.status = 'active' AND w.status = 'active' AND wm.status = 'active' AND (wm.role = 'owner' OR (c.target_manual_id IS NOT NULL AND wm.role IN ('admin','editor'))) LIMIT 1`).bind(claimIntentId, actorId).first<ClaimIntentRow>();
+        WHERE c.id = ?1 AND c.actor_application_id = ?2 AND i.status = 'active' AND w.status = 'active' AND wm.status = 'active' AND ${CLAIM_ACCESS_SQL} LIMIT 1`).bind(claimIntentId, actorId).first<ClaimIntentRow>();
       return row ? mapClaimIntent(row) : null;
     } catch (error) {
       throw repositoryError(error);
@@ -297,7 +303,7 @@ export class CloudManualRepository {
       const row = await this.db.prepare(`SELECT c.id, c.actor_application_id, c.workspace_id, c.operation_id, c.asset_count, c.expires_at, c.status, c.request_fingerprint, c.manual_id, c.target_manual_id, c.target_revision_id, c.expected_updated_at, c.completed_revision_id, c.completed_updated_at, c.completed_content_version
         FROM claim_intents c JOIN identities i ON i.application_id = c.actor_application_id JOIN workspaces w ON w.id = c.workspace_id
         JOIN workspace_members wm ON wm.workspace_id = c.workspace_id AND wm.application_id = c.actor_application_id
-        WHERE c.actor_application_id = ?1 AND c.operation_id = ?2 AND i.status = 'active' AND w.status = 'active' AND wm.status = 'active' AND (wm.role = 'owner' OR (c.target_manual_id IS NOT NULL AND wm.role IN ('admin','editor'))) LIMIT 1`).bind(actorId, operationId).first<ClaimIntentRow>();
+        WHERE c.actor_application_id = ?1 AND c.operation_id = ?2 AND i.status = 'active' AND w.status = 'active' AND wm.status = 'active' AND ${CLAIM_ACCESS_SQL} LIMIT 1`).bind(actorId, operationId).first<ClaimIntentRow>();
       return row ? mapClaimIntent(row) : null;
     } catch (error) {
       throw repositoryError(error);
