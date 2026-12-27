@@ -1,4 +1,4 @@
-export const APP_ASSET_VERSION = "sha256-e023b3435ca27760";
+export const APP_ASSET_VERSION = "sha256-90ef96feace2f78d";
 
 export const APP_HTML = `<!doctype html>
 <html lang="ja">
@@ -18,6 +18,41 @@ export const APP_HTML = `<!doctype html>
     </section>
     </div>
   </main>
+  <dialog id="recording-guide" aria-labelledby="recording-guide-title" closedby="any">
+    <header>
+      <h2 id="recording-guide-title">操作を記録するには</h2>
+      <form method="dialog">
+        <button type="submit" aria-label="閉じる" autofocus>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </form>
+    </header>
+    <div class="recording-guide-body" role="region" aria-label="記録の手順" tabindex="0">
+      <p>パソコン版の Brave または Chrome で、ログインせずに記録できます。</p>
+      <ol>
+        <li>
+          <h3>拡張機能を読み込む <small>初回のみ</small></h3>
+          <p>現在は限定配布です。ZIPで受け取った場合は展開し、新しいタブのアドレス欄に次のいずれかを入力します。</p>
+          <dl>
+            <dt>Brave</dt><dd><code>brave://extensions</code></dd>
+            <dt>Chrome</dt><dd><code>chrome://extensions</code></dd>
+          </dl>
+          <p>「デベロッパー モード」をオンにし、「パッケージ化されていない拡張機能を読み込む」で <code>manifest.json</code> が入ったフォルダを選びます。</p>
+          <p>Braveでは、デベロッパー モードをオフにすると限定配布版が無効になる場合があります。専用のプロフィールでの利用をおすすめします。</p>
+        </li>
+        <li>
+          <h3>記録したいページを開く</h3>
+          <p>拡張機能の管理画面や空の新しいタブでは記録できません。作業するサイトに移動します。</p>
+          <p>ツールバーの「拡張機能」から「めっちゃマニュアル」を開き、画面の種類を選びます。<strong>「記録を開始」</strong>を押したタブだけを記録します。</p>
+        </li>
+        <li>
+          <h3>下書きを編集する</h3>
+          <p>操作後に<strong>「終了して編集」</strong>を押すと、端末に保存した下書きが開きます。<br>画像は未加工です。個人情報や機密情報は黒塗りや置換で隠してください。</p>
+        </li>
+      </ol>
+      <p class="recording-guide-note">クラウドへの保存・共有・書き出しには、ログインが必要です。</p>
+    </div>
+  </dialog>
   <script src="/assets/app.js?v=${APP_ASSET_VERSION}" defer></script>
 </body>
 </html>`;
@@ -147,24 +182,104 @@ button:disabled {
 .login-screen {
   min-height: 100vh;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(360px, 440px);
+  grid-template-columns: minmax(0, 1.2fr) minmax(360px, 1fr);
+  overflow-wrap: anywhere;
 }
 
 .login-intro {
   display: grid;
-  align-content: center;
-  gap: 24px;
-  padding: 56px;
-  background:
-    linear-gradient(115deg, rgba(15, 118, 110, 0.9), rgba(37, 99, 235, 0.82)),
-    repeating-linear-gradient(0deg, rgba(255,255,255,0.16) 0 1px, transparent 1px 32px),
-    repeating-linear-gradient(90deg, rgba(255,255,255,0.14) 0 1px, transparent 1px 32px);
-  color: #fff;
+  place-content: center;
+  padding: clamp(32px, 5vw, 80px);
+  background: linear-gradient(145deg, #edf9f4, #edf7fa);
+  border-right: 1px solid var(--border);
+  color: #202124;
 }
 
-.login-copy {
-  max-width: 650px;
+.login-copy { max-width: 510px; }
+.login-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 40px; }
+.login-brand .logo-mark { width: 40px; height: 40px; flex: none; margin: 0; background: #08645f; }
+.login-brand .logo-mark span { font-size: 23px; }
+.login-brand h1 { margin: 0; font-size: 1.25rem; line-height: 1.5; letter-spacing: -.025em; }
+.login-intro-title {
+  margin-bottom: 18px;
+  font-size: clamp(1.875rem, 3.35vw, 3rem);
+  font-weight: 750;
+  line-height: 1.4;
+  letter-spacing: -.045em;
 }
+.login-intro-hint { margin-bottom: 26px; color: #435857; line-height: 1.8; }
+.guest-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px; }
+.guest-actions a { display: inline-flex; align-items: center; min-height: 44px; color: #08645f; font-weight: 600; text-underline-offset: 4px; }
+.guest-actions .recording-help { padding: 12px 16px; min-height: 48px; background: #08645f; line-height: 1.5; }
+.guest-actions .recording-help:hover { background: #064e4a; }
+.recording-help svg, #recording-guide header svg {
+  width: 20px; height: 20px; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+}
+.recording-help svg:last-child { width: 16px; margin-left: auto; }
+.nav .recording-help { color: #fff; }
+.nav .recording-help:hover { background: rgb(255 255 255 / 12%); }
+
+/* Native dialog keeps the current form or manual and keyboard focus intact. */
+html:has(#recording-guide[open]) { overflow: hidden; }
+#recording-guide {
+  width: min(580px, 100% - 24px);
+  max-width: none;
+  max-height: calc(100dvh - 24px);
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  overflow: hidden;
+  color: #202124;
+  background: #fff;
+  box-shadow: 0 18px 60px #14282826;
+  overflow-wrap: anywhere;
+}
+#recording-guide[open] { display: flex; flex-direction: column; }
+#recording-guide::backdrop { background: rgb(18 35 38 / 44%); }
+#recording-guide header {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  padding: 14px 18px 14px 28px; border-bottom: 1px solid var(--border);
+}
+#recording-guide h2 { margin: 0; font-size: 1.375rem; line-height: 1.4; }
+#recording-guide header button {
+  display: grid; place-items: center; width: 44px; height: 44px;
+  color: var(--muted); border-radius: 9px; background: #fff;
+}
+#recording-guide header button:hover { color: var(--text); background: #edf5f3; }
+.recording-guide-body {
+  overflow: auto; overscroll-behavior: contain; padding: 20px 28px 28px;
+  color: #425453; font-size: .9375rem; line-height: 1.75;
+}
+.recording-guide-body:focus-visible { outline: 3px solid #1d4ed8; outline-offset: -3px; box-shadow: none; }
+.recording-guide-body p, .recording-guide-body dd { margin: 0; }
+.recording-guide-body ol { display: grid; gap: 20px; padding: 0; list-style: none; margin: 20px 0; counter-reset: guide-step; }
+.recording-guide-body li { position: relative; padding-left: 40px; counter-increment: guide-step; }
+.recording-guide-body li::before {
+  content: counter(guide-step); display: grid; place-items: center; position: absolute; left: 0;
+  width: 28px; height: 28px; border-radius: 50%; color: #08645f; background: #e3f5ed; font-weight: 750;
+}
+.recording-guide-body h3 { margin: 0 0 5px; color: #202124; font-size: 1.0625rem; line-height: 1.65; }
+.recording-guide-body small {
+  display: inline-block; margin-left: 2px; padding: 1px 6px; border-radius: 5px;
+  color: #08645f; background: #e3f5ed; vertical-align: 2px; font-size: .75rem;
+}
+.recording-guide-body dl {
+  display: grid; grid-template-columns: auto 1fr; align-items: center;
+  gap: 4px 18px; padding: 10px 14px; margin: 10px 0; border-radius: 9px;
+  background: #f4f7f8; color: #253a3a; font-size: .875rem;
+}
+.recording-guide-body dt { font-weight: 650; }
+.recording-guide-body code { user-select: all; font-family: ui-monospace, Consolas, monospace; }
+.recording-guide-body strong { color: #08645f; }
+.recording-guide-note { border-top: 1px solid var(--border); padding-top: 16px; font-size: .875rem; }
+
+@media (prefers-reduced-motion: no-preference) {
+  #recording-guide[open] { animation: guide-open .16s ease-out; }
+  .recording-help svg:last-child { transition: transform .16s ease; }
+  .recording-help:hover svg:last-child { transform: translateX(2px); }
+}
+@keyframes guide-open { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 
 .eyebrow {
   margin: 0 0 12px;
@@ -187,18 +302,12 @@ h1 {
   letter-spacing: 0;
 }
 
-.login-copy p:last-child {
-  margin-bottom: 0;
-  max-width: 52ch;
-  color: rgba(255, 255, 255, 0.86);
-  font-size: 18px;
-  line-height: 1.8;
-}
-
 .login-panel {
   display: grid;
+  justify-content: center;
   align-content: center;
-  padding: 42px;
+  grid-template-columns: minmax(0, 360px);
+  padding: clamp(28px, 4vw, 52px);
   background: var(--surface);
 }
 
@@ -923,8 +1032,13 @@ a.nav-item:hover {
   }
 
   .login-intro {
-    min-height: 34vh;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
   }
+  .login-screen { background: #fff; grid-template-rows: auto 1fr; }
+  .login-brand { margin-bottom: 20px; }
+  .login-intro-hint { margin-bottom: 16px; }
+  .login-panel { align-content: start; }
 
   .sidebar {
     min-height: auto;
@@ -957,6 +1071,22 @@ a.nav-item:hover {
   .nav {
     grid-template-columns: 1fr;
   }
+
+  .login-brand { gap: 9px; margin-bottom: 16px; }
+  .login-brand .logo-mark { width: 34px; height: 34px; }
+  .login-brand h1 { font-size: 1.0625rem; }
+  .login-intro-title { margin-bottom: 10px; font-size: clamp(1.5rem, 7.2vw, 1.875rem); }
+  .login-intro-hint { font-size: .875rem; }
+  .guest-actions { gap: 4px 14px; }
+  .guest-actions .recording-help, .guest-actions a { width: 100%; justify-content: center; }
+  .guest-actions .recording-help svg:last-child { margin-left: 0; }
+  #recording-guide header { padding: 8px 10px 8px 16px; }
+  #recording-guide h2 { font-size: 1.125rem; }
+  .recording-guide-body { padding: 14px 16px 20px; font-size: .875rem; }
+  .recording-guide-body li { padding-left: 0; }
+  .recording-guide-body h3 { font-size: 1rem; padding-left: 34px; }
+  .recording-guide-body li::before { width: 25px; height: 25px; }
+  .recording-guide-body dl { padding: 8px 10px; gap: 4px 10px; }
 
   .topbar,
   .section-header {
@@ -992,14 +1122,17 @@ a.nav-item:hover {
 @media (forced-colors: active) {
   .logo-mark,
   .badge,
+  .recording-guide-body li::before,
+  #recording-guide header button,
+  .recording-help,
   .nav-item.active {
     border: 1px solid CanvasText;
   }
 }
 /* Shared product identity: calm surfaces and predictable, readable controls. */
 :root{--bg:#f4f7f8;--surface-strong:#eef4f5;--border:#d7e2e5;--text:#183039;--muted:#526671;--primary:#087f7a;--primary-strong:#075e5b;--shadow:0 8px 28px #1830390c}
-.logo-mark{background:#087f7a;box-shadow:none;border-radius:10px}.logo-mark::after{display:none}.login-intro{background:#eef6f6;color:#183039;border-right:1px solid #d7e2e5}.login-copy .eyebrow{color:#087f7a;font-size:14px;letter-spacing:.035em}.login-copy h1{font-size:clamp(32px,4vw,48px);line-height:1.45;letter-spacing:-.035em}.login-copy p:last-child{color:#526671;font-size:17px}.login-panel{padding:clamp(28px,4vw,52px)}.panel-heading h2{font-size:26px;line-height:1.5;letter-spacing:-.025em}.primary-button,.secondary-button{border-radius:8px}.boot{line-height:1.75;padding:32px 24px;min-width:0}.boot>*{min-width:0}.boot>.primary-button{width:100%;max-width:320px;justify-self:center}.boot h1{font-size:clamp(26px,4vw,34px);line-height:1.45}.boot p{max-width:52ch}.topbar h1{letter-spacing:-.025em}.member-actions button,.member-header-actions button{min-height:44px}
-@media(max-width:760px){.login-intro{padding:32px 24px;border-right:0;border-bottom:1px solid #d7e2e5}.login-copy h1{font-size:30px}.login-copy p:last-child{font-size:16px}.login-panel{padding:28px 24px}.login-copy .logo-mark{width:44px;height:44px;margin-bottom:16px}}
+.logo-mark{background:#087f7a;box-shadow:none;border-radius:10px}.logo-mark::after{display:none}.panel-heading h2{font-size:26px;line-height:1.5;letter-spacing:-.025em}.primary-button,.secondary-button{border-radius:8px}.boot{line-height:1.75;padding:32px 24px;min-width:0}.boot>*{min-width:0}.boot>.primary-button{width:100%;max-width:320px;justify-self:center}.boot h1{font-size:clamp(26px,4vw,34px);line-height:1.45}.boot p{max-width:52ch}.topbar h1{letter-spacing:-.025em}.member-actions button,.member-header-actions button{min-height:44px}
+
 
 @media(max-width:900px){.sidebar{gap:12px;padding:16px}.sidebar .brand .logo-mark{width:32px;height:32px}.sidebar .brand{font-size:14px;gap:10px}.sidebar .brand .logo-mark span{font-size:19px}.sidebar .nav{grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}.sidebar .nav-item{font-size:13px;min-height:44px;padding:0 8px}.sidebar .user-box{display:flex;align-items:center;gap:12px;font-size:12px}.sidebar .user-box>span{flex:1;min-width:0}.sidebar .user-box>button{flex:none;min-height:44px;padding:8px 12px;font-size:12px}}
 
@@ -1007,6 +1140,24 @@ a.nav-item:hover {
 
 export const APP_JS = `
 const app = document.getElementById("app");
+const recordingGuide = document.getElementById("recording-guide");
+
+function recordingGuideButton(inNavigation = false) {
+  const className = inNavigation ? "nav-item nav-button recording-help" : "primary-button recording-help";
+  return '<button type="button" class="' + className + '" aria-haspopup="dialog" aria-controls="recording-guide" aria-label="操作を記録するには">' +
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4" fill="currentColor" stroke="none"/></svg>' +
+    (inNavigation ? '操作を記録' : '操作を記録するには') +
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>';
+}
+
+// The login page and both sidebars share a single, local help dialog. Opening
+// it never probes for an extension, requests access or starts a recording.
+app.addEventListener("click", (event) => {
+  if (!event.target.closest('button[aria-controls="recording-guide"]') || recordingGuide.open) return;
+  recordingGuide.showModal();
+  recordingGuide.querySelector(".recording-guide-body").scrollTop = 0;
+});
+
 let currentSession = null;
 let configuredAuthProviders = null;
 let productAuthSessionSeen = false;
@@ -1736,10 +1887,10 @@ function renderLogin(message = "") {
     '<section id="screen-content" class="login-screen" aria-labelledby="service-title" tabindex="-1">' +
       '<div class="login-intro">' +
         '<div class="login-copy">' +
-          '<div class="logo-mark" aria-hidden="true"><span>め</span></div>' +
-          '<p class="eyebrow">日本のオフィスワーカー専用</p>' +
-          '<h1 id="service-title">めっちゃマニュアル</h1>' +
-          '<p>業務の手順をわかりやすく整理し、チームで共有するためのサービスです。</p>' +
+          '<div class="login-brand"><div class="logo-mark" aria-hidden="true"><span>め</span></div><h1 id="service-title">めっちゃマニュアル</h1></div>' +
+          '<p class="login-intro-title">いつもの操作を、<br>画像付きの手順書に。</p>' +
+          '<p class="login-intro-hint">ログインせずに記録・編集できます。<br>下書きはこの端末に保存されます。</p>' +
+          '<div class="guest-actions">' + recordingGuideButton() + '<a href="/manuals/sample">サンプルを見る</a></div>' +
         '</div>' +
       '</div>' +
       '<div class="login-panel">' +
@@ -1747,7 +1898,6 @@ function renderLogin(message = "") {
           '<h2>ログイン</h2>' +
           '<p id="login-heading">' + (productOnlyLogin ? productAuthInstruction(configuredAuthProviders?.providers) : '登録済みのメールアドレスとパスワードを入力してください。') + '</p>' +
         '</div>' +
-        '<p><a href="/manuals/sample">サンプルを見る</a></p>' +
         '<div id="product-auth-buttons" class="product-auth-buttons" aria-live="polite">' + initialProviderLinks + '</div>' +
         '<div id="login-message" class="error-box' + (message ? ' show' : '') + '" role="alert" aria-live="assertive" aria-atomic="true" tabindex="-1">' + escapeHtml(message) + '</div>' +
         '<form id="login-form" class="form" novalidate' + (productOnlyLogin ? ' hidden aria-hidden="true"' : '') + '>' +
@@ -1797,14 +1947,21 @@ function renderLogin(message = "") {
   });
   let providerRequestSequence = 0;
   let providerLoadFailed = false;
+  const returningFromEditor = new URLSearchParams(window.location.search).get("return") === "/onboarding/continue";
+  const canFocusLogin = () => {
+    // A late provider response must not pull focus away from the guest guide.
+    // On stacked layouts a focus jump also scrolls the entire guest entry away.
+    if (document.activeElement && document.activeElement !== document.body) return false;
+    return providerLoadFailed || returningFromEditor || !window.matchMedia?.("(max-width: 900px)").matches;
+  };
   const renderProviderLoadFailure = () => {
     const buttons = document.getElementById("product-auth-buttons");
     if (!buttons) return;
     buttons.innerHTML = '<button id="product-auth-retry" class="secondary-button" type="button">ログイン方法をもう一度読み込む</button>';
     const heading = document.getElementById("login-heading");
     if (heading) heading.textContent = "ログイン方法を読み込めませんでした。もう一度お試しください。";
+    setBox("login-message", "ログイン方法を読み込めませんでした。時間をおいて、もう一度お試しください。", "error", canFocusLogin());
     providerLoadFailed = true;
-    setBox("login-message", "ログイン方法を読み込めませんでした。時間をおいて、もう一度お試しください。", "error");
   };
   const loadProviderConfig = async () => {
     const requestSequence = ++providerRequestSequence;
@@ -1830,6 +1987,7 @@ function renderLogin(message = "") {
       configuredAuthProviders = payload;
       const links = renderProductAuthLinks(providers, payload.password === true);
       buttons.innerHTML = links;
+      const focusLogin = canFocusLogin();
       if (providerLoadFailed) {
         clearBox("login-message");
         providerLoadFailed = false;
@@ -1839,13 +1997,13 @@ function renderLogin(message = "") {
         const form = document.getElementById("login-form");
         if (form) { form.hidden = true; form.setAttribute("aria-hidden", "true"); }
         if (heading) heading.textContent = productAuthInstruction(providers);
-        buttons.querySelector("a")?.focus?.();
+        if (focusLogin) buttons.querySelector("a")?.focus?.();
       } else {
         const form = document.getElementById("login-form");
         const wasHidden = form?.hidden !== false;
         if (form) { form.hidden = false; form.removeAttribute("aria-hidden"); }
         if (heading) heading.textContent = "登録済みのメールアドレスとパスワードを入力してください。";
-        if (wasHidden) document.getElementById("email")?.focus?.();
+        if (wasHidden && focusLogin) document.getElementById("email")?.focus?.();
       }
     } catch {
       if (currentLoginRender !== loginRenderSequence || requestSequence !== providerRequestSequence) return;
@@ -1865,7 +2023,7 @@ function renderLogin(message = "") {
   }
   if (message) {
     document.getElementById("login-message").focus();
-  } else if (!productOnlyLogin) {
+  } else if (!productOnlyLogin && canFocusLogin()) {
     document.getElementById("email").focus();
   }
 }
@@ -2603,7 +2761,7 @@ function manualSidebarHtml(session, activeScreen) {
       '<button id="workspace-nav-button" class="nav-item nav-button' + (activeScreen === "workspace" ? ' active' : '') + '" type="button"' + (activeScreen === "workspace" ? ' aria-current="page"' : '') + '>ワークスペース</button>' +
       memberNavigation +
       manualNavigation +
-      '<span class="nav-item" aria-disabled="true"><span>操作を記録</span><span class="nav-status">準備中</span></span>' +
+      recordingGuideButton(true) +
     '</nav>' +
     '<div class="user-box">' +
       '<span>ログイン中：' + escapeHtml(sessionLoginLabel(session)) + '</span>' +
@@ -3612,7 +3770,7 @@ function renderShell(session, notice = "", noticeKind = "notice", focusId = null
             : usesD1ManualSurface(session)
               ? '<a id="manual-nav-link" class="nav-item" href="/manuals">手順書</a>'
               : '<button id="manual-nav-button" class="nav-item nav-button" type="button">手順書</button>') +
-          '<span class="nav-item" aria-disabled="true"><span>操作を記録</span><span class="nav-status">準備中</span></span>' +
+          recordingGuideButton(true) +
         '</nav>' +
         '<div class="user-box">' +
           '<span>ログイン中：' + escapeHtml(sessionLoginLabel(session)) + '</span>' +

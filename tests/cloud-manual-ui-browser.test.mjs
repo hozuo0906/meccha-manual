@@ -137,6 +137,9 @@ test("cloud list keyboard retry restores focus after repeated failures and prese
     const search = page.locator("#manual-search");
     await retry.waitFor();
     assert.equal(await retry.evaluate((button) => document.activeElement === button), false, "初回失敗ではフォーカスを奪わない");
+    await search.fill("照合");
+    assert.equal(await retry.isVisible(), true, "読込失敗中の検索で再試行を空一覧に置き換えない");
+    assert.equal(await page.locator(".cloud-sample-actions").count(), 0);
     assert.equal(requests, 1);
     for (const moveFocus of [false, true]) {
       await retry.focus();
@@ -146,7 +149,10 @@ test("cloud list keyboard retry restores focus after repeated failures and prese
         await page.keyboard.press(key);
         await page.locator(".cloud-loading-library").waitFor();
         assert.equal(await previousButton.evaluate((button) => button.isConnected), false);
-        if (moveFocus) await search.focus();
+        if (moveFocus) {
+          await search.fill("待機中の検索 " + key);
+          assert.equal(await page.locator(".cloud-loading-library").isVisible(), true);
+        }
         pendingResponse.resolve();
         await retry.waitFor();
         assert.equal(await (moveFocus ? search : retry).evaluate((element) => document.activeElement === element), true,

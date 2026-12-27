@@ -53,7 +53,7 @@ async function startViewerServer({ assetStatus = 200, assetStatuses = null, reso
         if (state.contentDelayMs) await new Promise(resolve => setTimeout(resolve, state.contentDelayMs));
         if (state.contentStatus !== 200) return sendJson(response, state.contentStatus, { code: "SHARE_UNAVAILABLE" });
         if ((request.headers["x-share-grant"] || "") !== SHARE_GRANT) return sendJson(response, 401, { code: "SHARE_UNAVAILABLE" });
-        return sendJson(response, 200, { title: "共有された手順書", description: "ブラウザ確認用", permission: "read_only", expiresAt: state.expiresAt, ...(multiImage?{branding:{themeColor:"#563aa3",logoId:"synthetic-logo"}}:{}), steps: twentySteps ? Array.from({ length: 20 }, (_, index) => ({ id: readerStepId(index), position: index, title: "読者確認 " + (index + 1), instruction: "合成画面の操作を確認してください。", assetId: "asset-1" })) : multiImage ? [{ id: "step-1", position: 0, title: "申請画面を開く", instruction: "申請一覧を表示", assetId: "asset-1", annotations:[{id:"rectangle",type:"rectangle",x:.05,y:.3,width:.8,height:.1,color:"#a14eba",strokeWidth:4}] }, { id: "step-2", position: 1, title: "承認待ちを確認", instruction: "対象月の状態を確認", assetId: "asset-2" }, { id: "step-3", position: 2, title: "画像なしの確認", instruction: "画像が無い場合の案内" }] : [{ id: "step-1", position: 0, title: "画像付き手順", instruction: "画像を確認", assetId: "asset-1" }] });
+        return sendJson(response, 200, { title: "共有された手順書", description: "ブラウザ確認用", permission: "read_only", expiresAt: state.expiresAt, ...(multiImage?{branding:{themeColor:"#563aa3",logoId:"synthetic-logo"}}:{}), steps: twentySteps ? Array.from({ length: 20 }, (_, index) => ({ id: readerStepId(index), position: index, title: "読者確認 " + (index + 1), instruction: "合成画面の操作を確認してください。", assetId: "asset-1" })) : multiImage ? [{ id: "step-1", position: 0, title: "申請画面を開く", instruction: "　申請画面を開く  ", assetId: "asset-1", annotations:[{id:"rectangle",type:"rectangle",x:.05,y:.3,width:.8,height:.1,color:"#a14eba",strokeWidth:4}] }, { id: "step-2", position: 1, title: "承認待ちを確認", instruction: "対象月の状態を確認", assetId: "asset-2" }, { id: "step-3", position: 2, title: "画像なしの確認", instruction: "画像なしの確認\n本文のみで説明します。\n続きの説明も残します。" }] : [{ id: "step-1", position: 0, title: "画像付き手順", instruction: "画像を確認", assetId: "asset-1" }] });
       }
       if(url.pathname==="/s/api/logos/synthetic-logo"){assert.equal(request.headers["x-share-grant"],SHARE_GRANT);response.writeHead(200,{"content-type":"image/png"});return response.end(PNG);}
       if (/^\/s\/api\/assets\/asset-[12]$/.test(url.pathname) && request.method === "GET") {
@@ -93,6 +93,10 @@ test("share viewer presents readable multi-image steps on desktop and mobile", {
     assert.equal(await page.locator("#share-content .share-step").count(), 3);
     assert.equal(await page.getByRole("heading", { name: /手順 1：/ }).count(), 1);
     assert.equal(await page.getByRole("heading", { name: /手順 2：/ }).count(), 1);
+    assert.match(await page.locator("#reader-step-1 h3").innerText(), /申請画面を開く/u);
+    assert.equal(await page.locator("#reader-step-1 > p").count(), 0, "同一の操作文を見出しと本文で繰り返さない");
+    assert.equal(await page.locator("#reader-step-2 > p").innerText(), "対象月の状態を確認");
+    assert.equal(await page.locator("#reader-step-3 > p:not(.share-image-empty)").textContent(), "本文のみで説明します。\n続きの説明も残します。");
     assert.equal(await page.getByText("この手順には画像がありません。", { exact: true }).count(), 1);
     assert.equal(await page.locator("img[src='/s/assets/brand/logo.png']").count(), 1);
     assert.equal(await page.locator("img[src='/s/assets/brand/mascot.png']").count(), 1);
@@ -106,6 +110,22 @@ test("share viewer presents readable multi-image steps on desktop and mobile", {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForFunction(() => [...document.querySelectorAll("#share-content img")].every((image) => image.getBoundingClientRect().width <= 358));
     await page.screenshot({ path: ".artifacts/experience-repair/share-viewer-mobile.png", fullPage: true });
+    await page.setViewportSize({ width:320, height:680 });
+    const annotated = page.locator(".share-step-image-card img").first();
+    await annotated.click();
+    await page.locator(".reader-zoom-actual").click();
+    assert.equal(await page.locator(".reader-zoom-image").getAttribute("src"), await annotated.getAttribute("src"));
+    assert.equal(await page.locator(".reader-zoom-image").evaluate(node => node.getBoundingClientRect().width), 960);
+    assert.ok(await page.locator(".reader-zoom-toolbar").evaluate(node => node.scrollWidth <= node.clientWidth));
+    await page.locator(".reader-zoom-close").click();
+    await page.waitForFunction(() => document.activeElement === document.querySelector(".reader-image-zoom"));
+    await page.evaluate(() => scrollTo(0, 0));
+    await page.setViewportSize({ width: 1366, height: 1800 });
+    await page.locator(".reader-next").click();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await page.locator(".reader-current").innerText(), "2 / 3", "隣接する短い手順が同じ画面に収まっても、選んだ手順を維持する");
+    await page.locator(".reader-next").click();
+    assert.equal(await page.locator(".reader-current").innerText(), "3 / 3");
     assert.equal(state.assetAttempts, 2);
   } finally { await context?.close(); server.closeAllConnections?.(); await new Promise((resolve) => server.close(resolve)); }
 });
@@ -167,9 +187,16 @@ test("share viewer hides auth for an invalid token and retries a rejected passco
     retryContext = retryLaunched.context;
     const retryPage = retryLaunched.page;
     await retryPage.goto(`${retry.baseUrl}/s/#token=${SHARE_TOKEN}`);
+    await retryPage.locator("#share-submit").click();
+    assert.equal(await retryPage.locator("#share-passcode").getAttribute("aria-invalid"), "true");
+    assert.equal(await retryPage.locator("#share-auth-error").isVisible(), true);
+    await retryPage.locator("#share-passcode").fill("correct-passcode");
+    await retryPage.locator("#share-passcode").dispatchEvent("keydown", {key:"Enter",isComposing:true});
+    assert.equal(await retryPage.locator("#share-submit").isEnabled(), true, "日本語の変換確定で送信しない");
+    assert.equal(retry.state.passcodes.length, 0);
     await retryPage.locator("#share-passcode").fill("wrong-passcode");
     await retryPage.locator("#share-submit").click();
-    await retryPage.waitForFunction(() => document.querySelector("#share-auth")?.hidden === false && document.querySelector("#share-content")?.hidden === true);
+    await retryPage.waitForFunction(() => document.querySelector("#share-auth")?.hidden === false && document.querySelector("#share-content")?.hidden === true && !document.querySelector("#share-submit").disabled && document.querySelector("#share-passcode").getAttribute("aria-invalid") === "true");
     assert.equal(retry.state.passcodes.length, 1);
     assert.equal(await retryPage.locator("#share-content").isHidden(), true);
 
@@ -228,8 +255,14 @@ test("share viewer retries a failed image with the retained grant", { timeout: 3
     await page.locator("#share-content").waitFor({ state: "visible" });
     await page.locator(".share-image-retry").waitFor();
     assert.equal(state.assetAttempts, 1);
+    assert.equal(await page.locator(".reader-print").isDisabled(), true);
+    await page.emulateMedia({media:"print"});
+    assert.equal(await page.locator(".reader-layout").isHidden(), true, "画像の欠けた手順書は直接印刷でも出力しない");
+    await page.emulateMedia({media:"screen"});
     await page.locator(".share-image-retry").click();
     await page.waitForFunction(() => document.querySelector("#share-content img")?.naturalWidth === 1);
+    await page.locator('#share-content[data-print-ready="true"]').waitFor();
+    assert.equal(await page.locator(".reader-print").isEnabled(), true);
     assert.equal(state.assetAttempts, 2);
     assert.deepEqual(state.assetGrants, [SHARE_GRANT, SHARE_GRANT]);
     assert.equal(new URL(page.url()).hash.length, 0);
@@ -282,12 +315,25 @@ for (const width of [1366, 1024, 390]) {
       assert.equal(await page.locator('.reader-previous').isDisabled(), true);
       await chooseStep(page, 17);
       await page.waitForFunction(() => document.querySelector('.reader-current').textContent === '17 / 20');
+      assert.equal(await page.locator('.reader-meter').getAttribute('value'), '17');
+      if (width <= 760) {
+        const summary = page.locator('.reader-toc summary');
+        assert.ok(await summary.evaluate(node => node.getBoundingClientRect().top >= 0 && node.getBoundingClientRect().bottom <= innerHeight), 'スクロール中も手順一覧を開ける');
+        await summary.click();
+        await page.keyboard.press('Escape');
+        assert.equal(await page.locator('.reader-toc').getAttribute('open'), null);
+        assert.equal(await summary.evaluate(node => document.activeElement === node), true);
+      }
       await page.locator('.reader-next').click();
       await page.waitForFunction(() => document.querySelector('.reader-current').textContent === '18 / 20');
       await page.locator('.reader-previous').click();
       await page.waitForFunction(() => document.querySelector('.reader-current').textContent === '17 / 20');
       const image = page.locator('#reader-step-17 .reader-image-frame img');
       const original = await image.getAttribute('src');
+      const requestsBeforeZoom = state.assetAttempts;
+      await image.click();
+      assert.equal(await page.locator('.reader-zoom-image').getAttribute('src'), original);
+      await page.keyboard.press('Escape');
       await page.locator('#reader-step-17 .reader-image-zoom').click();
       const dialog = page.locator('.reader-image-dialog');
       assert.equal(await dialog.isVisible(), true);
@@ -299,6 +345,10 @@ for (const width of [1366, 1024, 390]) {
       const pan = await page.locator('.reader-image-stage').evaluate(element => { element.scrollLeft = 100; element.scrollTop = 100; return { left: element.scrollLeft, top: element.scrollTop, scrollWidth: element.scrollWidth, clientWidth: element.clientWidth }; });
       assert.ok(pan.left > 0 || pan.top > 0, '200% image can be panned');
       await page.locator('.reader-image-stage').focus(); await page.keyboard.press('ArrowRight');
+      await page.locator('.reader-zoom-actual').click();
+      assert.equal(await page.locator('.reader-zoom-actual').getAttribute('aria-pressed'), 'true');
+      assert.ok(await page.locator('.reader-zoom-image').evaluate(node => node.getBoundingClientRect().width === node.naturalWidth));
+      assert.equal(state.assetAttempts, requestsBeforeZoom, 'どの倍率でも表示済みの画像だけを使う');
       await page.locator('.reader-zoom-fit').click();
       assert.equal(await page.locator('.reader-zoom-fit').getAttribute('aria-pressed'), 'true');
       await page.keyboard.press('Escape');

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {readFile,mkdir,writeFile} from 'node:fs/promises';
-import {resolve} from 'node:path';
+import {resolve,sep} from 'node:path';
 import test from 'node:test';
 import {chromium} from './support/test-browser.mjs';
 import {APP_HTML,APP_CSS,APP_JS} from '../apps/worker/src/app-assets.ts';
@@ -57,7 +57,7 @@ test('all-screen source render inventory covers public, library, authentication,
     if(p.startsWith('/s/')){const r=await handleShareLinkRoute(new Request('http://localhost'+req.url),{});if(r){res.writeHead(r.status,Object.fromEntries(r.headers));res.end(Buffer.from(await r.arrayBuffer()));return;}}
     if(p.startsWith('/assets/meccha-manual'))return send(await readFile(new URL((p.endsWith('meccha-manual-mascot.png')?'../apps/brand-site/public':'../apps/worker/brand-assets')+p,import.meta.url)),'image/png');
     const pathname=p==='/brand/'?'/index.html':p;
-    const root=resolve('apps/brand-site/public');const file=resolve(root,'.'+pathname);if(!file.startsWith(root+'/'))return send({},'application/json',404);
+    const root=resolve('apps/brand-site/public');const file=resolve(root,'.'+pathname);if(!file.startsWith(root+sep))return send({},'application/json',404);
     return send(await readFile(file),file.endsWith('.html')?'text/html;charset=utf-8':file.endsWith('.css')?'text/css':file.endsWith('.png')?'image/png':'application/octet-stream');
   }catch{res.writeHead(404).end()}});
   await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port;
@@ -77,6 +77,9 @@ test('all-screen source render inventory covers public, library, authentication,
       mode='library-loading';await page.goto(origin+'/manuals',{waitUntil:'domcontentloaded'});await page.locator('[aria-busy=true]').waitFor();await checkpoint(page,'library-loading-'+width);mode='library';release?.();await page.getByRole('button',{name:manual.title,exact:true}).waitFor();
       await page.getByRole('searchbox').fill('見つからない検索語');await page.getByText(/一致する手順書がありません/).waitFor();await checkpoint(page,'library-search-empty-'+width);await page.getByRole('searchbox').fill('');
       await page.getByRole('button',{name:manual.title,exact:true}).click();await page.locator('.cloud-step').waitFor();assert.equal(await page.locator('[data-manual-save]').isDisabled(),true);assert.equal(await page.getByText('閲覧専用',{exact:true}).isVisible(),true);await checkpoint(page,'cloud-readonly-text-step-'+width);
+      assert.equal(await page.getByRole('heading',{name:manual.title,exact:true}).isVisible(),true);
+      assert.equal(await page.locator('.manual-reading-text').innerText(),detail.steps[0].instruction);
+      assert.equal(await page.getByRole('button',{name:'共有',exact:true}).count(),0,'閲覧専用の手順書で作成用の共有ボタンを表示しない');
       if(width<=1100)await page.getByRole('button',{name:'出力',exact:true}).click();
       for(const [label,extension] of [['Wordで書き出す','.docx'],['PowerPointで書き出す','.pptx']]){
         const action=page.getByRole('button',{name:label,exact:true});assert.equal(await action.isEnabled(),true);
