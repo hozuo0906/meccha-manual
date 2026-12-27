@@ -519,7 +519,7 @@ dialog::backdrop { background:#172d3666 }
 #manualPreview[data-single=true] .reader-visual { max-height:clamp(200px,calc(100dvh - 370px),65dvh) }
 
 /* Local practice uses the same painted screenshot as the reader. */
-#readerPractice { gap:6px }
+#readerPractice { gap:6px;min-width:44px }
 #readerPractice[aria-pressed="true"] { background:var(--soft);color:var(--teal-dark);border-color:var(--teal) }
 #manualPreview[data-practice=true] .reader-visual { position:relative }
 #practiceHint { display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;margin-bottom:18px;color:var(--muted);font-size:14px;line-height:1.65 }

@@ -851,6 +851,7 @@ async function openImageEditor(step, initialTool = "select") {
   if (!screenshot || pendingImages.has(step.id) || displayFailures.has(step.id)) return;
   imageDialog.querySelector(".advanced-tools").open = ["crop", "rectangle", "mask", "ellipse"].includes(initialTool);
   closePanels(); activeImageEditor?.dispose();
+  const opener = document.activeElement;
   const editorBitmap = { id: screenshot.id, dataUrl: screenshot.dataUrl };
   const syntheticPerson = replacementPeople.get(screenshot.id) || syntheticPersonForReplacementAnnotations(screenshot.annotations, createSyntheticPerson());
   replacementPeople.set(screenshot.id, syntheticPerson);
@@ -901,7 +902,18 @@ async function openImageEditor(step, initialTool = "select") {
       if (renderedStep) { renderStepArticle(renderedStep); updateContextTools(renderedStep); }
       updateHistoryButtons();
       return detail.querySelector(".image-edit-button");
-    }, onClose: () => { workSurface.hidden = false; contextTools.hidden = false; updateImageSummary(); }
+    },
+    onClose(reason) {
+      workSurface.hidden = false;
+      contextTools.hidden = false;
+      updateImageSummary();
+      if (reason !== "cancel") return;
+      // Closing a drawer returns focus to its trigger. A breakpoint change
+      // can hide either that trigger or the original desktop tool.
+      if (selectedStepId !== step.id) return;
+      const canReturn = opener && opener !== document.body && !opener.disabled && opener.getClientRects().length;
+      focusInEditor(canReturn ? opener : detail.querySelector(".image-edit-button"));
+    }
   });
   editor.screenshotId = editorBitmap.id; editor.stepId = step.id; activeImageEditor = editor;
   workSurface.hidden = true; contextTools.hidden = true;

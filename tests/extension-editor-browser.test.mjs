@@ -235,6 +235,38 @@ test("visible editor commands stay in the spoken name when the header contracts 
   });
 });
 
+test("cancel restores a visible image control across responsive layout changes", { timeout: 35_000 }, async () => {
+  await withLocalReader(2, async page => {
+    const desktop = { width: 1366, height: 768 }, mobile = { width: 390, height: 844 };
+    const image = ".image-edit-button";
+    const run = async (from, to, start, end, escape = false) => {
+      await page.setViewportSize(from);
+      if (from === mobile && start === "#adjustImage") await page.locator("#openTools").click();
+      await page.locator(start).click();
+      const editor = page.locator("#imageEditorDialog");
+      await editor.locator("[data-editor-save]:enabled").waitFor();
+      await page.setViewportSize(to);
+      if (escape) await page.keyboard.press("Escape");
+      else await editor.locator("footer [data-editor-cancel]").click();
+      await editor.waitFor({ state: "hidden" });
+      return page.locator(end).evaluate(button => {
+        const { left, right, top, bottom } = button.getBoundingClientRect();
+        return { active: document.activeElement === button,
+          visible: button.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2)) };
+      });
+    };
+    const results = {
+      desktop: await run(desktop, desktop, "#adjustImage", "#adjustImage"),
+      mobile: await run(mobile, mobile, "#adjustImage", "#openTools", true),
+      narrower: await run(desktop, mobile, "#adjustImage", image),
+      wider: await run(mobile, desktop, "#adjustImage", image, true),
+      sameButton: await run(desktop, mobile, image, image, true)
+    };
+    const ok = { active: true, visible: true };
+    assert.deepEqual(results, { desktop: ok, mobile: ok, narrower: ok, wider: ok, sameButton: ok });
+  });
+});
+
 test("step finder searches the current draft without accepting IME input or saving the query", { timeout: 45_000 }, async () => {
   await withLocalReader(20, async (page, id) => {
     await page.evaluate(async id => {

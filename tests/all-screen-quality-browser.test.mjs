@@ -16,6 +16,10 @@ const directory='.artifacts/all-screen-quality/after';
 const records=[];
 async function checkpoint(page,id,kind='screen'){
   await page.evaluate(()=>document.fonts.ready);
+  // Loading screens keep their API request pending on purpose. Fonts can
+  // finish before the brand images arrive. Broken images still fail below.
+  await page.waitForFunction(() => [...document.images].every(image =>
+    !image.getBoundingClientRect().width || image.complete), undefined, { timeout: 5_000 });
   assert.equal(await page.evaluate(()=>[...document.images].filter(image=>image.getBoundingClientRect().width>0).every(image=>image.complete && image.naturalWidth>0)),true,`${id} includes its real brand imagery`);
   const full=await page.screenshot({path:`${directory}/${id}.png`,fullPage:true});
   const viewportShot=await page.screenshot({path:`${directory}/${id}-viewport.png`});

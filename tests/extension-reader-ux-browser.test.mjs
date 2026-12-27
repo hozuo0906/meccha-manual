@@ -63,12 +63,23 @@ async function withReader(run, { overlap = false, wide = false } = {}) {
     const read = () => page.evaluate(async () => (await import("/storage/draft-store.js")).draftStore.get("reader-ux"));
     const saved = await read();
     await page.locator("#previewManual").click();
-    await page.locator("#readerPractice").click();
+    const start = page.locator("#readerPractice");
+    await assertPracticeEntry(start);
+    await start.click();
     await page.locator(".reader-detail-action").waitFor();
     await run(page);
     assert.deepEqual(await read(), saved);
     assert.deepEqual(failures, []);
   } finally { await context.close(); }
+}
+
+async function assertPracticeEntry(toggle) {
+  await toggle.waitFor();
+  assert.ok(await toggle.evaluate(button => {
+    const r = button.getBoundingClientRect();
+    return r.width >= 44 && r.height >= 44 && r.right <= innerWidth &&
+      button.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+  }), "the practice and resume controls must offer a 44px touch target at 320px");
 }
 
 const settle = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -82,7 +93,7 @@ test("a wide field keeps its masked detail, label and whole location together on
     for (const [width, height] of [[320, 568], [480, 320], [844, 390], [390, 844]]) {
       await page.setViewportSize({ width, height });
       await settle(page);
-      assert.match(await hint.innerText(), /枠の位置を押す[\s\S]*選択肢は開きません/);
+      assert.match(await hint.innerText(), /枠を押す（選択不要）[\s\S]*選択肢は開きません/);
       const back = page.locator("#backToEdit");
       const shortName = await back.evaluate(node => getComputedStyle(node, "::after").content);
       const shown = width <= 600 ? JSON.parse(shortName) : await back.innerText();
@@ -153,7 +164,7 @@ test("a wide field keeps its masked detail, label and whole location together on
     await detail.tap();
     assert.equal(await page.locator("#practiceProgress").evaluate(el => el.value), 1);
     assert.equal(await page.locator(".reader-closeup").count(), 0, "a failed next crop must not retain the previous field");
-    assert.doesNotMatch(await hint.innerText(), /枠の位置/);
+    assert.doesNotMatch(await hint.innerText(), /選択不要/);
     assert.equal(await view.count(), 0);
     assert.equal(await page.locator(".reader-slice").count(), 0);
     assert.match(await hint.innerText(), /二重枠/);
@@ -289,6 +300,7 @@ test("rehearsal distinguishes skipped frames, pressed steps and completion witho
     assert.equal(await next.innerText(), "次へ");
     await toggle.click();
     assert.equal(await toggle.getAttribute("aria-label"), "練習を再開");
+    await assertPracticeEntry(toggle);
     await toggle.click();
     assert.equal(await page.locator("#readerPosition").innerText(), "手順 2 / 3");
     await next.click();

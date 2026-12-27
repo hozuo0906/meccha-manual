@@ -131,7 +131,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
   const targetOrder = () => targets.length > 1 ? "（" + (targetIndex + 1) + " / " + targets.length + "）" : "";
   function updatePracticePrompt(withDetail = false) {
     if (!marker) return;
-    const message = marker.bounds?.views ? "枠の位置を押す" : withDetail ? "拡大図か二重枠を押す" : "二重枠を押すと進みます";
+    const message = marker.bounds?.views ? "枠を押す（選択不要）" : withDetail ? "拡大図か二重枠を押す" : "二重枠を押すと進みます";
     prompt.textContent = message + targetOrder();
   }
   function showNextAction(last, pending) {
