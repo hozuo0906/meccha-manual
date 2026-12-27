@@ -1003,6 +1003,35 @@ test("short single-step previews keep the target and zoom action beside long dir
   });
 });
 
+test("preview keeps the requested heading in view while cropped screenshots replace placeholder sizes", { timeout: 25_000 }, async () => {
+  await withLocalReader(5, async (page, id) => {
+    await page.evaluate(async id => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      const draft = await draftStore.get(id);
+      const cropped = document.createElement("canvas");
+      cropped.width = 1220;
+      cropped.height = 158;
+      draft.screenshots[3].dataUrl = cropped.toDataURL();
+      draft.steps[4].instruction = "更新後の表示を確認します。\n予約に表示された日付とお客様のお名前を照合します。";
+      await draftStore.put(draft);
+    }, id);
+    await page.reload();
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await selectStep(page, "step-5");
+    await page.locator("#previewManual").click();
+    await page.locator("#readerSteps section:last-child [data-painted]").waitFor();
+    await page.waitForFunction(() => document.querySelector('#readerSteps section[data-index="3"] .reader-visual').style.aspectRatio.includes("1220"));
+    const frames = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await frames();
+    const top = () => page.locator("#readerSteps section:last-child h3").evaluate(el =>
+      el.getBoundingClientRect().top - document.querySelector("#readerScroll").getBoundingClientRect().top);
+    assert.ok(await top() >= 0, "the previous crop must not scroll the chosen instruction out of sight");
+    await page.locator("#readerScroll").evaluate(el => { el.scrollTop = 0; });
+    await frames();
+    assert.equal(await page.locator("#readerPosition").innerText(), "手順 1 / 5");
+  });
+});
+
 test("a short penultimate step remains the edit target at the reader's scroll limit", { timeout: 25_000 }, async () => {
   await withLocalReader(8, async (page, draftId) => {
     await page.evaluate(async (id) => {
@@ -1030,6 +1059,148 @@ test("a short penultimate step remains the edit target at the reader's scroll li
     await page.locator("#readerScroll").evaluate((node) => { node.scrollTop = 0; });
     await frames();
     assert.equal(await page.locator("#readerPosition").textContent(), "手順 1 / 8");
+  });
+});
+
+test("preview practice follows the painted rectangles across sizes, keeps masks and leaves the draft unchanged", { timeout: 45_000 }, async () => {
+  await withLocalReader(3, async (page, id) => {
+    const read = () => page.evaluate(async id => (await import("/storage/draft-store.js")).draftStore.get(id), id);
+    await page.locator("#previewManual").click();
+    assert.equal(await page.locator("#readerPractice").isVisible(), false, "no rectangle to practice");
+    await page.locator("#backToEdit").click();
+    await page.evaluate(async id => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      const draft = await draftStore.get(id);
+      const box = { id: "target", type: "rectangle", x: .68, y: .08, width: .18, height: .16, color: "#dc2626", strokeWidth: 3 };
+      draft.steps[0].instruction = "日時と担当者を照合し、「次へ」を押します。\n予約内容を確認してください。編集画面が開きます。ここではまだ保存されません。";
+      draft.screenshots[0].annotations = [box];
+      draft.screenshots[2].annotations = [{ ...box, id: "left", x: 0, y: .93, width: .022, height: .036 }, { ...box, id: "right", x: .82 }];
+      await draftStore.put(draft);
+    }, id);
+    await page.reload();
+    const saved = await read();
+    const button = page.locator("#readerPractice");
+    const target = page.locator(".reader-target");
+    const where = async n => assert.equal(await page.locator("#readerPosition").innerText(), "手順 " + n + " / 3");
+    await selectStep(page, "step-2");
+    await page.locator("#previewManual").click();
+    assert.equal(await target.count(), 0);
+    await button.click();
+    await where(1);
+    await target.waitFor();
+    assert.equal(await button.getAttribute("aria-pressed"), "true");
+    assert.match(await page.locator("#practiceHint").innerText(), /実際の画面/);
+    for (const [width, height] of [[1366, 768], [844, 390], [480, 320], [320, 680], [390, 844], [1024, 768]]) {
+      await page.setViewportSize({ width, height });
+      await page.waitForFunction(() => {
+        const b = document.querySelector(".reader-target");
+        const canvas = b?.parentElement.querySelector("canvas");
+        if (!canvas) return false;
+        const rect = canvas.getBoundingClientRect();
+        const scale = Math.min(rect.width / canvas.width, rect.height / canvas.height);
+        const x = rect.x + rect.width / 2 + (.77 - .5) * canvas.width * scale;
+        const y = rect.y + rect.height / 2 + (.16 - .5) * canvas.height * scale;
+        const mark = b.querySelector("span").getBoundingClientRect();
+        return Math.abs(mark.x + mark.width / 2 - x) <= 1 && Math.abs(mark.y + mark.height / 2 - y) <= 1;
+      });
+      if (width === 480) {
+        const fits = await page.locator("#readerSteps section:visible .reader-context").evaluate(el =>
+          el.getBoundingClientRect().bottom <= document.querySelector("#readerScroll").getBoundingClientRect().bottom);
+        assert.equal(fits, true, "keep short instructions and the pre-save warning together on the short viewport");
+      }
+      const hit = await target.boundingBox();
+      assert.ok(hit.width >= 43.9 && hit.height >= 43.9, "the touch target remains usable");
+      assert.equal(await page.locator(".reader-bar").evaluate(el => el.scrollWidth <= el.clientWidth), true);
+      assertOpaqueMask(await target.evaluate(b => [...b.parentElement.querySelector("canvas").getContext("2d").getImageData(720, 80, 1, 1).data]));
+      assert.equal(await page.locator("#readerSteps img").count(), 0);
+    }
+    // A touch on a different step can still be part of a multi-click sequence.
+    await target.dispatchEvent("click", { detail: 2, bubbles: true });
+    await where(2);
+    assert.equal(await target.count(), 0, "a step without rectangles cannot reuse the last hit target");
+    await page.locator("#readerNext").click();
+    await where(3);
+    await target.waitFor();
+    assert.equal(await target.getAttribute("aria-describedby"), "reader-heading-2");
+    await target.press("Enter");
+    await where(3);
+    assert.match(await target.getAttribute("aria-label"), /2.*2/);
+    await target.press("Space");
+    await page.locator("#practiceDone").waitFor();
+    assert.equal(await target.count(), 0);
+    assert.match(await page.locator("#practiceResult").innerText(), /3 \/ 3/);
+    assert.equal(await page.locator("#practiceResume").isVisible(), false);
+    await page.locator("#practiceReplay").click();
+    await page.locator("#readerToc button").last().click();
+    await target.press("Enter");
+    await page.locator("#readerNext").click();
+    await page.locator("#practiceDone").waitFor();
+    assert.equal(await page.locator("#practiceDone > span").isVisible(), false);
+    assert.match(await page.locator("#practiceResult").innerText(), /1 \/ 3/);
+    await page.locator("#practiceResume").click();
+    await where(1);
+    await target.click();
+    await where(3);
+    await target.waitFor();
+    assert.match(await target.getAttribute("aria-label"), /2.*2/);
+    await target.click();
+    await page.locator("#practiceDone").waitFor();
+    assert.equal(await page.locator("#practiceDone > span").isVisible(), true);
+    assert.match(await page.locator("#practiceResult").innerText(), /3 \/ 3/);
+    await page.locator("#practiceReplay").click();
+    await where(1);
+    await target.waitFor();
+    await page.locator("#readerSteps section:visible .reader-enlarge").click();
+    await page.locator("#readerZoom[open]").waitFor();
+    await page.keyboard.press("Escape");
+    await page.locator("#readerZoom").waitFor({ state: "hidden" });
+    await where(1);
+    await button.click();
+    assert.equal(await target.count(), 0);
+    assert.equal(await page.locator("#readerMode").getAttribute("aria-pressed"), "false");
+    await page.locator("#backToEdit").click();
+    await page.locator("#previewManual").click();
+    assert.equal(await button.getAttribute("aria-pressed"), "false");
+    assert.deepEqual(await read(), saved);
+  });
+});
+
+test("preview practice skips missing images and stale targets during fast navigation", { timeout: 30_000 }, async () => {
+  await withLocalReader(3, async (page, id) => {
+    await page.evaluate(async id => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      const draft = await draftStore.get(id);
+      for (const screenshot of draft.screenshots) screenshot.annotations = [
+        { id: "box", type: "rectangle", x: .3, y: .5, width: .1, height: .17, color: "#dc2626", strokeWidth: 3 }
+      ];
+      draft.screenshots[1].dataUrl = "data:image/png;base64,AA==";
+      await draftStore.put(draft);
+    }, id);
+    await page.reload();
+    await page.locator("#previewManual").click();
+    await page.locator("#readerMode").click();
+    await page.locator("#readerPractice").click();
+    await page.locator(".reader-target").waitFor();
+    await page.evaluate(() => {
+      const stale = document.querySelector(".reader-target");
+      document.querySelector("#readerNext").click();
+      stale.click();
+    });
+    await page.locator("#readerSteps section:visible .reader-warning").waitFor();
+    assert.equal(await page.locator(".reader-target").count(), 0);
+    assert.match(await page.locator("#practiceHint").innerText(), /次へ/);
+    await page.keyboard.press("ArrowRight");
+    await page.locator(".reader-target").waitFor();
+    await page.locator("#readerNext").click();
+    await page.locator("#practiceDone").waitFor();
+    assert.match(await page.locator("#practiceResult").innerText(), /0 \/ 3.*画像/);
+    assert.equal(await page.locator("#practiceDone > span").isVisible(), false);
+    assert.equal(await page.locator("#practiceResume").isVisible(), true);
+    await page.locator("#readerPractice").click();
+    assert.equal(await page.locator("#readerMode").getAttribute("aria-pressed"), "true");
+    assert.equal(await page.locator("#readerPosition").innerText(), "手順 3 / 3");
+    await page.locator("#editFromPreview").click();
+    await page.locator("#step-step-3").waitFor();
   });
 });
 

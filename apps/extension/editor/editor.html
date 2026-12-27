@@ -224,13 +224,14 @@
   </dialog>
   <dialog id="manualPreview" aria-labelledby="previewTitle">
     <header class="reader-bar">
-      <button id="backToEdit" type="button" class="quiet" data-icon="back" autofocus>編集に戻る</button>
+      <button id="backToEdit" type="button" class="quiet" data-icon="back" autofocus aria-label="編集に戻る"><span class="reader-back-label">編集に戻る</span></button>
       <span class="preview-label">プレビュー</span>
       <label class="reader-current">
         <span id="readerPosition" role="status"></span>
         <select id="readerPicker" aria-label="目次から手順を選ぶ"></select>
       </label>
       <button id="readerMode" type="button" class="secondary" data-icon="book" aria-pressed="false">1手順ずつ</button>
+      <button id="readerPractice" type="button" data-icon="play" aria-pressed="false" aria-label="操作を練習" hidden><span>操作を練習</span></button>
     </header>
     <div class="reader-layout">
       <nav aria-label="プレビューの目次"><h2>目次</h2><ol id="readerToc"></ol></nav>
@@ -240,7 +241,20 @@
             <img id="previewLogo" alt="" hidden>
             <p id="previewMeta"></p><h2 id="previewTitle"></h2><p id="previewDescription"></p>
           </header>
+          <div id="practiceHint" hidden>
+            <p id="practicePrompt" role="status"></p><p>実際の画面や選択肢は開きません。</p>
+            <progress id="practiceProgress" aria-label="押した操作箇所"></progress>
+          </div>
           <div id="readerSteps"></div>
+          <div id="practiceDone" hidden>
+            <span data-icon="check" aria-hidden="true"></span>
+            <h3 tabindex="-1" aria-describedby="practiceResult"></h3>
+            <p id="practiceResult"></p>
+            <div class="practice-options">
+              <button id="practiceResume" type="button" data-icon="next" hidden>残りの枠を練習</button>
+              <button id="practiceReplay" type="button" data-icon="play">もう一度練習</button>
+            </div>
+          </div>
         </article>
       </div>
     </div>
