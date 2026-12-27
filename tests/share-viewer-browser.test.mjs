@@ -81,6 +81,26 @@ async function launchPage() {
   return { context, page: await context.newPage() };
 }
 
+// Brave can perturb canvas readback by one RGB level per pass. Check the stroke and its
+// neighboring background independently, retaining exact opacity through both canvas passes.
+function assertEditedRectangle([stroke, background]) {
+  for (const [label, pixel, rgb] of [["stroke", stroke, [161, 78, 186]], ["background", background, [243, 251, 250]]]) {
+    assert.equal(pixel[3], 255, `shared ${label} must be opaque`);
+    assert.ok(rgb.every((channel, i) => Math.abs(pixel[i] - channel) <= 2), `unexpected ${label} at the rectangle edge: ${pixel}`);
+  }
+}
+
+function sampleRectangle(source) {
+  const canvas = source instanceof HTMLCanvasElement ? source : document.createElement("canvas");
+  if (canvas !== source) {
+    canvas.width = source.naturalWidth;
+    canvas.height = source.naturalHeight;
+    canvas.getContext("2d").drawImage(source, 0, 0);
+  }
+  const ctx = canvas.getContext("2d");
+  return [48, 56].map(x => [...ctx.getImageData(x, 180, 1, 1).data]);
+}
+
 test("share viewer presents readable multi-image steps on desktop and mobile", { timeout: 30_000 }, async () => {
   const { baseUrl, server, state } = await startViewerServer({ multiImage: true });
   let context;
@@ -105,8 +125,7 @@ test("share viewer presents readable multi-image steps on desktop and mobile", {
     for(const width of [1366,1024,390]){await page.setViewportSize({width,height:width===390?844:900});await page.screenshot({path:`.artifacts/uiux-20261001/screens/reader-${width}.png`});}
     await page.waitForFunction(()=>!document.querySelector(".reader-print")?.disabled);
     assert.equal(await page.locator(".reader-team-logo").isVisible(),true);
-    const pixel=await page.locator(".share-step-image-card img").first().evaluate(image=>{const canvas=document.createElement("canvas");canvas.width=image.naturalWidth;canvas.height=image.naturalHeight;const ctx=canvas.getContext("2d");ctx.drawImage(image,0,0);return [...ctx.getImageData(48,180,1,1).data];});
-    assert.deepEqual(pixel,[161,78,186,255],"shared output must draw the edited rectangle color");
+    assertEditedRectangle(await page.locator(".share-step-image-card img").first().evaluate(sampleRectangle));
     await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForFunction(() => [...document.querySelectorAll("#share-content img")].every((image) => image.getBoundingClientRect().width <= 358));
     await page.screenshot({ path: ".artifacts/experience-repair/share-viewer-mobile.png", fullPage: true });
@@ -227,7 +246,7 @@ test("shared practice is optional, operates on painted pixels only and resets wi
     await target.hover();
     await target.evaluate(node => Promise.all(node.getAnimations().map(a => a.finished)));
     assert.equal(await target.evaluate(node => getComputedStyle(node).backgroundColor), "rgba(0, 0, 0, 0)", "hover must not cover the operation");
-    assert.deepEqual(await exercise.locator(".practice-picture canvas").evaluate(c => [...c.getContext("2d").getImageData(48,180,1,1).data]), [161,78,186,255]);
+    assertEditedRectangle(await exercise.locator(".practice-picture canvas").evaluate(sampleRectangle));
     const tap = await target.boundingBox();
     assert.ok(tap.width >= 44 && tap.height >= 44);
     await target.focus(); await page.keyboard.press("Enter");
@@ -247,7 +266,10 @@ test("shared practice is optional, operates on painted pixels only and resets wi
     assert.equal(await exercise.locator(".practice-picture").isVisible(), false);
     await next.click();
     assert.match(await exercise.innerText(), /まだ押していない/);
-    await page.keyboard.press("Escape");
+    assert.deepEqual(await exercise.evaluate(dialog => {
+      dialog.querySelector(".practice-close").click();
+      return [dialog.isConnected, document.body.classList.contains("reader-practice-open"), document.querySelector(".reader-practice").textContent];
+    }), [false, false, "練習を再開"], "finish cleanup before the reader can be reopened");
     await page.waitForFunction(() => document.activeElement === document.querySelector(".reader-practice"));
     await launch.click();
     assert.match(await exercise.innerText(), /まだ押していない/);

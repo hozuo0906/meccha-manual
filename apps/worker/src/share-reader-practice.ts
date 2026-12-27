@@ -190,15 +190,24 @@ export const SHARE_PRACTICE_JS = `
       if (result.hidden) show(index);
       else finish();
     });
-    close.addEventListener('click', () => dialog.close());
-    dialog.addEventListener('close', () => {
+    function afterClose() {
       if (dialog.open || !dialog.isConnected) return;
       detach();
       lastPress = null;
       if (pressed.size === total && !result.hidden) { index = 0; pressed.clear(); route = 'all'; result.hidden = true; }
       launch.textContent = !result.hidden || index || pressed.size ? '練習を再開' : '操作を練習';
       if (launch.isConnected) launch.focus({ preventScroll: true });
-    });
+    }
+    // Native focus can return before the asynchronous close event. Finish the
+    // transition now so an immediate reopen sees the correct progress and label.
+    function returnToReader() {
+      if (!dialog.open) return;
+      dialog.close();
+      afterClose();
+    }
+    close.addEventListener('click', returnToReader);
+    dialog.addEventListener('cancel', event => { event.preventDefault(); returnToReader(); });
+    dialog.addEventListener('close', afterClose);
     return () => {
       if (dialog.open) dialog.close();
       detach(); pressed.clear();
