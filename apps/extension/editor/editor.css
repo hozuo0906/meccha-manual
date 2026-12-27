@@ -661,3 +661,23 @@ button.secondary,input,textarea,.tool-grid button,.selection-group button{border
   .image-editor-dialog[open] .image-editor-actions { grid-area:2/2 }
   .image-editor-dialog[open] .image-editor-actions>span { display:none }
 }
+
+.image-editor-dialog[open] .shape-controls:not([hidden]) {
+  display:grid;grid-template-columns:minmax(0,1fr);gap:10px;
+  margin-top:12px;padding-top:12px;border-top:1px solid #d8e4e3;
+}
+.image-editor-dialog[open] .shape-controls [hidden] { display:none }
+.image-editor-dialog[open] .shape-controls .editor-help { margin:0;color:#435958;line-height:1.6 }
+.image-editor-dialog[open] .shape-controls .tool-label { color:#243e3c;font-weight:600 }
+.image-editor-dialog[open] .shape-directions { display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:3px }
+.image-editor-dialog[open] .shape-controls button {
+  min-height:44px;min-width:0;padding:5px 2px;
+  font-size:1.2rem;font-weight:600;color:#075550;background:#fff;border:1px solid #bbcfcd;
+}
+.image-editor-dialog[open] .shape-controls button[data-shape-add] {
+  font-size:.87rem;background:#e7f7f4;border-color:#91c6bf;
+}
+.image-editor-dialog[open] .shape-controls button.shape-dimension { font-size:.75rem;padding-inline:0 }
+.image-editor-dialog[open] .shape-controls button:hover { background:#d6efeb }
+.image-editor-dialog[open] .shape-controls button:active { background:#08645f;color:#fff }
+.image-editor-dialog[open] .shape-controls button:focus-visible { position:relative;outline:2px solid #08645f;outline-offset:2px }

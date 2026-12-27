@@ -2324,6 +2324,144 @@ test("cancel prevents late editor activation when cancellation persistence fails
   }
 });
 
+test("keyboard shape controls add, adjust, undo and persist real masks and marks without dragging", { timeout: 35_000 }, async () => {
+  await withLocalReader(1, async (page, draftId) => {
+    const savedBefore = await readScreenshot(page, draftId);
+    const press = (key) => page.keyboard.press(key);
+    const tool = (type) => page.locator(`[data-editor-tool="${type}"]`);
+    const add = page.locator("[data-shape-add]");
+    const rows = page.locator("[data-editor-selection] > div");
+    const focusIs = (locator) => locator.evaluate((button) => {
+      const rect = button.getBoundingClientRect();
+      return button === document.activeElement && rect.height >= 44 &&
+        [rect.top + 1, rect.bottom - 1].every((y) => button.contains(document.elementFromPoint(rect.x + rect.width / 2, y)));
+    });
+    const pixel = (selector, x, y) => page.locator(selector).evaluate((canvas, [x, y]) =>
+      [...canvas.getContext("2d").getImageData(Math.floor(x * canvas.width), Math.floor(y * canvas.height), 1, 1).data], [x, y]);
+    const black = [17, 24, 39, 255];
+    const teal = [8, 127, 122, 255];
+    const canvas = "#imageEditorCanvas";
+    const preview = ".screenshot-canvas[data-preview-rendered=true]";
+    const start = async (type) => {
+      await tool(type).press("Enter");
+      assert.equal(await focusIs(add), true, type + " の追加ボタンが画面に収まる");
+      assert.equal(await add.getAttribute("aria-describedby"), "shapeKeyboardHelp");
+      await press("Enter");
+    };
+    await page.setViewportSize({ width: 683, height: 384 });
+    await openImageEditor(page);
+    await start("mask");
+    assert.deepEqual(await pixel(canvas, .5, .5), black);
+    assert.match(await page.locator("#shapeKeyboardHelp").innerText(), /黒/);
+    await press("Enter");
+    await press("Space");
+    assert.equal(await rows.count(), 2, "連打しても同じ黒塗りを重ねない");
+    await press("Tab");
+    const moveLeft = page.getByRole("button", { name: "黒塗りを左に移動", exact: true });
+    assert.equal(await focusIs(moveLeft), true);
+    await press("Control+z");
+    assert.equal(await rows.count(), 1);
+    assert.notDeepEqual(await pixel(canvas, .5, .5), black);
+    assert.equal(await focusIs(add), true, "移動ボタンが消えたら追加ボタンに戻る");
+    await press("Control+Shift+z");
+    assert.deepEqual(await pixel(canvas, .5, .5), black);
+    await page.keyboard.down("ArrowRight");
+    await page.keyboard.down("ArrowRight");
+    await page.keyboard.down("ArrowRight");
+    await page.keyboard.up("ArrowRight");
+    assert.deepEqual(await pixel(canvas, .652, .5), black);
+    await press("Control+z");
+    assert.notDeepEqual(await pixel(canvas, .643, .5), black, "キーの長押しを一度で元に戻す");
+    await press("ArrowDown");
+    await press("Shift+ArrowRight");
+    assert.deepEqual(await pixel(canvas, .643, .5), black);
+    await press("Control+z");
+    assert.notDeepEqual(await pixel(canvas, .643, .5), black, "幅だけを元に戻す");
+    await press("Control+Shift+z");
+    await page.setViewportSize({ width: 320, height: 480 });
+    await start("rectangle");
+    await press("ArrowLeft");
+    await press("Shift+ArrowDown");
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await tool("arrow").press("Enter");
+    await page.locator(canvas).press("Enter");
+    await press("ArrowUp");
+    await press("Shift+ArrowRight");
+    await page.locator("[data-editor-save]").press("Enter");
+    await page.locator("#imageEditorDialog").waitFor({ state: "hidden" });
+
+    const saved = await readScreenshot(page, draftId);
+    assert.equal(saved.masks.length, 2);
+    assert.deepEqual(saved.masks[0], savedBefore.masks[0]);
+    assert.equal(saved.dataUrl, savedBefore.dataUrl, "端末の下書きでは元画像と黒塗りを別に保持する");
+    assert.deepEqual(saved.annotations.map((item) => item.type), ["rectangle", "arrow"]);
+    const [box, arrow] = saved.annotations;
+    const mask = saved.masks[1];
+    const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-8, `${a} ≈ ${b}`);
+    close(mask.y, .445); close(mask.width, .285);
+    close(box.x, .335); close(box.height, .245);
+    close(arrow.y1, .615); close(arrow.y2, .375); close(arrow.x1, .34); close(arrow.x2, .665);
+    await page.reload();
+    await page.locator(preview).waitFor();
+    assert.deepEqual(await pixel(preview, .643, .5), black);
+    assert.deepEqual(await pixel(preview, .5, .5), black, "後から追加した矢印も黒塗りの下に描く");
+    assert.deepEqual(await pixel(preview, box.x, .45), teal);
+    assert.deepEqual(await pixel(preview, arrow.x1, arrow.y1), teal);
+    await openImageEditor(page);
+    assert.equal(await add.count(), 1, "開き直しても二重に追加しない");
+    await page.getByRole("button", { name: "黒塗り 2", exact: true }).press("Enter");
+    assert.equal(await focusIs(moveLeft), true);
+    await press("Delete");
+    assert.equal(await page.locator(canvas).evaluate((node) => node === document.activeElement), true);
+    await press("Escape");
+    assert.deepEqual((await readScreenshot(page, draftId)).masks, saved.masks, "取消時は削除した黒塗りを保持する");
+  });
+});
+
+test("shape buttons keep masks, ellipses and reversed arrows inside the image without dragging", { timeout: 30_000 }, async () => {
+  await withLocalReader(1, async (page, draftId) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openImageEditor(page);
+    const add = async (type) => {
+      await page.locator(`[data-editor-tool="${type}"]`).click();
+      const rows = page.locator("[data-editor-selection] > div");
+      const count = await rows.count();
+      await page.locator("[data-shape-add]").dblclick();
+      assert.equal(await rows.count(), count + 1, "ダブルクリックしても追加は一件");
+    };
+    const action = async (name, times = 1) => {
+      const button = page.getByRole("button", { name, exact: true });
+      await button.click();
+      if (times > 1) await button.evaluate((node, n) => {
+        for (let index = 1; index < n; index++) node.click();
+      }, times);
+    };
+    await add("ellipse");
+    await action("円を上に移動");
+    await action("円の幅を広げる");
+    await action("円の高さを縮める");
+    await add("mask");
+    await action("黒塗りを左に移動", 25);
+    await action("黒塗りの高さを伸ばす", 35);
+    await action("黒塗りを下に移動", 5);
+    await add("arrow");
+    await action("矢印の先端を下に移動", 12);
+    await action("矢印の先端を左に移動", 40);
+    await action("矢印を上に移動", 35);
+    await page.locator("[data-editor-save]").click();
+    await page.locator("#imageEditorDialog").waitFor({ state: "hidden" });
+    const { masks, annotations } = await readScreenshot(page, draftId);
+    assert.equal(masks.length, 2);
+    assert.equal(masks[1].x, 0);
+    assert.equal(masks[1].y + masks[1].height, 1);
+    assert.deepEqual(annotations.map((item) => item.type), ["ellipse", "arrow"]);
+    const [circle, arrow] = annotations;
+    assert.ok(circle.y < .38 && circle.width > .32 && circle.height < .24);
+    assert.ok(arrow.x1 > arrow.x2 && arrow.x2 === 0, "水平な矢印を反転しても先端を画面の左端で止める");
+    assert.ok(Math.min(arrow.y1, arrow.y2) === 0 && Math.abs(arrow.y1 - arrow.y2) < 1e-8);
+  });
+});
+
 test("image editing keeps the canvas, keyboard target and actions visible in short windows", { timeout: 30_000 }, async () => {
   await withLocalReader(1, async (page) => {
     await page.locator(".image-edit-button").click();

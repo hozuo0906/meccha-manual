@@ -1,4 +1,4 @@
-export const APP_ASSET_VERSION = "sha256-dc5c3fbf7a33df14";
+export const APP_ASSET_VERSION = "sha256-72d408186851f241";
 
 export const APP_HTML = `<!doctype html>
 <html lang="ja">
