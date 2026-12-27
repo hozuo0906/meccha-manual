@@ -585,6 +585,131 @@ test("copying selected steps keeps the original and never reuses its cloud desti
   });
 });
 
+test("editing from preview reveals the focused instruction in short workspaces", { timeout: 30_000 }, async () => {
+  await withLocalReader(4, async (page) => {
+    for (const [width, height] of [[844,390],[1366,330],[683,384],[320,480],[1280,780]]) {
+      await page.setViewportSize({ width, height });
+      await page.locator("#previewManual").click();
+      await page.locator("#editFromPreview").press("Enter");
+      const field = page.locator("#detail textarea:focus");
+      await field.waitFor();
+      assert.equal(await field.evaluate((node) => {
+        const r = node.getBoundingClientRect();
+        return [r.top + 5, r.bottom - 5].every((y) => document.elementFromPoint(r.left + 16, y) === node);
+      }), true, width + "×" + height + " keeps the instruction above the bottom toolbar");
+    }
+    await page.setViewportSize({ width: 390, height: 640 });
+    const entry = page.locator("#detail textarea");
+    const previous = await entry.inputValue();
+    await entry.fill("操作文を修正");
+    await page.locator("#saveState[data-state=saved]").waitFor();
+    await page.locator("#openNavigation").click();
+    await page.locator("#undo").press("Enter");
+    await page.locator("#saveState[data-state=saved]").waitFor();
+    assert.equal(await entry.inputValue(), previous);
+    assert.equal(await page.locator("#stepNavigation :focus").count(), 1, "undo must not move focus behind the open drawer");
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator("#openNavigation:focus").count(), 1);
+  });
+});
+
+test("short step lists show the current row and keep the proposal, next review and history reachable", { timeout: 40_000 }, async () => {
+  await withLocalReader(15, async (page, id) => {
+    await page.evaluate(async (id) => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      const draft = await draftStore.get(id);
+      draft.steps.forEach((step, i) => {
+        step.kind = i % 2 ? "navigation" : "click";
+        step.instruction = i % 2 ? "次のページへ移動する" : "【一覧を絞り込んで予約内容を確認】をクリック";
+        step.at = 1000 + i * 400;
+        step.imageState = { status: "protected", version: 1 };
+        step.privacyReview = { reviewRequired: true };
+        const shot = draft.screenshots[i];
+        shot.masks = [];
+        shot.privacyReview = { reviewRequired: true };
+        if (!i) shot.annotations = [{ id: "target", type: "rectangle", x: .1, y: .2, width: .15, height: .1, color: "#E20000", strokeWidth: 3 }];
+      });
+      await draftStore.put(draft);
+    }, id);
+    await page.reload();
+    await page.locator("#quickCopy").waitFor();
+    const hits = (node) => {
+      const r = node.getBoundingClientRect();
+      return r.height >= 44 && [r.top + 4, r.bottom - 4].every((y) =>
+        node.contains(document.elementFromPoint(r.left + r.width / 2, y)));
+    };
+    const resize = async (width, height) => {
+      await page.setViewportSize({ width, height });
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    };
+    const checkFocus = async selector => page.locator(selector).evaluate(node =>
+      node === document.activeElement && node.contains(document.elementFromPoint(
+        node.getBoundingClientRect().left + 10, node.getBoundingClientRect().top + 10)));
+    await page.locator('#steps [aria-current="step"]').focus();
+    for (let i = 0; i < 10; i++) await page.keyboard.press("ArrowDown");
+    await resize(1366, 330);
+    const rowRetained = await page.locator('#steps button[data-step-id="step-11"]').evaluate(hits);
+    assert.equal(await page.locator("#steps button:focus").getAttribute("data-step-id"), "step-11");
+    assert.equal(await page.locator('#steps [aria-current="step"]').getAttribute("data-step-id"), "step-1");
+    await resize(1366, 768);
+    await page.locator("#workSurface").evaluate(node => { node.scrollTop = node.scrollHeight; });
+    await page.locator("#quickCopy").focus();
+    await resize(1366, 330);
+    const movedTrigger = await checkFocus("#quickCopy");
+    await resize(683, 384);
+    const mobileTrigger = await checkFocus("#quickCopyCompact");
+    assert.deepEqual({ rowRetained, movedTrigger, mobileTrigger }, { rowRetained: true, movedTrigger: true, mobileTrigger: true });
+    await page.locator("#previewManual").focus();
+    for (const [width, height] of [[844,390],[1366,330],[915,412],[480,320],[320,356],[769,550],[1024,768]]) {
+      const size = width + "×" + height;
+      await page.setViewportSize({ width, height });
+      if (width <= 768) await page.locator("#openNavigation").click();
+      const current = page.locator('#steps [aria-current="step"]');
+      await current.waitFor();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      assert.equal(await current.evaluate(hits), true, size + " shows the active step");
+      for (const selector of ["#jumpReview", "#undo", "#redo"]) {
+        assert.equal(await page.locator(selector).evaluate(hits), true, size + " shows " + selector);
+      }
+      await current.focus();
+      await page.keyboard.press("ArrowDown");
+      assert.equal(await page.locator("#steps button:focus").evaluate(hits), true, size + " arrow focus");
+      await page.keyboard.press("Enter");
+      if (width <= 768) await page.locator("#openNavigation").click();
+      assert.equal(await current.evaluate(hits), true, size + " shows the step after selection");
+      assert.equal(await page.evaluate(() => document.querySelector(".layout").scrollTop), 0, size + " keeps the editor stable");
+      if (width <= 768) await page.keyboard.press("Escape");
+      await page.locator("#workSurface").evaluate(node => { node.scrollTop = 0; });
+      if (width > 768) {
+        for (const selector of ["#quickCopy", "#organizeSteps"]) {
+          assert.equal(await page.locator(selector).evaluate(hits), true, size + " shows " + selector);
+        }
+      }
+    }
+  });
+});
+
+test("inline image editing cannot reorder a different step via the step list", { timeout: 25_000 }, async () => {
+  await withLocalReader(5, async (page, id) => {
+    const other = page.locator('#steps button[data-step-id="step-2"]');
+    const keys = () => page.locator("#steps button").evaluateAll(nodes => nodes.map(row => row.dataset.stepId));
+    const original = await keys();
+    await openImageEditor(page);
+    await page.locator("#imageEditorDialog [data-editor-save]:enabled").waitFor();
+    await other.focus();
+    await page.keyboard.press("Alt+ArrowDown");
+    assert.deepEqual(await keys(), original);
+    assert.equal(await other.evaluate(node => node === document.activeElement), false);
+    assert.equal(await page.locator("#step-step-1").count(), 1);
+    await page.locator("header [data-editor-cancel]").click();
+    await page.locator("#imageEditorDialog").waitFor({ state: "hidden" });
+    await other.press("Alt+ArrowDown");
+    await page.locator("#saveState[data-state=saved]").waitFor();
+    const stored = await page.evaluate(async id => (await (await import("/storage/draft-store.js")).draftStore.get(id)).steps.map(row => row.id), id);
+    assert.deepEqual(stored, ["step-1","step-3","step-2","step-4","step-5"]);
+  });
+});
+
 test("the tablet tools are reachable without covering the step menu or scrolling content", { timeout: 30_000 }, async () => {
   await withLocalReader(2, async (page) => {
     for (const width of [769, 900, 1024, 1150]) {

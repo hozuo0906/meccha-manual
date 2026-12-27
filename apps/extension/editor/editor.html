@@ -63,8 +63,10 @@
       <div class="review-progress">
         <div><span id="reviewCount"></span><button type="button" id="jumpReview" class="text-button" hidden>次の要確認へ</button></div>
         <progress id="reviewProgress" value="0" max="1" aria-label="画像の確認状況"></progress>
-        <button id="quickCopy" type="button" aria-haspopup="dialog" hidden data-icon="copy"><span></span><small></small></button>
-        <button id="organizeSteps" type="button" class="secondary" aria-haspopup="dialog" hidden data-icon="organize">この手順書を整理 <span></span></button>
+        <div id="recordingSuggestions">
+          <button id="quickCopy" type="button" aria-haspopup="dialog" hidden data-icon="copy"><span></span><small></small></button>
+          <button id="organizeSteps" type="button" class="secondary" aria-haspopup="dialog" hidden data-icon="organize">この手順書を整理 <span></span></button>
+        </div>
       </div>
       <ol id="steps"></ol>
       <div class="nav-footer">

@@ -164,6 +164,7 @@ const workSurface = document.querySelector("#workSurface");
 const contextTools = document.querySelector("#contextTools");
 const imageDialog = document.querySelector("#imageEditorDialog");
 const previewButton = document.querySelector("#previewManual");
+const stepNavigation = document.querySelector("#stepNavigation");
 const reviewButton = document.querySelector("#jumpReview");
 const cleanup = createStepCleanup({
   draft, screenshotFor, imageStatus,
@@ -171,7 +172,7 @@ const cleanup = createStepCleanup({
   closePanels,
   show(id) {
     selectStep(id);
-    detail.querySelector("textarea")?.focus({ preventScroll: true });
+    focusReviewTarget();
   },
   async remove(ids) {
     const index = draft.steps.findIndex((step) => step.id === selectedStepId);
@@ -222,10 +223,7 @@ const writing = createWritingReview({
     const trigger = document.querySelector("#editWording");
     const target = source?.isConnected && !source.hidden ? source
       : trigger && !trigger.hidden ? trigger : detail.querySelector("textarea");
-    target?.focus({ preventScroll: true });
-    // The work surface scrolls on desktop and its parent scrolls on mobile.
-    // Keep the active control above the bottom toolbar at either width.
-    target?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    focusInEditor(target);
   }
 });
 const improveOutput = document.getElementById("writingFromOutput");
@@ -237,7 +235,7 @@ const preview = createManualPreview({
   draft, screenshotFor, imageStatus, imageLabel, openZoom,
   onEdit(stepId) {
     selectStep(stepId);
-    detail.querySelector("textarea")?.focus({ preventScroll: true });
+    focusInEditor(detail.querySelector("textarea"));
   }
 });
 document.querySelectorAll("[data-icon]").forEach((node) => node.prepend(icon(node.dataset.icon)));
@@ -258,9 +256,13 @@ function goToReview() {
   focusReviewTarget();
 }
 function focusReviewTarget() {
-  const focus = detail.querySelector(".screenshot-canvas, .image-state-placeholder button");
-  focus?.focus({ preventScroll: true });
-  focus?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  focusInEditor(detail.querySelector(".screenshot-canvas, .image-state-placeholder button"));
+}
+function focusInEditor(target) {
+  // The work surface scrolls on desktop and its parent scrolls on mobile.
+  // Keep the active control above the bottom toolbar at either width.
+  target?.focus({ preventScroll: true });
+  target?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 reviewButton.addEventListener("click", goToReview);
 
@@ -298,8 +300,16 @@ async function restoreHistory(source, destination) {
   selectedStepId = saved.selectedStepId; previewZoom = saved.zoom;
   title.value = draft.title; description.value = draft.description;
   historyGroup = null; displayFailures.clear(); uploadFailures.clear();
-  applyBranding(); render(); await persist(restoring ? "操作を取り消して、この端末に保存しました。" : "操作をやり直して、この端末に保存しました。");
-  detail.querySelector("textarea")?.focus({ preventScroll: true });
+  applyBranding();
+  render();
+  if (stepNavigation.dataset.panelOpen === "true") {
+    const action = document.querySelector(restoring ? "#undo" : "#redo");
+    (action.disabled ? stepNavigation.querySelector(".history-actions button:enabled") : action)?.focus();
+  } else {
+    closePanels();
+    focusInEditor(detail.querySelector("textarea, .editor-empty button"));
+  }
+  await persist(restoring ? "操作を取り消して、この端末に保存しました。" : "操作をやり直して、この端末に保存しました。");
 }
 function imageStatus(step) {
   if (pendingImages.has(step.id)) return "queued";
@@ -353,8 +363,9 @@ function updateImageSummary() {
   previewButton.disabled = imageDialog.open || !draft.steps.length || pendingImages.size > 0;
   document.querySelector("#copyDraft").disabled = imageDialog.open || !draft.steps.length || pendingImages.size > 0;
   addStepButton.disabled = imageDialog.open || draft.steps.length >= 200;
-  const navigation = document.querySelector("#stepNavigation");
-  navigation.classList.toggle("is-editing-image", imageDialog.open);
+  // The inline editor is not modal. Lock the step list from the start of
+  // decoding through close, including keyboard shortcuts and saving.
+  stepNavigation.inert = imageDialog.open || editorViewStates.has(selectedStepId);
   document.querySelector("#reviewCount").textContent = pending ? "準備中 " + pending + "件" : "画像確認 " + reviewed + " / " + total;
   refreshOutputReturn();
   document.querySelector("#stepCount").textContent = draft.steps.length;
@@ -380,7 +391,7 @@ function openPanel(name, trigger) {
   panel.dataset.panelOpen = "true"; trigger?.setAttribute("aria-expanded", "true");
   document.querySelector("#panelBackdrop").hidden = false;
   (panel.querySelector('[aria-current="step"]') || panel.querySelector("[data-close-panel]"))?.focus({ preventScroll: true });
-  if (name === "navigation") revealSelectedStep();
+  if (name === "navigation") revealStepRow();
 }
 
 function releasePreview(canvas) {
@@ -1065,14 +1076,38 @@ function renderStepArticle(step) {
   const uploadDetails=article.querySelector(".image-file-actions");if(uploadDetails)article.append(uploadDetails);
   updateContextTools(step); updateImageSummary(); applyBranding();
 }
-function revealSelectedStep() {
-  const selected = steps.querySelector('[aria-current="step"]');
+function revealStepRow(preferred) {
+  const selected = preferred ?? steps.querySelector('[aria-current="step"]');
   if (!selected || !steps.clientHeight) return;
   const row = selected.getBoundingClientRect(); const viewport = steps.getBoundingClientRect();
   // Scroll only the rail: scrollIntoView can move the image work surface or page.
   if (row.top < viewport.top + 8) steps.scrollTop += row.top - viewport.top - 8;
   else if (row.bottom > viewport.bottom - 8) steps.scrollTop += row.bottom - viewport.bottom + 8;
 }
+// In short windows keep both proposal actions together above the image.
+const suggestions = document.querySelector("#recordingSuggestions");
+const shortDesktop = matchMedia("(min-width: 769px) and (max-height: 560px)");
+function placeSuggestions() {
+  const active = document.activeElement;
+  const group = shortDesktop.matches ? workSurface : stepNavigation.querySelector(".review-progress");
+  if (suggestions.parentElement !== group) {
+    if (shortDesktop.matches) workSurface.prepend(suggestions);
+    else group.append(suggestions);
+  }
+  if (active?.id === "quickCopy" || active?.id === "quickCopyCompact") {
+    const trigger = [document.querySelector("#quickCopy"), document.querySelector("#quickCopyCompact")]
+      .find(button => button.getClientRects().length);
+    focusInEditor(trigger);
+  } else if (suggestions.contains(active)) {
+    focusInEditor(active.getClientRects().length ? active : document.querySelector("#openNavigation"));
+  }
+}
+placeSuggestions();
+shortDesktop.addEventListener("change", placeSuggestions);
+matchMedia("(max-width: 768px)").addEventListener("change", placeSuggestions);
+// Arrow keys can move focus to a row before Enter commits the selection.
+new ResizeObserver(() => revealStepRow(steps.querySelector("button:focus"))).observe(steps);
+
 function renderListOnly() {
   const previous = document.activeElement?.closest("#steps button")?.dataset.stepId;
   const scrollTop = steps.scrollTop;
@@ -1103,8 +1138,8 @@ function renderListOnly() {
   }
   steps.scrollTop = scrollTop;
   if (previous) steps.querySelector(`[data-step-id="${CSS.escape(previous)}"]`)?.focus({ preventScroll: true });
-  revealSelectedStep();
   updateImageSummary();
+  revealStepRow();
 }
 function selectStep(stepId) {
   if (imageDialog.open) { status.textContent = "画像の変更を適用するか、閉じてから手順を移動してください。"; return; }
@@ -1118,6 +1153,7 @@ function selectStep(stepId) {
   rememberView();
 }
 async function reorderStep(step, direction, focusList = false) {
+  if (imageDialog.open || stepNavigation.inert) return;
   remember(); moveStep(draft, step.id, direction); selectedStepId = step.id; render();
   if (focusList) steps.querySelector(`[data-step-id="${CSS.escape(step.id)}"]`)?.focus({ preventScroll: true });
   else detail.querySelector(".step-menu summary")?.focus({ preventScroll: true });
