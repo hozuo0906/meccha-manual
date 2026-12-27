@@ -20,6 +20,9 @@ const liveCount = document.querySelector("#liveCount");
 const liveTitle = document.querySelector("#liveTitle");
 const liveProgressLabel = document.querySelector(".live-progress-label");
 const liveDescription = document.querySelector("#liveDescription");
+const coverOption = document.querySelector("#coverOption");
+const saveCover = document.querySelector("#saveCover");
+const emptyDraftHint = document.querySelector("#emptyDraftHint");
 const liveCurrentStep = document.querySelector("#liveCurrentStep");
 const liveCurrentStatus = document.querySelector("#liveCurrentStatus");
 const liveImageSummary = document.querySelector("#liveImageSummary");
@@ -431,6 +434,23 @@ async function closeSidePanel() {
   return response?.closed === true;
 }
 
+function captureIsIdle(state) {
+  return state && (state.phase === null || state.phase === "idle")
+    && !state.sessionId && !state.recording && !state.restorePending;
+}
+
+async function reopenDraft(draftId) {
+  const mayClose = captureStateAvailable && captureIsIdle(currentCaptureState);
+  await openDraftEditor(draftId, { waitForReady: mayClose });
+  // A different window may have started recording while the editor was loading.
+  if (!mayClose || !captureStateAvailable || !captureIsIdle(currentCaptureState)) return;
+  const latest = await send({ type: "capture:status" }).catch(() => null);
+  if (!captureIsIdle(latest)) return;
+  if (!await closeSidePanel().catch(() => false)) {
+    showStatus("編集画面を開きました。記録パネルは手動で閉じてください。", "success");
+  }
+}
+
 async function readDraftSummaries() {
   // Keep only list metadata in memory, never the backing pixels of an edited image.
   return (await draftStore.list()).map((draft) => ({
@@ -464,11 +484,8 @@ function renderDrafts(items = []) {
     open.dataset.draftId = draft.id;
     open.textContent = "開く";
     open.setAttribute("aria-label", `「${title.textContent}」を開く`);
-    open.addEventListener("click", () => withError(async () => {
-      await openDraftEditor(draft.id);
-      statusOverride = "";
-      showStatus("手順書の編集画面を開きました。", "success");
-    }, "編集画面を開けませんでした。手順書はこの端末に残っています。もう一度開いてください。", open, "開く…"));
+    open.addEventListener("click", () => withError(() => reopenDraft(draft.id),
+      "編集画面を開けませんでした。手順書はこの端末に残っています。もう一度開いてください。", open, "開く…"));
     content.append(title, detail);
     card.append(icon, content, open);
     drafts.append(card);
@@ -536,6 +553,7 @@ function renderStatus(state = {}, imageEntries = []) {
   }
   if ((state.sessionId ?? null) !== liveSessionId) {
     if (discardDialog.open) discardDialog.close("keep");
+    coverSessionId = null;
     liveSessionId = state.sessionId ?? null;
     followLiveTail = true;
     programmaticFollowPending = false;
@@ -728,12 +746,46 @@ async function showFinishFailureOutcome() {
   showStatus(statusOverride, "error");
 }
 
+function eligibleCoverSession() {
+  const state = currentCaptureState;
+  return captureStateAvailable && state.phase === "recording" && !state.restorePending
+    && !state.paused && !state.finishFailed && !state.reinjectionFailed && !state.captureLimitReached
+    && Array.isArray(state.events) && state.events.length === 0 && typeof state.sessionId === "string"
+    && state.sessionId ? (state.coverSessionId ?? state.sessionId) : null;
+}
+
+function syncCoverChoice() {
+  const eligible = eligibleCoverSession();
+  // The panel can retain its active element while focus is in the recorded page.
+  const hadFocus = document.activeElement === saveCover && document.hasFocus();
+  if (coverSessionId !== eligible) coverSessionId = null;
+  coverOption.hidden = !eligible;
+  saveCover.checked = Boolean(coverSessionId);
+  saveCover.disabled = !eligible || operationInFlight;
+  emptyDraftHint.hidden = !captureStateAvailable || finish.hidden || currentCaptureState.events?.length !== 0;
+  setText(emptyDraftHint, saveCover.checked
+    ? "終了時に表示中の画面を未加工で保存します。個人情報の写り込みにご注意ください。"
+    : currentCaptureState.phase === "finish_failed"
+      ? "再試行時は画面を撮影しません。手順は後から追加できます。"
+      : "このまま終了すると、画像のない下書きが開きます。手順は後から追加できます。");
+  if (hadFocus && !eligible && !operationInFlight) {
+    const next = [pause, resume, restore, finish, start].find((button) => !button.hidden && !button.disabled && button.getClientRects?.().length);
+    (next || status).focus?.();
+  }
+}
+
+saveCover.addEventListener("change", () => {
+  coverSessionId = !saveCover.disabled && saveCover.checked ? eligibleCoverSession() : null;
+  syncCoverChoice();
+});
+
 function syncControlAvailability() {
   const active = ["recording", "paused", "finish_failed", "reinjection_failed", "cancel_failed"].includes(currentCaptureState.phase);
   const unavailable = Boolean(currentCaptureState.restorePending || ["starting", "restore_pending"].includes(currentCaptureState.phase));
   for (const button of [start, pause, finish, resume, cancel, restore]) button.disabled = operationInFlight || !captureStateAvailable;
   start.disabled = operationInFlight || active || unavailable || !captureStateAvailable;
   mode.disabled = start.disabled;
+  syncCoverChoice();
 }
 
 async function withError(action, fallback, button, pendingLabel) {
@@ -776,7 +828,9 @@ async function withError(action, fallback, button, pendingLabel) {
     syncControlAvailability();
     if (captureStateAvailable && (status.textContent === pendingLabel || statusOverride)) renderStatus(currentCaptureState, liveImages);
     const focusUnclaimed = !document.activeElement || document.activeElement === document.body || document.activeElement === button;
-    if (hadFocus && focusUnclaimed) {
+    if (hadFocus && focusUnclaimed && button?.dataset?.draftId && statusOverride) {
+      status.focus?.();
+    } else if (hadFocus && focusUnclaimed) {
       const target = !button.hidden && !button.disabled && button.getClientRects?.().length
         ? button : [pause, resume, restore, start, finish].find((candidate) => !candidate.hidden && !candidate.disabled && candidate.getClientRects?.().length);
       target?.focus({ preventScroll: true });
@@ -806,7 +860,11 @@ finish.addEventListener("click", async () => {
   syncControlAvailability();
   showStatus("記録を端末に保存しています。編集画面が開くまでお待ちください。");
   try {
-    const result = await send({ type: "capture:finish" });
+    const result = await send({
+      type: "capture:finish",
+      sessionId: liveSessionId ?? undefined,
+      ...(coverSessionId && coverSessionId === eligibleCoverSession() ? { coverSessionId } : {})
+    });
     if (!result?.draftId) {
       await showFinishFailureOutcome();
       return;
@@ -861,6 +919,7 @@ finish.addEventListener("click", async () => {
   } finally {
     finishInFlight = false;
     operationInFlight = false;
+    coverSessionId = null;
     finish.textContent = originalLabel;
     finish.removeAttribute?.("aria-busy");
     syncControlAvailability();
@@ -928,6 +987,7 @@ let statusOverride = "";
 let liveImages = [];
 let localDrafts = [];
 let liveSessionId = null;
+let coverSessionId = null;
 let followLiveTail = true;
 let programmaticFollowPending = false;
 

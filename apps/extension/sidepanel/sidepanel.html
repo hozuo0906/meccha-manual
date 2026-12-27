@@ -66,6 +66,11 @@
         <span id="liveCount" class="count-badge">0</span>
       </div>
       <p id="liveDescription" class="live-description">このタブで操作すると、ここに手順が追加されます。</p>
+      <label id="coverOption" class="cover-option" hidden>
+        <input id="saveCover" type="checkbox" autocomplete="off" aria-describedby="emptyDraftHint" disabled>
+        <span>操作がない場合、今の画面を1枚残す</span>
+      </label>
+      <p id="emptyDraftHint" class="empty-draft-hint" hidden></p>
       <ol id="liveSteps" class="step-list"></ol>
     </section>
 

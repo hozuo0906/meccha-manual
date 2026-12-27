@@ -411,7 +411,7 @@ async function currentClickTarget(session, event, phase) {
 
 async function takeScreenshot(session, assertCurrent = () => undefined, event) {
   rememberCaptureTargetWindow(session);
-  // The finish path can request a cover screenshot before any event has
+  // An explicitly requested cover may be the first screenshot, before any event has
   // established a generation. Register one here so an activation away and
   // back during the capture cannot make an old image look current.
   const captureGeneration = captureEventGenerations.get(session.tabId)
@@ -598,9 +598,16 @@ async function prepareRetryViewport(session) {
   await applyResponsiveViewport({ windowId: session.windowId, tabId: session.tabId, viewport, windowsApi: chrome.windows, measure: measureViewport });
 }
 
-async function finishCapture() {
+async function finishCapture(coverSessionId, expectedSessionId) {
   let session = await getSession();
   if (!session || !["recording", "paused", "finish_failed", "reinjection_failed"].includes(session.phase)) throw new Error("終了できる記録がありません");
+  // A different panel may have replaced or resumed the recording since the user opted in.
+  // Check under the session lock, before stopping the recorder or reading its images.
+  const coverRequested = coverSessionId !== undefined;
+  if ((expectedSessionId !== undefined && expectedSessionId !== session.id) ||
+      (coverRequested && (typeof coverSessionId !== "string" || !coverSessionId || coverSessionId !== (session.coverSessionId ?? session.id)))) {
+    throw new Error("記録が切り替わりました。現在の記録を確認してから、もう一度お試しください。");
+  }
   let draftId;
   let imageCount = 0;
   let missingImageCount = 0;
@@ -642,7 +649,8 @@ async function finishCapture() {
         .map((event) => imageByEventId.get(event.eventId))
         .filter(Boolean)
         .map((image) => { const review = imageReviewState(image); return { id: image.id, dataUrl: image.dataUrl, masks: [], ...(image.annotations ? { annotations: image.annotations } : {}), privacyReview: review.privacyReview }; });
-      if (!session.events.length) {
+      if (coverRequested && session.phase === "recording" && !session.paused && !session.finishFailed &&
+          !session.reinjectionFailed && !session.restorePending && !session.captureLimitReached && !session.events.length) {
         await waitForScreenshotSlot(session);
         const result = await takeScreenshot(session);
         const dataUrl = typeof result === "string" ? result : result.dataUrl;
@@ -1046,7 +1054,7 @@ async function resumeCapture(tabId) {
   try {
     retainedEvents = await stopRecorder(tabId, "retain");
     resumeBase = mergePendingEventsWithoutImages(session, retainedEvents);
-    const resumedSession = { ...resumeBase, phase: "recording", paused: false, reinjectionFailed: false, failureCategory: undefined };
+    const resumedSession = { ...resumeBase, coverSessionId: crypto.randomUUID(), phase: "recording", paused: false, reinjectionFailed: false, failureCategory: undefined };
     await persistRecoveryJournal(session.id, resumedSession.events || [], "recording");
     await setSession(resumedSession);
     await stopRecorder(tabId, "release");
@@ -1080,6 +1088,7 @@ async function captureStatus() {
     mode: session?.mode,
     startViewport: session?.startViewport,
     sessionId: session?.id,
+    coverSessionId: session?.coverSessionId ?? session?.id,
     events: session?.events || [],
     stepImageRefs: session?.stepImageRefs || [],
     captureLimitReached: session?.captureLimitReached,
@@ -1092,6 +1101,7 @@ async function captureStatus() {
 async function closeCaptureSidePanel(windowId) {
   if (!Number.isInteger(windowId) || !chrome.sidePanel?.close) return { closed: false };
   try {
+    if (await getSession()) return { closed: false };
     await chrome.sidePanel.close({ windowId });
     return { closed: true };
   } catch {
@@ -1361,12 +1371,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message?.schema === HANDOFF_PAGE_READY_SCHEMA && message?.type === "handoff.access-return") return handleHandoffAccessReturn(message, sender);
     if (message?.type === "handoff.office-return-consume" && fromExtensionPage) return handleOfficeReturnConsume(message, sender);
     if (message?.type === "capture:start" && fromExtensionPage) return serializeSessionOperation(() => startCapture(message.tabId, message.mode));
-    if (message?.type === "capture:finish" && fromExtensionPage) return serializeSessionOperation(() => finishCapture());
+    if (message?.type === "capture:finish" && fromExtensionPage) return serializeSessionOperation(() => finishCapture(message.coverSessionId, message.sessionId));
     if (message?.type === "capture:pause" && fromExtensionPage) return serializeSessionOperation(() => pauseCapture());
     if (message?.type === "capture:cancel" && fromExtensionPage) return serializeSessionOperation(() => cancelCapture(message.sessionId));
     if (message?.type === "capture:restore" && fromExtensionPage) return serializeSessionOperation(() => retryRestore());
     if (message?.type === "capture:resume" && fromExtensionPage) return serializeSessionOperation(() => resumeCapture(message.tabId));
-    if (message?.type === "capture:close-panel" && fromExtensionPage) return closeCaptureSidePanel(message.windowId);
+    if (message?.type === "capture:close-panel" && fromExtensionPage) return serializeSessionOperation(() => closeCaptureSidePanel(message.windowId));
     if (message?.type === "editor:ready" && fromExtensionPage) return { ready: message.ready === true };
     if (message?.type === "capture:status") return captureStatus();
     if (message?.type === "capture:prepare-click") return serializeSessionOperation(() => prepareClick(message, sender));

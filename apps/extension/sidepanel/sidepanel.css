@@ -141,6 +141,14 @@ label { display: block; margin-bottom: 8px; font-size: .875rem; font-weight: 700
 .live-section .section-heading h2 { font-size: .9rem; }
 .live-description { margin: 0 0 14px; color: var(--muted); font-size: .875rem; }
 .live-section:has(.step-card) .live-description { display: none; }
+.cover-option {
+  min-height: 44px; display: flex; align-items: center; gap: 9px; padding: 8px 10px;
+  border: 1px solid var(--line); border-radius: 10px; cursor: pointer; font-size: .8125rem;
+}
+.cover-option:has(:checked) { border-color: var(--teal); background: var(--mint); }
+.cover-option span { text-wrap: balance; }
+.cover-option input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--teal); cursor: inherit; }
+.empty-draft-hint { font-size: .8125rem; color: var(--muted); }
 .step-list { padding: 0; list-style: none; }
 .step-card { min-width: 0; display: grid; gap: 8px; padding: 14px 0; border-bottom: 1px solid var(--line); }
 .step-card:first-child { padding-top: 4px; }
@@ -211,6 +219,7 @@ label { display: block; margin-bottom: 8px; font-size: .875rem; font-weight: 700
   .shell:has(#liveSection:not([hidden])) { display: block; }
   .live-section { overflow: visible; }
   .live-progress { position: static; }
+  .cover-option input { scroll-margin-bottom: calc(var(--controls-height, 0px) + 12px); }
 }
 @media (prefers-reduced-motion: no-preference) {
   button, select { transition: color .15s ease, background-color .15s ease, border-color .15s ease; }
