@@ -195,15 +195,19 @@ label { display: block; margin-bottom: 8px; font-size: .875rem; font-weight: 700
   grid-template-columns: minmax(0,1fr) auto; column-gap: 8px; background: var(--water); border-color: #357492;
 }
 .live-progress:has(.live-latest:not([hidden])) strong { -webkit-line-clamp: 1; }
-/* While reading, a transient image state must not push the list down a row.
-   Each step keeps its full status and the summary remains available to AT. */
-.live-progress:has(.live-latest:not([hidden])) .live-images {
-  display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  font-size: .8125rem; color: var(--muted);
-}
-.live-progress:has(.live-latest:not([hidden])) .live-current-status {
+.live-image-priority { display: none; }
+/* Keep the complete, original breakdown for assistive technology. Fit whole
+   warnings on a single line so the step being read never moves on refresh. */
+.live-progress:has(.live-latest:not([hidden])) :is(.live-current-status, .live-image-summary) {
   position: absolute; overflow: hidden; clip-path: inset(50%); width: 1px; height: 1px;
 }
+.live-progress:has(.live-latest:not([hidden])) .live-image-priority {
+  display: flex; flex-wrap: wrap; align-content: flex-start; gap: 4px 10px;
+  width: 100%; min-width: 0; height: 1lh; overflow: hidden;
+  font-size: .8125rem; font-variant-numeric: tabular-nums; color: var(--muted);
+}
+.live-image-priority span { flex: none; white-space: nowrap; }
+.live-image-priority span:first-child { color: var(--ink); font-weight: 650; }
 .live-latest { grid-area: 1 / 2 / 3; padding: 6px 8px; align-self: center; font-size: .8125rem; gap: 4px; font-variant-numeric: tabular-nums; }
 .live-latest .icon { width: 16px; stroke-width: 2; }
 .live-section { flex: 1 1 auto; min-height: 94px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scroll-padding-block: 6px; padding: 12px 6px; margin: 6px -6px; }
@@ -286,6 +290,7 @@ label { display: block; margin-bottom: 8px; font-size: .875rem; font-weight: 700
   .draft-toolbar #backToRecord { padding-inline: 2px; }
 }
 @media (max-width: 299px) {
+  .live-latest .icon { display: none; }
   .brand-header .draft-jump .icon { display: none; }
 }
 @media (max-width: 250px) {

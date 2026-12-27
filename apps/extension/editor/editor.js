@@ -342,6 +342,7 @@ async function restoreHistory(source, destination) {
   Object.assign(draft, { title: saved.title, description: saved.description, steps: saved.steps, screenshots: saved.screenshots, branding: saved.branding });
   selectedStepId = saved.selectedStepId; previewZoom = saved.zoom;
   title.value = draft.title; description.value = draft.description;
+  syncTitleDisplay();
   historyGroup = null; displayFailures.clear(); uploadFailures.clear();
   for (const [stepId, failure] of saved.uploadFailures) uploadFailures.set(stepId, failure);
   applyBranding();
@@ -467,8 +468,15 @@ let activeImageEditor = null;
 let persistQueue = Promise.resolve();
 let queuedWrites = 0;
 
+function syncTitleDisplay() {
+  // Keep the native input as the sole editable control, including for IME and undo.
+  document.querySelector(".title-summary").textContent = title.value;
+  document.querySelector(".settings-title").textContent = title.value.trim() || "無題の手順書";
+}
 title.value = draft.title;
 description.value = draft.description;
+syncTitleDisplay();
+title.addEventListener("input", syncTitleDisplay);
 
 async function refreshCloudReference(reference) {
   if (!reference && chrome.storage?.local?.get) {
@@ -1250,7 +1258,10 @@ function render() {
   contextTools.hidden = imageDialog.open;
   const article = document.createElement("article"); article.className = "step-article"; article.id = `step-${step.id}`; article.dataset.stepId = step.id;
   const headingRow = document.createElement("div"); headingRow.className = "step-heading";
-  const heading = document.createElement("h3"); const count = document.createElement("span"); count.textContent = `手順 ${step.order} / ${draft.steps.length}`; heading.append(count);
+  const heading = document.createElement("h3");
+  const count = document.createElement("span");
+  count.textContent = `${step.order} / ${draft.steps.length}`;
+  heading.append("手順 ", count);
   function adjacent(direction, label, glyph) {
     const control = button("", () => {
       const index = draft.steps.findIndex((current) => current.id === step.id);

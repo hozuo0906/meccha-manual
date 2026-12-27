@@ -76,14 +76,16 @@ test("sidepanel distinguishes completed, pending, missing, protected and intenti
   const events = statuses.map((status) => ({ eventId: status }));
   const refs = statuses.map((status) => ({ eventId: status, status, reason: status === "protected" ? "unsupported_iframe" : null, version: 1 }));
   const images = [{ eventId: "ready", id: "ready-image", status: "ready", dataUrl: "data:image/jpeg;base64,AA" }, { eventId: "protected", id: "protected-image", status: "protected", reason: "unsupported_iframe", dataUrl: "data:image/jpeg;base64,AA" }];
-  assert.equal(view.summary(events, images, refs), "画像あり 2/7・準備中 2・取得できず 2・要確認 1・説明のみ 1");
+  const summary = view.summary(events, images, refs);
+  assert.equal(summary.full, "画像あり 2/7・準備中 2・取得できず 2・要確認 1・説明のみ 1");
+  assert.deepEqual([...summary.priority], ["取得できず 2", "要確認 1", "準備中 2", "説明のみ 1", "画像あり 2/7"]);
   assert.equal(view.label(events[5], images, refs), "保護した領域の確認が必要です");
   assert.equal(view.label(events[6], images, refs), "説明のみの手順");
   const rawImage = { eventId: "raw", id: "raw-image", status: "protected", dataUrl: "data:image/jpeg;base64,AA", privacyReview: { reviewRequired: true, reasonCodes: ["manual_image_review"] } };
   const rawEvent = { eventId: "raw" };
   const rawRef = { eventId: "raw", status: "protected", reason: null, version: 1 };
   assert.equal(view.label(rawEvent, [rawImage], [rawRef]), "画像の確認が必要です");
-  assert.equal(view.summary([rawEvent], [rawImage], [rawRef]), "画像あり 1/1・要確認 1");
+  assert.equal(view.summary([rawEvent], [rawImage], [rawRef]).full, "画像あり 1/1・要確認 1");
   assert.match(view.review(rawImage, rawRef), /画像を表示しています/);
   assert.match(view.reason("unsupported_iframe"), /埋め込み領域/);
   assert.match(view.reason("screen_changed"), /過去の画面/);
@@ -95,7 +97,8 @@ test("sidepanel displays failed saved-image decoding separately and does not cla
   const image = { eventId: "one", id: "broken-image", status: "ready", dataUrl: "data:image/jpeg;base64,AA" };
   view.failedDisplayImages.add("broken-image");
   assert.equal(view.label(event, [image], []), "保存済みの画像を読み込めませんでした");
-  assert.match(view.summary([event], [image], []), /画像あり 0\/1.*表示できず 1/);
+  assert.match(view.summary([event], [image], []).full, /画像あり 0\/1.*表示できず 1/);
+  assert.equal(view.summary([event], [image], []).priority[0], "表示できず 1");
   view.failedDisplayImages.delete("broken-image");
   assert.equal(view.label(event, [image], []), "保存済み");
 });

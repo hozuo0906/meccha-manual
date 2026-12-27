@@ -265,7 +265,9 @@ export const SHARE_PRACTICE_CSS = `
   width:min(1100px,calc(100vw - 24px));height:min(900px,calc(100dvh - 24px));max-width:none;max-height:none;
   padding:0;border:1px solid var(--line);border-radius:16px;background:white;color:var(--ink);overflow-wrap:anywhere;
 }
-.shared-practice[open] {display:grid;grid-template-rows:auto minmax(0,1fr) auto;animation:reader-reveal 160ms ease-out}
+/* Keep interactive controls stationary while the practice sheet opens. */
+.shared-practice[open] {display:grid;grid-template-rows:auto minmax(0,1fr) auto;animation:practice-reveal 160ms ease-out}
+@keyframes practice-reveal {from{opacity:.7}}
 .shared-practice::backdrop {background:#14262bcb}
 .shared-practice [hidden] {display:none!important}
 .shared-practice :is(h2,h3,p) {margin:0}
@@ -314,6 +316,7 @@ export const SHARE_PRACTICE_CSS = `
 }
 .practice-detail,.practice-caption-detail {display:none}
 .practice-footer {border-top:1px solid var(--line)}
+.practice-footer button {min-width:44px;min-height:46px}
 .practice-notice {font-size:14px;color:var(--muted);flex:1}
 .practice-result {grid-row:2;overflow:auto;display:flex;align-items:center;justify-content:safe center;flex-direction:column;gap:16px;padding:24px;text-align:center}
 .practice-resume {background:var(--teal);color:white;border-color:var(--teal)}
@@ -345,6 +348,7 @@ export const SHARE_PRACTICE_CSS = `
 @media(min-width:470px) and (max-height:500px) {
   .shared-practice {width:100vw;height:100dvh;border-radius:0;border:0}
   .practice-header,.practice-footer {gap:8px;padding:6px 12px}
+  .practice-footer {padding-bottom:max(8px,env(safe-area-inset-bottom))}
   .practice-notice {font-size:13px;line-height:1.5;flex:1}
   .practice-position {padding-inline:3px}
   .practice-body {display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);padding:12px 14px;gap:12px}

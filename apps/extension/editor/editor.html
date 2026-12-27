@@ -17,6 +17,7 @@
       <label class="title-entry" for="title" data-icon="edit" title="タイトルを編集">
         <span class="sr-only">手順書のタイトル</span>
         <input id="title" placeholder="手順書のタイトル" aria-description="64文字以内">
+        <span class="title-summary" aria-hidden="true"></span>
       </label>
       <div class="save-feedback">
         <span id="saveState" class="save-state" role="status" aria-live="polite" data-state="saved">端末に保存済み</span>
@@ -29,6 +30,7 @@
         <summary data-icon="tune" aria-label="手順書の説明・見た目" title="手順書の説明・見た目"><span>設定</span></summary>
         <div class="description-popover">
           <h2>手順書の設定</h2>
+          <p class="settings-title"></p>
           <label for="description">手順書の説明</label>
           <textarea id="description" placeholder="目的や作業前に準備するもの"></textarea>
           <label class="brand-color-label">テーマカラー<input id="brandColor" type="color" value="#087f7a"></label>

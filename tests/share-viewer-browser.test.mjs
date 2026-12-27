@@ -332,6 +332,38 @@ test("shared practice identifies the last skip until every frame in the last ste
     await page.locator(".practice-detail").tap();
     assert.match(await page.locator(".practice-message").innerText(), /2 \/ 2/);
     assert.ok(await page.locator(".practice-resume").isHidden());
+    await page.locator(".practice-close").click();
+    // Check the opening frames as well as the settled layout. Wider glyphs can
+    // add a line to the notice and move the button across a subpixel boundary.
+    for (const [width, height, spacing] of [[480, 320, "1.4px"], [470, 304, ""], [844, 390, ""]]) {
+      await page.setViewportSize({ width, height });
+      const clipped = await page.locator(".reader-practice").evaluate((launch, spacing) => {
+        launch.click();
+        const dialog = document.querySelector(".shared-practice");
+        const footer = dialog.querySelector(".practice-footer");
+        footer.style.fontFamily = spacing ? "sans-serif" : "";
+        const buttons = [...footer.querySelectorAll("button")];
+        for (const button of buttons) button.style.letterSpacing = spacing;
+        const opening = dialog.getAnimations();
+        for (const animation of opening) animation.pause();
+        const failures = [];
+        for (const ms of [0, 2, 16, 32, 64, 120, 160]) {
+          for (const animation of opening) animation.currentTime = ms;
+          for (const button of buttons) {
+            const r = button.getBoundingClientRect();
+            const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+            if (r.width < 44 || r.height < 44 || r.x < 0 || r.right > innerWidth || r.bottom > innerHeight - 6 ||
+                footer.scrollWidth > footer.clientWidth || !button.contains(hit)) {
+              failures.push({ ms, button:button.className, width:r.width, height:r.height, bottomGap:innerHeight - r.bottom });
+            }
+          }
+        }
+        for (const animation of opening) animation.finish();
+        return failures;
+      }, spacing);
+      assert.deepEqual(clipped, [], "practice buttons and focus rings stay in view while opening at " + width);
+      await page.locator(".practice-close").click();
+    }
   } finally {
     await context?.close();
     server.closeAllConnections?.();

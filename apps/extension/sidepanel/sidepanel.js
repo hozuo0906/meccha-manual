@@ -31,6 +31,7 @@ const emptyDraftHint = document.querySelector("#emptyDraftHint");
 const liveCurrentStep = document.querySelector("#liveCurrentStep");
 const liveCurrentStatus = document.querySelector("#liveCurrentStatus");
 const liveImageSummary = document.querySelector("#liveImageSummary");
+const liveImagePriority = document.querySelector("#liveImagePriority");
 const failedDisplayImages = new Set();
 const stepRenderKeys = new WeakMap();
 const liveLatest = document.querySelector("#liveLatest");
@@ -191,15 +192,17 @@ function imageSummaryFor(events, imageEntries, imageRefs) {
     else if (["unavailable", "failed"].includes(state)) counts.missing += 1;
     else counts.pending += 1;
   }
-  return [
-    `画像あり ${counts.ready + counts.protected}/${events.length}`,
-    counts.pending ? `準備中 ${counts.pending}` : null,
-    counts.missing ? `取得できず ${counts.missing}` : null,
-    counts.protected ? `要確認 ${counts.protected}` : null,
-    counts.none ? `説明のみ ${counts.none}` : null,
-    counts.displayFailed ? `表示できず ${counts.displayFailed}` : null,
-    counts.readFailed ? `読み込めず ${counts.readFailed}` : null
-  ].filter(Boolean).join("・");
+  const saved = `画像あり ${counts.ready + counts.protected}/${events.length}`;
+  const pending = counts.pending && `準備中 ${counts.pending}`;
+  const missing = counts.missing && `取得できず ${counts.missing}`;
+  const review = counts.protected && `要確認 ${counts.protected}`;
+  const none = counts.none && `説明のみ ${counts.none}`;
+  const displayFailed = counts.displayFailed && `表示できず ${counts.displayFailed}`;
+  const readFailed = counts.readFailed && `読み込めず ${counts.readFailed}`;
+  return {
+    full: [saved, pending, missing, review, none, displayFailed, readFailed].filter(Boolean).join("・"),
+    priority: [missing, readFailed, displayFailed, review, pending, none, saved].filter(Boolean)
+  };
 }
 
 function updateLiveLatestVisibility() {
@@ -381,7 +384,15 @@ function renderLiveSteps(events = [], imageEntries = [], imageRefs = []) {
   const scrollAnchor = followLiveTail ? null : captureLiveScrollAnchor();
   const previousCount = liveSteps.children.length;
   setText(liveCount, String(events.length));
-  setText(liveImageSummary, events.length ? imageSummaryFor(events, imageEntries, imageRefs) : "");
+  const summary = events.length ? imageSummaryFor(events, imageEntries, imageRefs) : { full: "", priority: [] };
+  if (liveImageSummary.textContent !== summary.full) {
+    liveImageSummary.textContent = liveImagePriority.title = summary.full;
+    liveImagePriority.replaceChildren(...summary.priority.map(label => {
+      const item = document.createElement("span");
+      item.textContent = label;
+      return item;
+    }));
+  }
   liveImageSummary.hidden = events.length === 0;
   const images = new Map(imageEntries.map((entry) => [entry.eventId, entry]));
   // Keep unchanged screenshots and keyboard focus in place as the queue advances.

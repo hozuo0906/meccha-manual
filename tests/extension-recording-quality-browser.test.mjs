@@ -593,6 +593,84 @@ test('sidepanel follows the actual inner scroller, preserves reading position an
   await page.close();
 }));
 
+test("sidepanel keeps whole image warnings and a reachable jump while reading older steps", { timeout: 30_000 }, async () => withBrowser(async (browser, base) => {
+  const page = await browser.newPage({ viewport: { width: 360, height: 720 }, reducedMotion: "reduce" });
+  await page.goto(base + "/sidepanel/sidepanel.html");
+  await page.evaluate(() => {
+    fixture.setState("recording", 8);
+    for (const image of [...fixture.images, ...fixture.state.stepImageRefs]) image.status = "protected";
+    for (const image of fixture.images) image.privacyReview = { reviewRequired: true, reasonCodes: ["manual_image_review"] };
+  });
+  const history = page.locator("#liveSection");
+  const latest = page.locator("#liveLatest");
+  const summary = page.locator("#liveImageSummary");
+  const priority = page.locator("#liveImagePriority");
+  await page.waitForFunction(() => document.querySelector("#liveSection").scrollTop > 0);
+  await history.focus();
+  await history.evaluate(list => list.scrollTop = 0);
+  await latest.waitFor();
+  const first = page.locator("#liveSteps > :first-child");
+  const priorTop = (await first.boundingBox()).y;
+  await page.evaluate(() => {
+    fixture.state.events.push({ eventId: "pending", kind: "scroll", at: 9 });
+    fixture.state.stepImageRefs.push({ eventId: "pending", version: 1, status: "queued" });
+  });
+  await page.waitForFunction(() => document.querySelector("#latestLabel").textContent === "新着 1件");
+  assert.ok(Math.abs((await first.boundingBox()).y - priorTop) < 2);
+  assert.equal(await summary.textContent(), "画像あり 8/9・準備中 1・要確認 8");
+  assert.equal(await page.locator("#liveProgress").getAttribute("aria-live"), "off");
+  assert.ok(await priority.isVisible(), "history needs a compact summary with the review count first");
+  assert.equal(await priority.getAttribute("aria-hidden"), "true", "keep one accessible breakdown");
+
+  async function checkPriority(firstLabel) {
+    const labels = await priority.evaluate(node => {
+      const bounds = node.getBoundingClientRect();
+      const visible = [...node.children].filter(item => item.getBoundingClientRect().top < bounds.bottom - 1);
+      return visible.map(item => {
+        const box = item.getBoundingClientRect();
+        return box.right <= bounds.right + 1 && box.bottom <= bounds.bottom + 1 && item.scrollWidth <= item.clientWidth + 1 ? item.textContent : "clipped";
+      });
+    });
+    assert.equal(labels[0], firstLabel);
+    assert.ok(!labels.includes("clipped"), "never show half of a label or hide its count");
+    assert.ok(await latest.evaluate(button => {
+      const box = button.getBoundingClientRect();
+      return box.width >= 44 && box.height >= 44 && box.right <= innerWidth && box.bottom <= innerHeight &&
+        button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    }));
+    assert.equal(await priority.getAttribute("title"), await summary.textContent());
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  }
+  await checkPriority("要確認 8");
+  await page.screenshot({ path: resolve(evidence, "sidepanel-history-review.png") });
+  await page.setViewportSize({ width: 320, height: 480 });
+  await checkPriority("要確認 8");
+  await page.screenshot({ path: resolve(evidence, "sidepanel-history-review-320.png") });
+  await page.setViewportSize({ width: 280, height: 420 });
+  await page.addStyleTag({ content: ".live-progress { font-family: monospace }" });
+  await page.emulateMedia({ forcedColors: "active" });
+  await checkPriority("要確認 8");
+  const compactTop = (await first.boundingBox()).y;
+  await page.evaluate(() => {
+    for (let i = 9; i < 200; i++) {
+      const eventId = "missing-" + i;
+      fixture.state.events.push({ eventId, kind: "click", at: i + 1 });
+      fixture.state.stepImageRefs.push({ eventId, version: 1, status: "failed" });
+    }
+  });
+  await page.waitForFunction(() => document.querySelector("#latestLabel").textContent === "新着 192件");
+  await checkPriority("取得できず 191");
+  assert.equal(await summary.textContent(), "画像あり 8/200・準備中 1・取得できず 191・要確認 8");
+  assert.ok(Math.abs((await first.boundingBox()).y - compactTop) < 2);
+  assert.ok(await history.evaluate(list => list === document.activeElement));
+  await page.screenshot({ path: resolve(evidence, "sidepanel-history-missing.png") });
+  await latest.press("Enter");
+  await page.waitForFunction(() => document.querySelector("#liveLatest").hidden);
+  assert.ok(await priority.isHidden());
+  assert.equal(await page.locator("#liveProgress").getAttribute("aria-live"), "polite");
+  assert.ok(await history.evaluate(list => list === document.activeElement && list.scrollHeight - list.scrollTop - list.clientHeight < 2));
+}));
+
 test("sidepanel respects a scroll on the first frame after following new steps", { timeout: 20_000 }, async () => withBrowser(async (browser, base) => {
   const page = await browser.newPage({ viewport: { width: 320, height: 560 }, reducedMotion: "reduce" });
   await page.goto(base + "/sidepanel/sidepanel.html");
@@ -825,7 +903,8 @@ test('unit: sidepanel distinguishes a temporary image-list read error from missi
   const refs=[{eventId:event.eventId,status:'ready',version:1}];
   assert.equal(context.state(event,[],refs).status,'read_failed');
   assert.equal(context.label(event,[],refs),'画像を読み込めませんでした');
-  assert.match(context.summary([event],[],refs),/読み込めず 1/);
+  assert.match(context.summary([event],[],refs).full,/読み込めず 1/);
+  assert.equal(context.summary([event],[],refs).priority[0],"読み込めず 1");
   context.liveImagesUnavailable=false;
   assert.equal(context.state(event,[],refs).reason,'storage_failed','a successful read with missing persisted bytes retains the original failure boundary');
 });

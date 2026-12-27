@@ -901,6 +901,98 @@ test("holding Enter across a review does not open tools, skip a step or edit tex
   });
 });
 
+test("compact titles show the same name through editing, settings and history", { timeout: 25_000 }, async () => {
+  await withLocalReader(2, async page => {
+    await page.setViewportSize({ width: 320, height: 480 });
+    const title = page.getByRole("textbox", { name: "手順書のタイトル", exact: true });
+    const summary = page.locator(".title-summary");
+    const settings = page.locator(".description-details summary");
+    const original = await title.inputValue();
+    const titleHeight = (await title.boundingBox()).height;
+    const example = "TSM｜明日の仮予約を確定する（練習用の操作記録）";
+    const long = example + "月末処理の注意事項".repeat(3) + "<b>第２版</b>";
+    assert.equal(await summary.getAttribute("aria-hidden"), "true");
+    await title.fill(example);
+    assert.equal(await summary.isVisible(), false);
+    await title.press("Tab");
+    assert.equal(await summary.textContent(), example);
+    const rect = await summary.boundingBox();
+    assert.ok(rect.height > 24 && rect.height <= titleHeight, "two lines fit without moving the actions");
+    assert.equal(await summary.evaluate(node => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight + 1), true);
+    await page.mouse.click(rect.x + 8, rect.y + rect.height - 8);
+    assert.equal(await title.evaluate(node => node === document.activeElement), true);
+    await page.emulateMedia({ forcedColors: "active" });
+    await title.fill(long);
+    await settings.click();
+    const full = page.locator(".settings-title");
+    assert.equal(await full.textContent(), long);
+    assert.equal(await full.locator("b").count(), 0);
+    assert.equal(await full.evaluate(node => node.scrollWidth <= node.clientWidth), true);
+    assert.equal((await title.boundingBox()).height, titleHeight);
+    await page.keyboard.press("Escape");
+    for (const [key, value] of [["Control+z", example], ["Control+z", original], ["Control+Shift+z", example]]) {
+      await page.keyboard.press(key);
+      await page.locator("#saveState[data-state=saved]").waitFor();
+      assert.equal(await title.inputValue(), value);
+      assert.equal(await summary.textContent(), value);
+      assert.equal(await full.textContent(), value);
+    }
+    await title.fill("");
+    await title.press("Tab");
+    assert.equal(await summary.isVisible(), false);
+    assert.equal(await full.textContent(), "無題の手順書");
+  });
+});
+
+function reserveScrollbar(page) {
+  // Simulate full-width Japanese with a classic scrollbar, including on systems with overlay scrollbars.
+  return page.addStyleTag({ content: `
+    html:root { font-family:"MS Gothic","Noto Sans CJK JP","IPAGothic",monospace }
+    .layout, #workSurface { scrollbar-width:none }
+    @media (max-width:768px) { .layout { border-inline-end:17px solid transparent } }
+    @media (min-width:769px) { #workSurface { border-inline-end:17px solid transparent } }
+  ` });
+}
+
+// Keep the full position readable between two 44px targets, even with the
+// compact copy proposal sharing their row in landscape.
+test("the step number and total fit between the arrows in a 200-step review", { timeout: 30_000 }, async () => {
+  await withLocalReader(2, async (page, id) => {
+    await page.evaluate(async id => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      const draft = await draftStore.get(id);
+      for (let order = 3; order <= 200; order++) {
+        const screenshotId = "image-" + order;
+        draft.steps.push({ id: "step-" + order, order, instruction: "操作 " + order, screenshotId });
+        draft.screenshots.push({ ...draft.screenshots[0], id: screenshotId });
+      }
+      await draftStore.put(draft);
+    }, id);
+    await prepareShortReview(page, id);
+    await page.locator('#steps button[data-step-id="step-199"]').click();
+    await page.locator("#step-step-199 canvas[data-preview-rendered=true]").waitFor();
+    await reserveScrollbar(page);
+    for (const width of [416, 440, 480]) {
+      await page.setViewportSize({ width, height: 320 });
+      await page.locator("#quickCopyCompact").waitFor();
+      const result = await page.locator(".step-heading h3").evaluate(heading => {
+        const box = selector => document.querySelector(selector).getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(heading);
+        const rows = Array.from(range.getClientRects()).filter(r => r.width);
+        const prev = box(".prev-step"), next = box(".next-step");
+        return {
+          text: heading.textContent,
+          fits: rows.length > 0 && rows.every(r => r.left >= prev.right && r.right <= next.left),
+          size: prev.width >= 44 && next.width >= 44,
+          visible: next.right < box("#quickCopyCompact").left
+        };
+      });
+      assert.deepEqual(result, { text: "手順 199 / 200", fits: true, size: true, visible: true }, String(width));
+    }
+  });
+});
+
 test("short windows show the image, privacy guidance and both decisions before and after advancing", { timeout: 40_000 }, async () => {
   await withLocalReader(15, async (page, id) => {
     await prepareShortReview(page, id);
@@ -927,6 +1019,24 @@ test("short windows show the image, privacy guidance and both decisions before a
       });
       assert.deepEqual(missing, [], width + "×" + height);
     };
+    const checkWideGlyphs = async () => {
+      const fallback = await reserveScrollbar(page);
+      try {
+        for (const size of [[320,480],[320,568],[361,480],[416,320],[480,320],[769,330],[769,516]]) {
+          await checkControls(...size);
+          const tooSmall = await page.locator(".prev-step,.next-step,#editWording:visible,.step-menu summary").evaluateAll(controls =>
+            controls.filter(control => {
+              const r = control.getBoundingClientRect();
+              return r.width < 44 || r.height < 44;
+            }).map(control => control.className || control.tagName)
+          );
+          assert.deepEqual(tooSmall, [], size.join("×") + " keeps step navigation at full size");
+        }
+      } finally {
+        await fallback.evaluate(node => node.remove());
+      }
+    };
+    await checkWideGlyphs();
     assert.match(await page.locator("#quickCopy").textContent(), /要確認 15枚 → \d+枚/);
     const sizes = [[320,480],[320,568],[360,640],[390,844],[440,320],[480,320],[640,360],[768,432],[769,432],[915,412],
       [1024,540],[1366,330],[1366,768],[844,390]];
@@ -944,6 +1054,7 @@ test("short windows show the image, privacy guidance and both decisions before a
     assert.equal(await page.locator("#reviewProgress").evaluate(node => node.value), 1);
     await page.emulateMedia({ forcedColors: "active" });
     for (const size of sizes) await checkControls(...size);
+    await checkWideGlyphs();
     await page.setViewportSize({ width: 480, height: 320 });
     const inspect = page.locator("[data-inspect-image]");
     await inspect.focus();
