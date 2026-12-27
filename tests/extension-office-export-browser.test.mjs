@@ -287,9 +287,27 @@ test("local extension editor requires the auth gate before downloading 20 edited
     await page.locator("#imageEditorDialog").waitFor({ state: "hidden" });
     // Image editing invalidates the prior review. Confirm the edited image
     // through the same user-facing action before the twenty-image export.
-    await page.locator("#step-step-1 .image-state-actions button").first().click();
-    await page.waitForFunction(async () => (await (await import("/storage/draft-store.js")).draftStore.get("extension-office-browser-fixture"))?.steps?.[0]?.privacyReview?.reviewRequired === false);
+    const confirm = page.locator("#step-step-1 [data-confirm-image]");
+    await page.locator('#step-step-1 canvas[data-preview-rendered="true"]').waitFor();
+    // Long navigation rails must not enlarge the outer grid. Scrolling a
+    // review control into view used to push all three columns under the header.
+    const layout = await confirm.evaluate((element) => {
+      element.scrollIntoView({ block: "start", behavior: "instant" });
+      const outer = document.querySelector(".layout");
+      return {
+        extra: outer.scrollHeight - outer.clientHeight,
+        top: outer.scrollTop,
+        clipped: document.querySelector("#workSurface").getBoundingClientRect().top < outer.getBoundingClientRect().top - 1
+      };
+    });
+    assert.ok(layout.extra <= 1 && layout.top === 0 && !layout.clipped, JSON.stringify(layout));
+    await confirm.click();
     await page.waitForFunction(() => document.querySelectorAll('.step-image-status[data-state="ready"]').length === 20);
+    const requiresReview = await page.evaluate(async (id) => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      return (await draftStore.get(id))?.steps?.[0]?.privacyReview?.reviewRequired;
+    }, draftId);
+    assert.equal(requiresReview, false, "the edited image review must be persisted before export");
 
     const officeDetails = page.locator(".office-actions");
     await officeDetails.locator("summary").click();

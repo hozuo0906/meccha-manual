@@ -618,6 +618,24 @@ test("review advances only after a confirmed image is saved and never approves t
     }, draftId);
     await page.reload();
     const advance = page.locator("[data-confirm-next]");
+    await page.setViewportSize({ width: 1366, height: 330 });
+    await page.locator('#step-step-1 canvas[data-preview-rendered="true"]').waitFor();
+    await page.locator("#step-step-1 .image-file-actions summary").click();
+    // The user has seen the image and scrolls down to its review controls.
+    // Keep this one preview until the step or image changes.
+    const review = await advance.evaluate(async (button) => {
+      button.scrollIntoView({ block: "start", behavior: "instant" });
+      for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+      const canvas = document.querySelector("#step-step-1 .screenshot-canvas");
+      const viewport = document.querySelector("#workSurface").getBoundingClientRect();
+      return {
+        imageAbove: canvas.getBoundingClientRect().bottom < viewport.top,
+        visible: button.getBoundingClientRect().top >= viewport.top && button.getBoundingClientRect().bottom <= viewport.bottom,
+        enabled: !button.disabled,
+        rendered: canvas.dataset.previewRendered
+      };
+    });
+    assert.deepEqual(review, { imageAbove: true, visible: true, enabled: true, rendered: "true" });
     await advance.click();
     await page.locator('#step-step-2 canvas[data-preview-rendered="true"]').waitFor();
     assert.equal((await readScreenshot(page, draftId)).privacyReview.reviewRequired, false);

@@ -383,25 +383,25 @@ function openPanel(name, trigger) {
   if (name === "navigation") revealSelectedStep();
 }
 
-const previewGenerations = new WeakMap();
-function invalidatePreview(canvas) {
-  previewGenerations.set(canvas, (previewGenerations.get(canvas) || 0) + 1);
-  // Keep the wrapper's reserved ratio while releasing the backing store for
-  // previews that are far from the viewport. The image is decoded and drawn
-  // again when the observer brings this canvas back near the viewport.
+function releasePreview(canvas) {
+  previewObserver.unobserve(canvas);
+  canvas.__screenshot = null;
   canvas.width = 1;
   canvas.height = 1;
   canvas.style.visibility = "hidden";
   canvas.dataset.previewRendered = "false";
 }
 const previewObserver = new IntersectionObserver((entries) => {
-  entries.forEach((entry) => {
+  for (const entry of entries) {
     const canvas = entry.target;
+    if (!entry.isIntersecting || !canvas.isConnected || !canvas.__screenshot) continue;
+    // Only the selected step is mounted. Decode it on first visibility and
+    // keep it when the user scrolls from the image to the review buttons.
+    previewObserver.unobserve(canvas);
     const screenshot = canvas.__screenshot;
-    if (!screenshot) return;
-    if (entry.isIntersecting) drawPreview(canvas, screenshot);
-    else invalidatePreview(canvas);
-  });
+    canvas.__screenshot = null;
+    drawPreview(canvas, screenshot);
+  }
 }, { rootMargin: "900px 0px" });
 let activeImageEditor = null;
 
@@ -734,11 +734,9 @@ function syncImageReview(canvas) {
 }
 
 async function drawPreview(canvas, screenshot) {
-  const generation = (previewGenerations.get(canvas) || 0) + 1;
-  previewGenerations.set(canvas, generation);
   try {
     const image = new Image(); image.src = screenshot.dataUrl; await image.decode();
-    if (previewGenerations.get(canvas) !== generation || !canvas.isConnected) return;
+    if (!canvas.isConnected) return;
     assertImageDimensions(image.width, image.height);
     const context = canvas.getContext("2d"); drawScreenshot(context, image, screenshot);
     const step = draft.steps.find((entry) => entry.id === canvas.dataset.stepId);
@@ -751,10 +749,10 @@ async function drawPreview(canvas, screenshot) {
     canvas.setAttribute("aria-label", "記録した画面。クリックして画像を調整");
     syncImageReview(canvas);
   } catch {
-    if (previewGenerations.get(canvas) !== generation || !canvas.isConnected) return;
+    if (!canvas.isConnected) return;
     const step = draft.steps.find((entry) => entry.id === canvas.dataset.stepId);
     if (!step) return;
-    displayFailures.add(step.id); previewObserver.unobserve(canvas);
+    displayFailures.add(step.id);
     renderStepArticle(step); renderListOnly();
   }
 }
@@ -1061,7 +1059,7 @@ function renderStepArticle(step) {
   const article = detail.querySelector(`[data-step-id="${CSS.escape(step.id)}"]`);
   if (!article) return render();
   const oldCanvas = article.querySelector(".screenshot-canvas");
-  if (oldCanvas) { invalidatePreview(oldCanvas); previewObserver.unobserve(oldCanvas); oldCanvas.__screenshot = null; }
+  if (oldCanvas) releasePreview(oldCanvas);
   article.querySelector(".image-file-actions")?.remove();
   article.querySelector(".screenshot-area")?.replaceWith(renderScreenshot(step));
   const uploadDetails=article.querySelector(".image-file-actions");if(uploadDetails)article.append(uploadDetails);
@@ -1126,7 +1124,8 @@ async function reorderStep(step, direction, focusList = false) {
   await persist("手順の順序を変更して、この端末に保存しました。");
 }
 function render() {
-  detail.querySelectorAll(".screenshot-canvas").forEach((canvas) => invalidatePreview(canvas)); previewObserver.disconnect(); detail.replaceChildren();
+  detail.querySelectorAll(".screenshot-canvas").forEach(releasePreview);
+  detail.replaceChildren();
   const step = draft.steps.find((entry) => entry.id === selectedStepId) || draft.steps[0]; selectedStepId = step?.id;
   renderListOnly();
   document.querySelector("#openTools").disabled = !step;
