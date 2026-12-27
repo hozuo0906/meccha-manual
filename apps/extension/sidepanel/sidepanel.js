@@ -1,5 +1,6 @@
 import { draftStore } from "../storage/draft-store.js";
 import { captureLiveStore } from "../storage/capture-live-store.js";
+import { selectionInstruction } from "../capture/privacy.js";
 
 const mode = document.querySelector("#mode");
 const modeBadge = document.querySelector("#modeBadge");
@@ -73,7 +74,7 @@ function instructionFor(event) {
   if (event?.kind === "scroll") return `画面を${({ up: "上", down: "下", left: "左", right: "右" })[event.direction] || "指定方向"}へスクロールする`;
   if (event?.kind === "navigation") return "次のページへ移動する";
   const semanticLabel = SEMANTIC_LABELS.has(event?.label) ? event.label : "操作対象";
-  if (event?.kind === "input") return semanticLabel === "選択欄" ? "選択欄から項目を選ぶ" : `${semanticLabel}に入力する`;
+  if (event?.kind === "input") return semanticLabel === "選択欄" ? selectionInstruction(event.selectionPurpose) : `${semanticLabel}に入力する`;
   if (event?.kind === "click" && event.label && (event.labelSource === "caption" || !SEMANTIC_LABELS.has(event.label))) return `【${event.label}】をクリック`;
   return `${semanticLabel}を操作する`;
 }

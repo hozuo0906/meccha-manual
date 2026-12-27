@@ -9,6 +9,15 @@ import { chromium } from "./support/test-browser.mjs";
 import { normalizeCaptureEvent } from "../apps/extension/capture/privacy.js";
 
 const extensionRoot = resolve(fileURLToPath(new URL("../apps/extension/", import.meta.url)));
+const choices = [
+  ["appointment_filter_status", "「状態」で項目を選びます。"],
+  ["status", "「ステータス」で項目を選びます。"],
+  ["custom-choice", "選択欄から項目を選ぶ"],
+  ["private-choice", "選択欄から項目を選ぶ"],
+  ["aria-choice", "選択欄から項目を選ぶ"],
+  ["token-choice", "保護された入力欄に入力する"]
+];
+const options = '<option>未選択</option><option value="SELECT_VALUE_CANARY">SELECT_OPTION_CANARY</option>';
 
 test("native recording uses only bounded safe captions for real click controls", { timeout: 60_000 }, async () => {
   const server = createServer((_request, response) => {
@@ -48,6 +57,14 @@ test("native recording uses only bounded safe captions for real click controls",
         <button id="data-only" data-caption="機密データ"></button>
         <input id="text" type="text" value="利用者秘密">
       </main>
+      <section id="selection-tests">
+        <div><label for="appointment_filter_status">状態</label><select id="appointment_filter_status">${options}</select></div>
+        <div><label for="status">ステータス <span>必須</span></label><select id="status">${options}</select></div>
+        <div><label for="custom-choice">状態 SELECT_LABEL_CANARY</label><select id="custom-choice">${options}</select></div>
+        <dl><dt>氏名</dt><dd><label for="private-choice">状態</label><select id="private-choice">${options}</select></dd></dl>
+        <div><select id="aria-choice" aria-label="状態">${options}</select></div>
+        <div><label for="token-choice">状態</label><select id="token-choice">${options}</select></div>
+      </section>
       <script>
         addEventListener("click", (event) => {
           if (event.target.closest("button,input,textarea")) event.preventDefault();
@@ -171,6 +188,32 @@ test("native recording uses only bounded safe captions for real click controls",
       await target.locator(selector).click({ force: true });
       await waitForNativeValue("document.querySelectorAll('.step-card').length", (value) => value >= index + 1);
     }
+    await target.locator("#selection-tests").scrollIntoViewIfNeeded();
+    const expectedRects = [];
+    for (const [index, [id, instruction]] of choices.entries()) {
+      const control = target.locator("#" + id);
+      expectedRects.push(await control.evaluate((node) => {
+        const { x, y, width, height } = node.getBoundingClientRect();
+        return { x: x / innerWidth, y: y / innerHeight, width: width / innerWidth, height: height / innerHeight };
+      }));
+      await control.selectOption({ index: 1 });
+      await waitForExtensionValue(() => worker.evaluate(async (count) => {
+        const { activeCaptureSession: session } = await chrome.storage.session.get("activeCaptureSession");
+        const inputs = session.events.filter((event) => event.kind === "input");
+        return inputs.length === count && session.stepImageRefs?.some((image) =>
+          image.eventId === inputs.at(-1).eventId && image.status === "protected");
+      }, index + 1), Boolean, "Selection did not settle");
+      await waitForNativeValue("document.querySelector('#liveCurrentStep')?.textContent", (text) => text?.endsWith(instruction));
+    }
+    const safeCapture = await worker.evaluate(async () => {
+      const { activeCaptureSession: session } = await chrome.storage.session.get("activeCaptureSession");
+      const journal = await chrome.storage.local.get("captureRecoveryJournal");
+      const inputs = session.events.filter((event) => event.kind === "input");
+      return inputs[0].selectionPurpose === "state" && inputs[1].selectionPurpose === "status" &&
+        inputs.slice(2).every((event) => !Object.hasOwn(event, "selectionPurpose")) &&
+        !/SELECT_(OPTION|VALUE|LABEL)_CANARY|appointment_filter_status|状態|ステータス/.test(JSON.stringify([inputs, journal]));
+    });
+    assert.equal(safeCapture, true, "Only fixed selection purposes belong in the recording");
     await clickNative("#finish");
 
     const editorUrlPrefix = `chrome-extension://${extensionId}/editor/editor.html#`;
@@ -184,6 +227,24 @@ test("native recording uses only bounded safe captions for real click controls",
     await editorPage.waitForSelector("#steps li");
     const instructions = await editorPage.locator("#steps li button").allTextContents();
     const joined = instructions.join("\n");
+    const saved = await editorPage.evaluate(async () => {
+      const { draftStore } = await import("../storage/draft-store.js");
+      const draft = await draftStore.get(location.hash.slice(1));
+      const inputs = draft.steps.filter((step) => step.kind === "input");
+      return {
+        clean: !/selectionPurpose|SELECT_(OPTION|VALUE|LABEL)_CANARY|appointment_filter_status/.test(JSON.stringify(draft.steps)),
+        instructions: inputs.map((step) => step.instruction),
+        rectangles: inputs.slice(0, 2).map((step) => draft.screenshots.find((image) =>
+          image.id === step.screenshotId)?.annotations?.find((item) => item.type === "rectangle"))
+      };
+    });
+    assert.equal(saved.clean, true, "Local classification and option data must not enter exportable metadata");
+    assert.deepEqual(saved.instructions, choices.map(([, instruction]) => instruction));
+    for (const [i, rect] of saved.rectangles.entries()) {
+      for (const [key, expected] of Object.entries(expectedRects[i])) {
+        assert.ok(Math.abs(rect?.[key] - expected) < 0.0001, "Selection rectangle must match the original field");
+      }
+    }
     for (const caption of ["参照", "保存", "タイトル操作", "入力参照", "送信", "リセット", "画像検索"]) {
       assert.match(joined, new RegExp(`【${caption}】をクリック`), `safe caption should be retained: ${caption}`);
     }

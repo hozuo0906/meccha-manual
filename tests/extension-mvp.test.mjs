@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
 import { mergeCaptureEvents } from "../apps/extension/background/event-merge.js";
+import { cleanDraft } from "../apps/extension/background/cloud-claim.js";
 import { nextRecoveryJournal } from "../apps/extension/background/recovery-journal.js";
 import { recoverWindowSession } from "../apps/extension/background/session-recovery.js";
-import { isSensitiveInput, normalizeCaptureEvent, safeControlName, safeTargetLabel } from "../apps/extension/capture/privacy.js";
+import { isSensitiveInput, normalizeCaptureEvent, safeControlName, safeTargetLabel, selectionInstruction } from "../apps/extension/capture/privacy.js";
 import { addMask, addStep, deleteStep, moveStep, removeMask, updateStepInstruction } from "../apps/extension/editor/draft-model.js";
 import { VIEWPORTS, targetOuterBounds } from "../apps/extension/responsive/viewports.js";
 import { applyResponsiveViewport, originalWindowSnapshot, restoreOriginalWindow } from "../apps/extension/responsive/window-lifecycle.js";
@@ -100,6 +101,64 @@ test("input values and dynamic input metadata never enter normalized events", ()
   const event = normalizeCaptureEvent({ kind: "input", at: 1, eventId: "frame:1", target: { tagName: "input", ariaLabel: "秘密の値", associatedLabel: "秘密の値", placeholder: "秘密の値", value: "秘密の値" } });
   assert.deepEqual(event, { kind: "input", at: 1, label: "入力欄", eventId: "frame:1" });
   assert.equal(JSON.stringify(event).includes("秘密の値"), false);
+});
+
+test("only exact visible native-select labels become local purposes and survive recovery", () => {
+  const labels = [
+    ["状態", "state"], ["ステータス", "status"], ["カテゴリ", "category"], ["カテゴリー", "categoryLong"],
+    ["種類", "type"], ["並び順", "sortOrder"], ["表示件数", "pageSize"]
+  ];
+  for (const [label, purpose] of labels) {
+    for (const suffix of ["", " 必須", " 任意"]) {
+      const target = { tagName: "select", privateValueContext: false, id: "filter-select",
+        associatedLabel: label + suffix, value: "SYNTHETIC-VALUE", option: "SYNTHETIC-OPTION" };
+      const raw = { kind: "input", eventId: "fixture:1", at: 1, target, selectionPurpose: "wrong" };
+      const event = normalizeCaptureEvent(raw);
+      assert.deepEqual(event, { kind: "input", eventId: "fixture:1", at: 1, label: "選択欄", selectionPurpose: purpose });
+      assert.equal(selectionInstruction(event.selectionPurpose), `「${label}」で項目を選びます。`);
+      const journal = nextRecoveryJournal(null, { sessionId: "fixture", events: [raw] });
+      const restored = nextRecoveryJournal(journal, { sessionId: "fixture", events: [event] });
+      assert.deepEqual(mergeCaptureEvents({ events: [] }, restored.events).events, [event]);
+    }
+  }
+});
+
+test("select purposes never accept private, ambiguous, value-derived or arbitrary metadata", () => {
+  const base = { tagName: "select", privateValueContext: false, id: "fixture", associatedLabel: "状態" };
+  const normalize = (changes) => normalizeCaptureEvent({ kind: "input", at: 1, label: "選択欄",
+    selectionPurpose: "status", target: { ...base, ...changes } });
+  for (const associatedLabel of [" 状態", "状態 ", "状態必須", "状態  必須", "状態\n必須", "状態 任意 必須",
+    "状態（任意）", "状\u200b態", "ｽﾃｰﾀｽ", "状態：顧客名", "予約種別", "種類 任意\u0000", "constructor", ["状態"], null]) {
+    assert.deepEqual(normalize({ associatedLabel }), { kind: "input", at: 1, label: "選択欄" });
+  }
+  for (const change of [
+    { privateValueContext: true }, { privateValueContext: undefined }, { id: "" }, { role: "combobox" },
+    { ariaLabel: "状態" }, { associatedLabel: undefined, value: "状態", title: "状態", visibleText: "状態" },
+    { tagName: "input", type: "checkbox" }, { tagName: "div", role: "combobox" }
+  ]) assert.deepEqual(normalize(change), { kind: "input", at: 1, label: "選択欄" });
+  for (const change of [{ name: "access_token" }, { id: "secret" }, { autocomplete: "cc-number" },
+    { type: "password" }, { ariaLabel: "暗証番号" }, { associatedLabel: "状態 認証コード" }]) {
+    const event = normalize(change);
+    assert.deepEqual(event, { kind: "input", at: 1, label: "保護された入力欄" });
+    assert.deepEqual(normalizeCaptureEvent(event), event);
+  }
+  for (const purpose of ["状態", "unknown", "__proto__", "toString", "state\n", ["state"], null]) {
+    const event = normalizeCaptureEvent({ kind: "input", at: 1, label: "選択欄", selectionPurpose: purpose });
+    assert.deepEqual(event, { kind: "input", at: 1, label: "選択欄" });
+    assert.equal(selectionInstruction(purpose), "選択欄から項目を選ぶ");
+  }
+  assert.equal(normalizeCaptureEvent({ kind: "input", label: "入力欄", selectionPurpose: "state" }).selectionPurpose, undefined);
+  assert.equal(normalizeCaptureEvent({ kind: "input", label: "選択欄", selectionPurpose: "state", value: "extra" }).selectionPurpose, undefined);
+  assert.equal(normalizeCaptureEvent({ kind: "click", target: base, selectionPurpose: "state" }).selectionPurpose, undefined);
+});
+
+test("cloud metadata keeps the fixed instruction but never the local select classification", () => {
+  const event = normalizeCaptureEvent({ kind: "input", at: 1, eventId: "fixture:1", target: {
+    tagName: "select", id: "status", privateValueContext: false, associatedLabel: "ステータス 必須"
+  } });
+  const step = { id: "first", order: 1, instruction: selectionInstruction(event.selectionPurpose) };
+  const metadata = cleanDraft({ title: "手順書", description: "", steps: [{ ...step, ...event }], screenshots: [] });
+  assert.deepEqual(metadata.steps, [{ id: "first", order: 1, instruction: "「ステータス」で項目を選びます。" }]);
 });
 
 test("associated labels participate in sensitive classification", () => {

@@ -1,4 +1,4 @@
-import { normalizeCaptureEvent } from "../capture/privacy.js";
+import { normalizeCaptureEvent, selectionInstruction } from "../capture/privacy.js";
 import { VIEWPORTS } from "../responsive/viewports.js";
 import { applyResponsiveViewport, originalWindowSnapshot, restoreOriginalWindow } from "../responsive/window-lifecycle.js";
 import { draftStore } from "../storage/draft-store.js";
@@ -533,9 +533,16 @@ function instructionFor(event) {
     return `画面を${label}へスクロールする`;
   }
   if (event.kind === "navigation") return "次のページへ移動する";
-  if (event.kind === "input") return semanticLabel === "選択欄" ? "選択欄から項目を選ぶ" : `${semanticLabel}に入力する`;
+  if (event.kind === "input") return semanticLabel === "選択欄" ? selectionInstruction(event.selectionPurpose) : `${semanticLabel}に入力する`;
   if (event.kind === "click" && event.label && (event.labelSource === "caption" || !semanticLabels.has(event.label))) return `【${event.label}】をクリック`;
   return `${semanticLabel}を操作する`;
+}
+
+function draftEventFields(event) {
+  // The fixed purpose is needed by the local recording and recovery UI only.
+  // Once the instruction is composed it must not enter draft or cloud metadata.
+  const { selectionPurpose, ...fields } = event;
+  return fields;
 }
 
 async function prepareRetryViewport(session) {
@@ -608,7 +615,7 @@ async function finishCapture() {
           instruction: instructionFor(event),
           ...(imageByEventId.has(event.eventId) ? { screenshotId: imageByEventId.get(event.eventId).id } : {}),
           ...(imageByEventId.has(event.eventId) ? { privacyReview: imageReviewState(imageByEventId.get(event.eventId)).privacyReview } : {}),
-          ...event,
+          ...draftEventFields(event),
           imageState: imageByEventId.has(event.eventId)
             ? { ...finalStepImageState(stateByEventId.get(event.eventId), refsByEventId.get(event.eventId)), status: imageReviewState(imageByEventId.get(event.eventId)).status, reason: null }
             : finalStepImageState(stateByEventId.get(event.eventId), refsByEventId.get(event.eventId))

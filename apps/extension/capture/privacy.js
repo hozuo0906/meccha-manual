@@ -22,6 +22,34 @@ const SECRET_LIKE_LABEL = /(?:eyJ[A-Za-z0-9_-]{10,}\.|\b(?:\d[ -]?){13,19}\b|\b[
 const DECIMAL_DIGIT = /\p{Nd}/u;
 const DECIMAL_DIGIT_RUN_LOOKBACK = 64;
 const SEMANTIC_LABELS = new Set(["ボタン", "リンク", "メニュー", "入力欄", "選択欄", "ファイル選択", "保護された入力欄", "操作対象"]);
+// These are product strings, never option text or a page-provided caption.
+// The recorder already bounds and collapses the visible text of label[for].
+const SELECTION_LABELS = new Map([
+  ["state", "状態"], ["status", "ステータス"], ["category", "カテゴリ"], ["categoryLong", "カテゴリー"],
+  ["type", "種類"], ["sortOrder", "並び順"], ["pageSize", "表示件数"]
+]);
+const SELECTION_PURPOSES = new Map([...SELECTION_LABELS].flatMap(([purpose, label]) =>
+  ["", " 必須", " 任意"].map((suffix) => [label + suffix, purpose])));
+
+function selectionPurposeFor(event) {
+  if (!Object.hasOwn(event, "target")) {
+    // Only the normalized recovery shape can carry an existing classification.
+    const fields = ["kind", "at", "label", "eventId", "selectionPurpose"];
+    if (Object.keys(event).every((key) => fields.includes(key)) && SELECTION_LABELS.has(event.selectionPurpose)) {
+      return event.selectionPurpose;
+    }
+    return;
+  }
+  const target = event.target;
+  if (target?.tagName !== "select" || target.privateValueContext !== false || target.role || target.ariaLabel ||
+      typeof target.id !== "string" || !target.id || !Object.hasOwn(target, "associatedLabel")) return;
+  return SELECTION_PURPOSES.get(target.associatedLabel);
+}
+
+export function selectionInstruction(purpose) {
+  const label = SELECTION_LABELS.get(purpose);
+  return label ? `「${label}」で項目を選びます。` : "選択欄から項目を選ぶ";
+}
 
 export function isSensitiveInput(input) {
   const type = String(input?.type ?? "").toLowerCase();
@@ -214,7 +242,13 @@ export function normalizeCaptureEvent(event) {
   const at = Number.isFinite(event.at) ? event.at : Date.now();
   const identity = eventIdentity(event);
   if (event.kind === "input") {
-    return { kind: "input", at, label: safeLabel(event.target), ...identity };
+    // Recovery normalizes events a second time without their original target.
+    // A live target always takes precedence over supplied labels or purposes.
+    const replay = !Object.hasOwn(event, "target");
+    const label = replay && ["選択欄", "保護された入力欄", "ファイル選択", "ボタン"].includes(event.label)
+      ? event.label : safeLabel(event.target);
+    const selectionPurpose = label === "選択欄" ? selectionPurposeFor(event) : undefined;
+    return { kind: "input", at, label, ...(selectionPurpose ? { selectionPurpose } : {}), ...identity };
   }
   if (event.kind === "click") {
     const normalizedExistingLabel = !event.target ? normalizeControlName(event.label) : null;
