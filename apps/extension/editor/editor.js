@@ -302,8 +302,22 @@ function snapshot() {
       ...(["click", "navigation", "input", "scroll"].includes(kind) && Number.isSafeInteger(at) ? { kind, at } : {}),
       ...(screenshotId ? { screenshotId } : {}), ...(imageState ? { imageState } : {}), ...(privacyReview ? { privacyReview } : {})
     })),
+    uploadFailures,
     screenshots: draft.screenshots.map(({ id, dataUrl, annotations, masks, privacyReview }) => ({ id, dataUrl, ...(annotations ? { annotations } : {}), masks: masks || [], ...(privacyReview ? { privacyReview } : {}) })), branding: draft.branding,
     selectedStepId, zoom: previewZoom });
+}
+// Undo is disabled during uploads. Before enabling it, settle exactly the
+// queued version captured by concurrent edits. A failed attempt must still
+// offer its original-image recovery action after undoing unrelated text.
+function settleUploadHistory(stepId, version, priorState, failedState) {
+  for (const saved of undoStack) {
+    const step = saved.steps.find((entry) => entry.id === stepId);
+    if (step?.imageState?.status !== "queued" || step.imageState.version !== version) continue;
+    const state = failedState ?? priorState;
+    if (state) step.imageState = structuredClone(state);
+    else delete step.imageState;
+    if (failedState) saved.uploadFailures.set(stepId, structuredClone(uploadFailures.get(stepId)));
+  }
 }
 function remember(group = null) {
   if (!group || historyGroup !== group) {
@@ -327,6 +341,7 @@ async function restoreHistory(source, destination) {
   selectedStepId = saved.selectedStepId; previewZoom = saved.zoom;
   title.value = draft.title; description.value = draft.description;
   historyGroup = null; displayFailures.clear(); uploadFailures.clear();
+  for (const [stepId, failure] of saved.uploadFailures) uploadFailures.set(stepId, failure);
   applyBranding();
   render();
   if (stepNavigation.dataset.panelOpen === "true") {
@@ -724,6 +739,9 @@ function persistCandidate(candidate, message = "この端末に保存しまし�
         || title.value !== candidate.title
         || description.value !== candidate.description;
       const merged = hasPendingEdits ? mergePendingCandidate(draftBeforePersist, candidate, draft) : candidate;
+      // Commit one image history entry only after the write succeeds. The
+      // draft still contains any newer edits, just before applying the image.
+      remember();
       Object.assign(draft, merged);
       status.textContent = message;
       localWriteFailed = false; document.querySelector("#retrySave").hidden = true; setSaveState(pendingImages.size ? "画像を保存中…" : "端末に保存済み", pendingImages.size ? "saving" : "saved");
@@ -821,7 +839,6 @@ async function openImageEditor(step, initialTool = "select") {
       const currentStep = draft.steps.find((entry) => entry.id === step.id);
       const currentScreenshot = screenshotFor(currentStep);
       if (!currentStep || !currentScreenshot || currentScreenshot.id !== editorBitmap.id || currentScreenshot.dataUrl !== editorBitmap.dataUrl) return false;
-      const before = snapshot();
       const result = await persistCandidate(() => {
         const candidate = structuredClone(draft);
         const candidateScreenshot = candidate.screenshots.find((item) => item.id === editorBitmap.id);
@@ -845,7 +862,6 @@ async function openImageEditor(step, initialTool = "select") {
         return candidate;
       }, "画像を更新して、この端末に保存しました。");
       if (!result.ok) return false;
-      undoStack.push(before); redoStack.length = 0; historyGroup = null;
       const renderedStep = draft.steps.find((entry) => entry.id === step.id);
       if (renderedStep) { renderStepArticle(renderedStep); updateContextTools(renderedStep); }
       updateHistoryButtons();
@@ -982,7 +998,7 @@ function createUploadPanel(renderedStep, screenshot) {
     const step = draft.steps.find((entry) => entry.id === renderedStep.id);
     const file = fileInput.files?.[0];
     if (!file || !step || step.screenshotId !== renderedStep.screenshotId || pendingImages.has(step.id)) return;
-    const before = snapshot(); const priorState = structuredClone(step.imageState);
+    const priorState = structuredClone(step.imageState);
     const version = (step.imageState?.version || 0) + 1;
     step.imageState = { status: "queued", reason: null, attempts: (step.imageState?.attempts || 0) + 1, version };
     uploadButton.disabled = true; message.hidden = false; message.dataset.state = "pending"; message.textContent = "画像を確認して端末に保存しています…";
@@ -1019,22 +1035,29 @@ function createUploadPanel(renderedStep, screenshot) {
         if (!result.ok) throw new Error("IMAGE_PERSIST_FAILED");
         succeeded = true;
         shouldRestoreFocus = (activeImageEditor?.stepId === step.id && imageDialog.open) || [document.body, fileInput, uploadButton].includes(document.activeElement);
-        undoStack.push(before); redoStack.length = 0; historyGroup = null;
         uploadFailures.delete(step.id); displayFailures.delete(step.id);
         if (activeImageEditor?.stepId === step.id) { activeImageEditor.dispose(); activeImageEditor = null; workSurface.hidden = false; contextTools.hidden = false; }
       } catch (error) {
         if (!stillCurrent()) return;
         shouldRestoreFocus = [document.body, fileInput, uploadButton].includes(document.activeElement);
         const current = draft.steps.find((entry) => entry.id === step.id);
-        if (current) { current.imageState = { status: "failed", reason: null, attempts: current.imageState?.attempts || 1, version }; uploadFailures.set(step.id, { priorState, message: imageUploadError(error, Boolean(screenshot)) }); }
+        if (current) {
+          current.imageState = { status: "failed", reason: null, attempts: current.imageState?.attempts || 1, version };
+          const previousFailure = uploadFailures.get(step.id);
+          uploadFailures.set(step.id, { priorState: previousFailure ? previousFailure.priorState : priorState, message: imageUploadError(error, Boolean(screenshot)) });
+        }
         message.textContent = imageUploadError(error, Boolean(screenshot)); message.hidden = false; message.dataset.state = "error";
         status.textContent = "画像欄の案内を確認してください。元の画像は保持しています。";
         await persist("画像を準備できませんでした。画像欄から再試行できます。");
       } finally {
         clearTimeout(timer);
-        if (pendingImages.get(step.id)?.version === version) pendingImages.delete(step.id);
-        resolvePending(); fileInput.value = ""; uploadButton.disabled = false;
         const current = draft.steps.find((entry) => entry.id === step.id);
+        if (pendingImages.get(step.id)?.version === version) {
+          const failed = current?.imageState?.version === version && current.imageState.status === "failed";
+          settleUploadHistory(step.id, version, priorState, failed ? current.imageState : null);
+          pendingImages.delete(step.id);
+        }
+        resolvePending(); fileInput.value = ""; uploadButton.disabled = false;
         if (current && selectedStepId === step.id) { renderStepArticle(current); if (shouldRestoreFocus) detail.querySelector(succeeded ? ".image-edit-button" : ".image-upload-panel button")?.focus({ preventScroll: true }); }
         else if (screenshot && draft.steps.some((entry) => entry.id === selectedStepId && entry.screenshotId === screenshot.id)) {
           syncImageReview(detail.querySelector(".screenshot-canvas"));

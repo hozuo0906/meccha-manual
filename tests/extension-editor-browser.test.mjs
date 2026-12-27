@@ -2095,6 +2095,15 @@ test("a pending image write preserves concurrent title, step text, order, add, a
     assert.equal(stored.steps.some((step) => step.instruction === "新しい手順"), true, "追加した手順を保持する");
     assert.deepEqual(stored.steps.map((step) => step.id), ["step-1", "step-2", stored.steps.find((step) => step.instruction === "新しい手順")?.id]);
     assert.notEqual(stored.screenshots[0].dataUrl, originalDataUrl, "画像の変更を保持する");
+    await page.locator("#saveState[data-state=saved]").waitFor();
+    const undone = await replayEdit(page, stored.id, "undo");
+    assert.equal(undone.title, stored.title, "undoing the image must preserve edits made during the write");
+    assert.deepEqual(undone.steps.map(({ id, instruction }) => [id, instruction]), stored.steps.map(({ id, instruction }) => [id, instruction]));
+    assert.equal(undone.screenshots[0].dataUrl, originalDataUrl);
+    assert.notEqual(undone.steps[0].imageState?.status, "queued");
+    const restored = await replayEdit(page, stored.id, "redo");
+    assert.deepEqual(restored.steps, stored.steps);
+    assert.deepEqual(restored.screenshots, stored.screenshots);
   } finally {
     await context?.close();
     server.closeAllConnections?.();
@@ -3695,6 +3704,55 @@ async function withPendingSharedReplacement(run) {
   });
 }
 
+async function replayEdit(page, draftId, action) {
+  const read = () => page.evaluate(async (id) => (await import("/storage/draft-store.js")).draftStore.get(id), draftId);
+  const previous = (await read()).localRevision;
+  await page.keyboard.press(action === "undo" ? "Control+z" : "Control+Shift+z");
+  await page.waitForFunction(async ({ id, previous }) => {
+    const stored = await (await import("/storage/draft-store.js")).draftStore.get(id);
+    return stored.localRevision !== previous && document.getElementById("saveState").dataset.state === "saved";
+  }, { id: draftId, previous });
+  return read();
+}
+
+test("undo separates a delayed replacement from edits found by search and never restores a queued image", { timeout: 25_000 }, async () => {
+  await withPendingSharedReplacement(async (page, draftId) => {
+    const read = () => page.evaluate(async (id) => (await import("/storage/draft-store.js")).draftStore.get(id), draftId);
+    const initial = await read();
+    await page.locator("#findSteps").click();
+    await page.locator("#stepQuery").fill("手順 ３");
+    await page.locator("#stepQuery").press("Enter");
+    const other = page.locator("#step-step-2 textarea");
+    const updated = "ご希望の日時を選択します。";
+    await other.fill(updated);
+    assert.equal(await page.locator("#undo").isDisabled(), true);
+    await page.evaluate(() => globalThis.releaseReplacement());
+    await page.locator("#undo:enabled").waitFor();
+    await page.locator("#saveState[data-state=saved]").waitFor();
+    assert.equal(await other.inputValue(), updated);
+    const applied = await read();
+    assert.notEqual(applied.steps[0].screenshotId, initial.steps[0].screenshotId);
+    assert.equal(applied.steps[0].privacyReview.reviewRequired, true);
+    const withoutImageChange = await replayEdit(page, draftId, "undo");
+    assert.equal(withoutImageChange.steps[2].instruction, updated, "undo the upload alone");
+    assert.equal(await other.inputValue(), updated);
+    assert.deepEqual(withoutImageChange.steps[0], initial.steps[0]);
+    assert.deepEqual(withoutImageChange.screenshots, initial.screenshots);
+    const original = await replayEdit(page, draftId, "undo");
+    assert.deepEqual(original.steps, initial.steps, "undoing text must not restore a pending upload");
+    assert.deepEqual(original.screenshots, initial.screenshots);
+    const edited = await replayEdit(page, draftId, "redo");
+    assert.deepEqual(edited.steps, withoutImageChange.steps);
+    const replaced = await replayEdit(page, draftId, "redo");
+    assert.deepEqual(replaced.steps, applied.steps);
+    assert.deepEqual(replaced.screenshots, applied.screenshots);
+    await page.reload();
+    await other.waitFor();
+    assert.equal(await other.inputValue(), updated);
+    assert.deepEqual((await read()).steps, applied.steps);
+  });
+});
+
 test("a shared image cannot be confirmed until its replacement finishes on the other step", { timeout: 25_000 }, async () => {
   await withPendingSharedReplacement(async (page, draftId) => {
     const shape = page.locator('[data-open-tool="rectangle"]');
@@ -3733,6 +3791,28 @@ test("a shared image cannot be confirmed until its replacement finishes on the o
     assert.equal(copy.instruction, "別手順で編集中の説明");
     assert.equal(copy.imageState.status, "ready");
     assert.equal(stored.screenshots.find((image) => image.id === other.screenshotId).privacyReview.reviewRequired, true);
+  });
+});
+
+test("undoing edits during a failed replacement keeps the failure and the explicit recovery action", { timeout: 25_000 }, async () => {
+  await withPendingSharedReplacement(async (page, draftId) => {
+    await selectStep(page, "step-2");
+    await page.locator("#step-step-2 textarea").fill("別の説明");
+    await page.evaluate(() => globalThis.releaseReplacement(true));
+    await page.locator("#undo:enabled").waitFor();
+    await page.locator("#saveState[data-state=saved]").waitFor();
+    const reverted = await replayEdit(page, draftId, "undo");
+    assert.equal(reverted.steps[2].instruction, "手順 2");
+    assert.equal(reverted.steps[0].imageState?.status, "failed");
+    const redone = await replayEdit(page, draftId, "redo");
+    assert.equal(redone.steps[2].instruction, "別の説明");
+    assert.equal(redone.steps[0].imageState?.status, "failed");
+    await selectStep(page, "step-1");
+    await page.locator(".image-upload-message[data-state=error]").waitFor();
+    await page.getByRole("button", { name: "元の画像を使う" }).click();
+    await page.locator(".image-upload-message[data-state=error]").waitFor({ state: "hidden" });
+    await page.locator("#saveState[data-state=saved]").waitFor();
+    assert.equal((await readScreenshot(page, draftId)).privacyReview.reviewRequired, true);
   });
 });
 
