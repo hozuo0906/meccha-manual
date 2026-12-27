@@ -386,9 +386,12 @@
   const checkpoint = (pending, event) => {
     trackAction(event, () => { pending.acknowledged = true; });
   };
-  const trackAndSend = (kind, target, extra = {}, frameToken) => {
+  const trackAndSend = (kind, target, extra = {}, prepared) => {
     const event = captureEvent(kind, target, { eventId: nextEventId(), ...extra });
-    trackAction(event, undefined, frameToken);
+    // An active press can shrink the live button. The frame and rectangle
+    // must both describe the instant before it was pressed.
+    if (prepared) event.clickTarget = prepared.rect;
+    trackAction(event, undefined, prepared?.token);
     return event;
   };
 
@@ -414,7 +417,7 @@
     const controls = "a,button,[type=submit],[role=button],[role=link],[role=menuitem]";
     // CSS layout, media and child documents can change without a mutation.
     // Keep a bounded geometry index inside the isolated world, not in storage.
-    const hasMovingContent = () => {
+    const hasMovingContent = (release) => {
       const surfaces = document.querySelectorAll("canvas,video,iframe,frame,object,embed,svg animate,svg animateMotion,svg animateTransform");
       if (surfaces.length > 100) return true;
       for (const surface of surfaces) {
@@ -422,7 +425,7 @@
       }
       const paintOnly = /^(?:color|background-color|border-(?:(?:top|right|bottom|left)-)?color|box-shadow)$/;
       return document.getAnimations?.().some((animation) =>
-        animation.playState === "running" && !paintOnly.test(animation.transitionProperty)
+        animation !== release && animation.playState === "running" && !paintOnly.test(animation.transitionProperty)
       );
     };
     // Sites can clear a control without firing input/change. Never retain
@@ -485,11 +488,14 @@
         }
       }
       const samples = Array.from(neighbors, (node) => ({ node, state: appearance(node) }));
-      return () => points.every(({ x, y, node }) => atPoint(x, y) === node) &&
+      return (scaledButton) => points.every(({ x, y, node }) => atPoint(x, y) === node) &&
         samples.every(({ node, state }) => {
           if (!node.isConnected) return false;
           const current = appearance(node);
-          return current.length === state.length && state.every((part, i) => part === current[i]);
+          // The verified scale is already applied by samePosition. Preserve
+          // every non-geometric check, including opacity and hit testing.
+          return current.length === state.length && state.every((part, i) =>
+            part === current[i] || (node === scaledButton && i < 4));
         });
     };
     const capturePositions = () => {
@@ -513,11 +519,50 @@
       }
       return count ? { positions, unchanged: captureAppearance(neighbors) } : null;
     };
-    const samePosition = (target) => {
+    const samePosition = (target, scale = 1) => {
       const before = ticket?.positions.get(target);
       if (!before || !target?.isConnected) return false;
       const current = clickTargetRect(target);
-      return current && Object.keys(before).every((key) => before[key] === current[key]);
+      if (!current) return false;
+      if (scale === 1) return Object.keys(before).every((key) => before[key] === current[key]);
+      const expected = { x: before.x + before.width * (1 - scale) / 2, y: before.y + before.height * (1 - scale) / 2,
+        width: before.width * scale, height: before.height * scale };
+      return Object.keys(before).every((key) => Object.hasOwn(expected, key)
+        ? Math.abs(expected[key] - current[key]) < 0.01 : before[key] === current[key]);
+    };
+    // Only allow a native button's own short, centered press feedback:
+    // none -> uniform contraction at pointerdown, then the reverse at click.
+    // Translation, rotation, ancestor transforms and concurrent motion still
+    // invalidate the frame. No synthetic events or layout edits are needed.
+    const smallScale = (transform) => {
+      const m = new DOMMatrixReadOnly(transform);
+      return m.is2D && !m.b && !m.c && !m.e && !m.f && m.a === m.d && m.a >= 0.96 && m.a < 1 ? m.a : null;
+    };
+    const buttonTransition = (target) => target.getAnimations().find((animation) =>
+      animation instanceof CSSTransition && animation.transitionProperty === "transform" &&
+      animation.playState === "running" && animation.effect.target === target && !animation.effect.pseudoElement);
+    const pointerDown = (event) => {
+      if (!valid()) return;
+      ticket.press = null;
+      if (!event.isTrusted || !event.isPrimary || event.pointerType !== "mouse" || event.button !== 0) return;
+      try {
+        const target = event.target?.closest?.("button:active");
+        if (!target || !samePosition(target)) return;
+        const frames = buttonTransition(target)?.effect.getKeyframes();
+        if (frames?.length !== 2 || frames[0].transform !== "none") return;
+        const minimum = smallScale(frames[1].transform);
+        if (minimum) ticket.press = { target, minimum, pointerId: event.pointerId };
+      } catch { /* Unrecognized CSS cannot authorize a scaled frame. */ }
+    };
+    const buttonRelease = (event, target) => {
+      const press = ticket.press;
+      if (!press || press.target !== target || event.pointerId !== press.pointerId ||
+          event.pointerType !== "mouse" || event.button !== 0) return;
+      const transition = buttonTransition(target);
+      const frames = transition?.effect.getKeyframes();
+      if (frames?.length !== 2 || frames[1].transform !== "none" || !smallScale(frames[0].transform)) return;
+      const scale = smallScale(getComputedStyle(target).transform);
+      if (scale && scale >= press.minimum - 0.000001) return { scale, transition };
     };
     const schedule = (wait = 180) => {
       if (!visible() || valid() || Date.now() > requestedUntil) return;
@@ -575,13 +620,16 @@
     document.fonts?.addEventListener("loadingdone", visualChange);
     document.fonts?.addEventListener("loadingerror", visualChange);
     addEventListener("pointerover", interest, true);
+    addEventListener("pointerdown", pointerDown, true);
     request();
     return {
       take(event, target) {
         try {
-          const usable = event.isTrusted && visible() && valid() && !observer.takeRecords().length
-            && samePosition(target) && ticket.unchanged() && !hasMovingContent() && stableControls(ticket.fields);
-          return usable ? ticket.token : undefined;
+          if (!event.isTrusted || !visible() || !valid() || observer.takeRecords().length) return;
+          const release = buttonRelease(event, target);
+          if (!samePosition(target, release?.scale) || !ticket.unchanged(release && target) ||
+              hasMovingContent(release?.transition) || !stableControls(ticket.fields)) return;
+          return { token: ticket.token, rect: ticket.positions.get(target) };
         } catch {
           return undefined;
         } finally {
@@ -598,6 +646,7 @@
         document.fonts?.removeEventListener("loadingdone", visualChange);
         document.fonts?.removeEventListener("loadingerror", visualChange);
         removeEventListener("pointerover", interest, true);
+        removeEventListener("pointerdown", pointerDown, true);
       }
     };
   }

@@ -13,6 +13,8 @@ const canary = "synthetic-navigation-private";
 const syntheticFields = { field: "INPUT_SYNTHETIC_CANARY", password: "PASSWORD_SYNTHETIC_CANARY" };
 const colors = {
   list: [39, 74, 180], detail: [184, 47, 91], saved: [13, 160, 103], reloaded: [248, 167, 12],
+  filter: [26, 102, 143], filtered: [214, 83, 49], drift: [39, 74, 180], afterDrift: [44, 168, 105],
+  shrink: [205, 71, 23], shrinkChanged: [86, 47, 197], afterShrink: [58, 115, 86],
   changed: [108, 36, 176], confirm: [10, 137, 177], pressed: [234, 82, 22], idle: [91, 136, 38],
   expired: [119, 56, 49], switch: [23, 64, 88], returned: [150, 100, 220], end: [86, 86, 86],
   other: [255, 0, 255], hover: [196, 67, 6], afterHover: [57, 33, 123],
@@ -45,6 +47,12 @@ function fixture(stage) {
       button { position:fixed; left:100px; top:96px; width:238px; height:72px;
         background:#172944; color:white; border:none; padding:0 }
       #save { left:200px; top:240px; width:194px }
+      body:not([data-stage=filter]) #filter, body[data-stage=filter] #go { display:none }
+      #filter select { position:fixed; left:100px; top:96px; width:160px; height:44px }
+      #apply { left:calc(50vw - 119px); top:calc(50vh - 36px) }
+      #apply, body:is([data-stage=drift],[data-stage=shrink]) #go { transition:transform 150ms cubic-bezier(0,0,.2,1) }
+      #apply:active, body[data-stage=shrink] #go:active { transform:scale(.98) }
+      body[data-stage=drift] #go:active { transform:translateX(-60px) scale(.98) }
       body[data-stage=changed] #go { left:160px; top:202px; height:58px }
       body[data-stage=hover] #go:hover { transform:translateX(-80px) }
       body[data-stage=tint] #go:hover { background:#556d97; color:#dbeafe; box-shadow:0 4px 12px #1234 }
@@ -59,6 +67,10 @@ function fixture(stage) {
     <button id="go">次へ</button>
     <form action="/saved" method="get"><input type="hidden" name="probe" value="${canary}">
       <button id="save" type="submit">更新する</button>
+    </form>
+    <form id="filter" action="/filtered" method="get">
+      <select name="status"><option value="">すべて</option><option value="1">仮予約</option></select>
+      <button id="apply" type="submit">絞り込む</button>
     </form>
     <script>
       const palette = ${JSON.stringify(colors)};
@@ -100,7 +112,7 @@ function fixture(stage) {
       };
       go.onclick = () => {
         const destination = { list:"detail", changed:"confirm", pressed:"idle", idle:"switch", switch:"end",
-          hover:"afterHover", css:"afterCss", adjacent:"afterAdjacent", late:"afterLate", open:"afterOpen",
+          drift:"afterDrift", shrink:"afterShrink", hover:"afterHover", css:"afterCss", adjacent:"afterAdjacent", late:"afterLate", open:"afterOpen",
           close:"afterClose", tint:"afterTint", ...${JSON.stringify(Object.fromEntries(dynamicScenes))} }[document.body.dataset.stage];
         if (!destination) return;
         history.pushState({}, "", "/" + destination + "?probe=${canary}");
@@ -267,6 +279,44 @@ async function verifyVisualScenes({ target, live, ready, record }) {
   await capture("ordinary button hover preserves the pre-click frame", "afterTint", "tint", false);
 }
 
+// A held mouse press exercises the real :active transition. A zero-delay
+// automation click can skip every frame between pointerdown and pointerup.
+async function verifyPressFeedback({ target, live, ready, record }) {
+  const hold = async (button) => {
+    const before = await button.boundingBox();
+    await target.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
+    await target.mouse.down();
+    await button.evaluate(async (node) => {
+      if (!node.matches(":active")) throw new Error("The button must be held down");
+      await Promise.all(node.getAnimations().map((animation) => animation.finished));
+    });
+    const held = await button.boundingBox();
+    assert.ok(Math.abs(held.width / before.width - 0.98) < 0.0001, "The press did not shrink the control");
+    return held.x + held.width / 2 - (before.x + before.width / 2);
+  };
+  await target.evaluate(() => window.show("filter"));
+  const start = Date.now();
+  await record("select status in a GET form", ["input"], () => target.selectOption("#filter select", "1"), "filter");
+  await delay(Math.max(0, 5000 - (Date.now() - start)));
+  await record("held submit uses the unscaled frame after a selection", ["click", "navigation"], async () => {
+    assert.ok(Math.abs(await hold(target.locator("#apply"))) < 0.01);
+    await target.mouse.up();
+  }, "filtered", "filter");
+
+  // Neither translation nor an update outside the scaled button qualifies.
+  for (const [stage, destination] of [["drift", "afterDrift"], ["shrink", "afterShrink"]]) {
+    await target.mouse.move(430, 420);
+    const previous = (await live()).lastShot;
+    await target.evaluate((name) => window.show(name), stage);
+    await ready(previous);
+    const offset = await hold(target.locator("#go"));
+    assert.ok(Math.abs(offset - (stage === "drift" ? -60 : 0)) < 0.01);
+    if (stage === "shrink") await target.evaluate(() => window.paint("shrinkChanged"));
+    await record(stage === "drift" ? "button moves sideways during press" : "panel repaints during press",
+      ["click", "navigation"], () => target.mouse.up(), destination, stage === "drift" ? "drift" : "shrinkChanged", true);
+  }
+}
+
 async function verifyDynamicScenes(t, { target, live, ready, record, click }) {
   // No top-level DOM mutation or user input event explains these changes.
   // Check the live marker before and after the isolated repaint or clear.
@@ -374,7 +424,8 @@ test("real MV3 keeps the pre-click scene and exactly one result per navigation",
   let loads = 0;
   const server = createServer((request, response) => {
     const path = request.url.split("?")[0];
-    const stage = path === "/saved" ? (++loads === 1 ? "saved" : "reloaded") : path === "/other" ? "other" : "list";
+    const stage = path === "/saved" ? (++loads === 1 ? "saved" : "reloaded") :
+      path === "/filtered" ? "filtered" : path === "/other" ? "other" : "list";
     response.writeHead(200, { "Content-Type": "text/html;charset=utf-8", "Cache-Control": "no-store" });
     response.end(fixture(stage));
   });
@@ -457,6 +508,7 @@ test("real MV3 keeps the pre-click scene and exactly one result per navigation",
     await record("reload at the same URL", ["navigation"], () => target.reload(), "reloaded");
     assert.equal(target.url(), beforeReload);
     assert.notEqual(await documentId(), second);
+    await verifyPressFeedback({ target, live, ready, record });
 
     // A settled DOM change must cause a fresh preparation, not reuse of the
     // previous color. A mutation on pointerdown must invalidate even sooner.
