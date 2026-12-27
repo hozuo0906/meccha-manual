@@ -18,7 +18,7 @@ test("handoff is 256-bit metadata and only the staging origin can be used", () =
   assert.equal(metadata.draftId, "draft-1");
   assert.equal(metadata.outputAction, "save");
   assert.equal("title" in metadata, false);
-  assert.match(buildContinueUrl("https://meccha-manual-staging.meccha-iiyatsu.com", metadata.handoffId, extensionId), /^https:\/\/meccha-manual-staging\.meccha-iiyatsu\.com\/onboarding\/continue#handoff=.*&extensionId=a{32}$/);
+  assert.match(buildContinueUrl("https://meccha-manual-staging.meccha-iiyatsu.com", metadata.handoffId, extensionId), /^https:\/\/meccha-manual-staging\.meccha-iiyatsu\.com\/onboarding\/continue#handoff=.*&extensionId=a{32}&claimProtocol=2$/);
   const launchId = createHandoffAttemptId(new Uint8Array(32));
   assert.match(buildContinueUrl("https://meccha-manual-staging.meccha-iiyatsu.com", metadata.handoffId, extensionId, null, "save", launchId), new RegExp(`&launchId=${launchId}$`));
   for (const origin of [
@@ -109,7 +109,7 @@ test("onboarding HTML explains workspace only once in the intro", () => {
 });
 
 test("Office intro replacement includes the workspace explanation once", () => {
-  assert.ok(ONBOARDING_JS.includes('document.querySelector(".intro")?.replaceChildren("ログインを確認したあと、ワークスペース（手順書を保存する場所です）を準備してから編集画面へ戻ります。")'));
+  assert.ok(ONBOARDING_JS.includes('document.querySelector(".intro")?.replaceChildren("ログイン後に内容と保存先を確認します。手順書を保存すると、拡張機能がこの端末でファイルを作成します。")'));
   assert.equal(ONBOARDING_JS.split("手順書を保存する場所です").length - 1, 1);
 });
 

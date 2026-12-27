@@ -2070,7 +2070,7 @@ test("ready config opens the registration tab once and keeps local edits", { tim
     assert.equal(await page.evaluate(() => globalThis.__tabsUpdateCalls[0]?.active), false);
     assert.equal(await page.evaluate(() => globalThis.__tabsUpdateCalls[1]?.tabId), 17);
     assert.equal(await page.evaluate(() => globalThis.__tabsUpdateCalls[1]?.active), true);
-    assert.match(await page.evaluate(() => globalThis.__tabsUpdateCalls.find(({ url }) => url)?.url || ""), /^https:\/\/meccha-manual-staging\.meccha-iiyatsu\.com\/onboarding\/continue#handoff=[A-Za-z0-9_-]{43}&extensionId=a{32}&launchId=[A-Za-z0-9_-]{43}$/);
+    assert.match(await page.evaluate(() => globalThis.__tabsUpdateCalls.find(({ url }) => url)?.url || ""), /^https:\/\/meccha-manual-staging\.meccha-iiyatsu\.com\/onboarding\/continue#handoff=[A-Za-z0-9_-]{43}&extensionId=a{32}&claimProtocol=2&launchId=[A-Za-z0-9_-]{43}$/);
     assert.equal(await page.locator("#title").inputValue(), "編集を保持するタイトル");
     assert.equal(await page.evaluate(() => globalThis.__handoffStorageWrites), 3);
     assert.equal(await page.locator("#handoffProgress").evaluate((element) => element.hidden), true);

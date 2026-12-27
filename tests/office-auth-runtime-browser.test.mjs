@@ -357,7 +357,7 @@ test("actual MV3 Office claims use product-auth Google and ChatGPT sessions", { 
         const tabId = await tabIdForPage(worker, page);
         assert.ok(Number.isInteger(tabId));
         await setStorage(worker, handoffReadyStorageKey(handoffId, launchId), { handoffId, launchId, tabId, requestedAction: "office", requestedOfficeFormat: officeFormat, expiresAt, activationPolicy: "manual", pageReadyAt: new Date().toISOString(), activatedAt: new Date().toISOString() });
-        await page.goto(`${STAGING_ORIGIN}/onboarding/continue#handoff=${handoffId}&extensionId=${extensionId}&launchId=${launchId}&action=office&officeFormat=${officeFormat}`, { waitUntil: "domcontentloaded" });
+        await page.goto(`${STAGING_ORIGIN}/onboarding/continue#handoff=${handoffId}&extensionId=${extensionId}&claimProtocol=2&launchId=${launchId}&action=office&officeFormat=${officeFormat}`, { waitUntil: "domcontentloaded" });
         await page.waitForFunction(() => location.hash === "");
         await page.waitForFunction(() => {
           try {
@@ -384,7 +384,7 @@ test("actual MV3 Office claims use product-auth Google and ChatGPT sessions", { 
         await watchOfficeReturnReceipt(worker, handoffId);
         const wrongFormat = officeFormat === "docx" ? "pptx" : "docx";
         const wrongFormatReply = await sendExternalMessage(page, extensionId, {
-          schema: "meccha-manual/cloud-claim-v1",
+          schema: "meccha-manual/cloud-claim-v2",
           type: "handoff.office-return",
           handoffId,
           launchId,
@@ -392,7 +392,7 @@ test("actual MV3 Office claims use product-auth Google and ChatGPT sessions", { 
         });
         assert.deepEqual(wrongFormatReply, { ok: false, error: "OFFICE_RETURN_REJECTED" }, "a return for another Office format must be rejected");
         const wrongLaunchReply = await sendExternalMessage(page, extensionId, {
-          schema: "meccha-manual/cloud-claim-v1",
+          schema: "meccha-manual/cloud-claim-v2",
           type: "handoff.office-return",
           handoffId,
           launchId: "Z".repeat(43),
@@ -429,7 +429,7 @@ test("actual MV3 Office claims use product-auth Google and ChatGPT sessions", { 
           let duplicateDownloads = 0;
           editorPage.on("download", () => { duplicateDownloads += 1; });
           const duplicateReply = await editorPage.evaluate(async ({ hid, lid, format, fingerprint }) => chrome.runtime.sendMessage({
-            schema: "meccha-manual/cloud-claim-v1",
+            schema: "meccha-manual/cloud-claim-v2",
             type: "handoff.office-return-consume",
             handoffId: hid,
             launchId: lid,
@@ -787,8 +787,8 @@ test("editor startRegistration creates the real Office handoff for both syntheti
           assert.match(await download.suggestedFilename(), new RegExp(`\\.${officeFormat}$`));
 
           const wrongFormat = officeFormat === "docx" ? "pptx" : "docx";
-          assert.deepEqual(await sendExternalMessage(stagingPage, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.office-return", handoffId, launchId, officeFormat: wrongFormat }), { ok: false, error: "OFFICE_RETURN_REJECTED" });
-          assert.deepEqual(await sendExternalMessage(stagingPage, extensionId, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.office-return", handoffId, launchId: "Z".repeat(43), officeFormat }), { ok: false, error: "OFFICE_RETURN_REJECTED" });
+          assert.deepEqual(await sendExternalMessage(stagingPage, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.office-return", handoffId, launchId, officeFormat: wrongFormat }), { ok: false, error: "OFFICE_RETURN_REJECTED" });
+          assert.deepEqual(await sendExternalMessage(stagingPage, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.office-return", handoffId, launchId: "Z".repeat(43), officeFormat }), { ok: false, error: "OFFICE_RETURN_REJECTED" });
           assert.equal((await getStorage(worker, handoffStorageKey(handoffId))).officeReturnReceipt, undefined);
           assert.equal(await getStorage(worker, officeIntentStorageKey(draftId)), null);
           assert.equal((await getStorage(worker, handoffStorageKey(handoffId))).officeReturnReceipt, undefined);

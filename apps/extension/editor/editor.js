@@ -398,7 +398,7 @@ async function clearOfficeIntent() {
 async function consumeOfficeReturnReceipt(metadata, intent) {
   if (!metadata?.officeReturnReceipt || !intent || typeof chrome.runtime?.sendMessage !== "function") return null;
   const reply = await chrome.runtime.sendMessage({
-    schema: "meccha-manual/cloud-claim-v1",
+    schema: "meccha-manual/cloud-claim-v2",
     type: "handoff.office-return-consume",
     handoffId: intent.handoffId,
     launchId: metadata.officeReturnReceipt.launchId,
@@ -1534,7 +1534,10 @@ async function waitForPageReady(handoffId, launchId, tabId, run) {
   while (Date.now() < deadline) {
     if (!isActiveHandoffRun(run)) return null;
     const stored = (await chrome.storage.local.get(key))?.[key];
-    if (stored?.handoffId === handoffId && stored.launchId === launchId && stored.tabId === tabId && Number.isFinite(Date.parse(stored.pageReadyAt || ""))) return stored;
+    if (stored?.handoffId === handoffId && stored.launchId === launchId && stored.tabId === tabId) {
+      if (stored.incompatiblePage) throw new Error("HANDOFF_OLD_PAGE");
+      if (Number.isFinite(Date.parse(stored.pageReadyAt || ""))) return stored;
+    }
     await waitFor(100);
   }
   return null;
@@ -1671,7 +1674,9 @@ async function startOutput(outputAction, officeFormat = undefined) {
     await cleanupProvisionalHandoffTab(run);
     if (isActiveHandoffRun(run)) {
       if (handoffProgress) handoffProgress.hidden = true;
-      gateStatus.textContent = draftConflict ? conflictMessage : error?.message === "PREVIOUS_RESULT_CHANGED" ? "前回の保存状況が変わりました。画面を閉じて、もう一度操作を選んでください。" : ["HANDOFF_STORAGE_UNAVAILABLE", "HANDOFF_LOCK_UNAVAILABLE"].includes(error?.message)
+      gateStatus.textContent = draftConflict ? conflictMessage : error?.message === "HANDOFF_OLD_PAGE"
+        ? "保存先の画面が古いため、手順書の送信を止めました。下書きはこの端末に残っています。保存先が更新されてから、もう一度お試しください。"
+        : error?.message === "PREVIOUS_RESULT_CHANGED" ? "前回の保存状況が変わりました。画面を閉じて、もう一度操作を選んでください。" : ["HANDOFF_STORAGE_UNAVAILABLE", "HANDOFF_LOCK_UNAVAILABLE"].includes(error?.message)
         ? "保存の準備ができませんでした。編集画面からもう一度お試しください。手順書はこの端末に残っています。"
         : "保存先を開けませんでした。元の手順書はこの端末に残っています。";
       activeHandoffAttempt = null;

@@ -36,7 +36,7 @@ test("completion keeps local edits and selection, persists cloud receipt, and re
     async convertToBlob() { return new Blob([this.bytes], { type: "image/png" }); }
   };
   const sender = { url: "https://meccha-manual-staging.meccha-iiyatsu.com/onboarding/continue" };
-  const base = { schema: "meccha-manual/cloud-claim-v1", action: "save" };
+  const base = { schema: "meccha-manual/cloud-claim-v2", action: "save" };
   try {
     const original = { id: "retained", title: "元の手順書", description: "説明", selectedStepId: "step-17", updatedAt: "2026-10-01T00:00:00.000Z",
       steps: [{ id: "step-17", order: 1, instruction: "確認する", screenshotId: "used" }],
@@ -115,7 +115,7 @@ test("pending save blocks another action's prepare/finalize and stale tabs canno
     for (const action of ["save", "share"]) {
       const metadata = createHandoffMetadata(draft.id, action, Date.now(), "a".repeat(32), draft.updatedAt, fingerprint);
       storage.set(handoffStorageKey(metadata.handoffId), metadata);
-      const base = { schema: "meccha-manual/cloud-claim-v1", action, handoffId: metadata.handoffId };
+      const base = { schema: "meccha-manual/cloud-claim-v2", action, handoffId: metadata.handoffId };
       const begin = await handleExternalCloudClaimMessage({ ...base, type: "handoff.begin" }, sender);
       assert.equal((await handleExternalCloudClaimMessage({ ...base, type: "handoff.prepare" }, sender)).ok, true);
       attempts.push({ ...base, operationId: begin.operationId, claimIntentId: crypto.randomUUID(), draftFingerprint: fingerprint, cloudRef: null });
@@ -160,7 +160,7 @@ test("terminal expiry requires the bounded trusted-origin server result and exac
   const metadata = { ...createHandoffMetadata(draft.id, "save", Date.now() - 60 * 60 * 1000, "a".repeat(32), draft.updatedAt, fingerprint), status: "finalize-pending", operationId: "old-operation-12345678", claimIntentId: crypto.randomUUID() };
   const key = handoffStorageKey(metadata.handoffId);
   storage.set(key, metadata);
-  const message = { schema: "meccha-manual/cloud-claim-v1", type: "handoff.expired", action: "save", handoffId: metadata.handoffId, operationId: metadata.operationId, claimIntentId: metadata.claimIntentId, draftFingerprint: fingerprint };
+  const message = { schema: "meccha-manual/cloud-claim-v2", type: "handoff.expired", action: "save", handoffId: metadata.handoffId, operationId: metadata.operationId, claimIntentId: metadata.claimIntentId, draftFingerprint: fingerprint };
   const result = { status: "expired", claimIntentId: metadata.claimIntentId, operationId: metadata.operationId, workspaceId: crypto.randomUUID(), expiresAt: metadata.expiresAt };
   globalThis.fetch = async () => { throw new Error("extension must never fetch cloud APIs"); };
   try {

@@ -161,7 +161,10 @@ test("onboarding rejects malformed or empty fragments even when a fresh saved ha
     const savedBefore = await page.evaluate(() => sessionStorage.getItem("meccha-manual:onboarding-operation"));
     assert.match(savedBefore, new RegExp(handoff));
 
-    for (const [index, fragment] of ["handoff=", "handoff=malformed", `handoff=${handoff}&handoff=${handoff}`].entries()) {
+    for (const [index, fragment] of ["handoff=", "handoff=malformed", `handoff=${handoff}&handoff=${handoff}`,
+      `handoff=${handoff}&extensionId=${"a".repeat(32)}&claimProtocol=2&claimProtocol=2`,
+      `handoff=${handoff}&extensionId=${"a".repeat(32)}&claimProtocol=legacy`,
+      `handoff=${handoff}&extensionId=${"a".repeat(32)}&claimProtocol=2`].entries()) {
       await page.goto(`${baseUrl}/onboarding/continue?case=${index}#${fragment}`);
       assert.equal(await page.locator("#bootstrap").isDisabled(), true, `${fragment} url=${page.url()} status=${await page.locator("#status").textContent()}`);
       assert.equal(await page.evaluate(() => sessionStorage.getItem("meccha-manual:onboarding-operation")), savedBefore, fragment);
@@ -893,7 +896,7 @@ test("onboarding confirms summaries before new or resumed transmissions, support
       await begin(fixture, action, format);
       await page.locator("#save-summary:not([hidden])").waitFor();
       assert.equal(await page.locator(".intro").textContent(), action === "office"
-        ? "ログインを確認したあと、ワークスペース（手順書を保存する場所です）を準備してから編集画面へ戻ります。"
+        ? "ログイン後に内容と保存先を確認します。手順書を保存すると、拡張機能がこの端末でファイルを作成します。"
         : "ログインを確認したあと、手順書をワークスペース（手順書を保存する場所です）に保存します。");
       assert.equal((await page.locator("body").innerText()).split("手順書を保存する場所です").length - 1, 1);
       assert.doesNotMatch(await page.locator("#save-summary").innerText(), /ワークスペース|手順書を保存する場所です/u);

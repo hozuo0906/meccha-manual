@@ -1118,7 +1118,7 @@ if (chrome.action?.onClicked?.addListener && chrome.sidePanel?.open) {
 
 serializeSessionOperation(recoverInterruptedStartingSession).catch(() => undefined);
 
-const HANDOFF_PAGE_READY_SCHEMA = "meccha-manual/cloud-claim-v1";
+const HANDOFF_PAGE_READY_SCHEMA = "meccha-manual/cloud-claim-v2";
 const HANDOFF_PAGE_READY_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const HANDOFF_PAGE_READY_FINGERPRINT = /^[a-f0-9]{64}$/;
 const HANDOFF_EXTENSION_ID_PATTERN = /^[a-p]{32}$/;
@@ -1336,6 +1336,23 @@ function validHandoffPageReadySender(sender) {
   }
 }
 
+// A previous Web release can show a save button before it supports the
+// workspace confirmation. The v2-only message boundary protects all data.
+// This notification is just for the two user-facing screens.
+async function reportIncompatibleHandoff(message, sender) {
+  if (!validHandoffPageReadySender(sender) || message?.schema !== HANDOFF_PAGE_READY_SCHEMA ||
+      !HANDOFF_PAGE_READY_PATTERN.test(message.handoffId || "") || !HANDOFF_PAGE_READY_PATTERN.test(message.launchId || "") ||
+      !Object.keys(message).every((key) => ["schema", "type", "handoffId", "launchId"].includes(key))) return { blocked: false };
+  const readyKey = handoffReadyStorageKey(message.handoffId, message.launchId);
+  return withHandoffReadyLock(message.handoffId, async () => {
+    const ready = (await chrome.storage.local.get(readyKey))?.[readyKey];
+    if (!ready || ready.handoffId !== message.handoffId || ready.launchId !== message.launchId ||
+        ready.tabId !== sender.tab.id || ready.activationPolicy === "cancelled" || ready.pageReadyAt) return { blocked: false };
+    await chrome.storage.local.set({ [readyKey]: { ...ready, incompatiblePage: true, activationPolicy: "cancelled" } });
+    return { blocked: true };
+  });
+}
+
 async function handleHandoffPageReady(message, sender) {
   const validMessage = message && typeof message === "object" && !Array.isArray(message) &&
     message.schema === HANDOFF_PAGE_READY_SCHEMA && message.type === "handoff.page-ready" &&
@@ -1368,6 +1385,7 @@ async function handleHandoffPageReady(message, sender) {
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   (async () => {
     const fromExtensionPage = !sender.tab || sender.url?.startsWith(`chrome-extension://${chrome.runtime.id}/`);
+    if (message?.type === "handoff.incompatible") return reportIncompatibleHandoff(message, sender);
     if (message?.schema === HANDOFF_PAGE_READY_SCHEMA && message?.type === "handoff.access-return") return handleHandoffAccessReturn(message, sender);
     if (message?.type === "handoff.office-return-consume" && fromExtensionPage) return handleOfficeReturnConsume(message, sender);
     if (message?.type === "capture:start" && fromExtensionPage) return serializeSessionOperation(() => startCapture(message.tabId, message.mode));

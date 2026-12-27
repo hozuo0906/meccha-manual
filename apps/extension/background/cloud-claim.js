@@ -4,7 +4,7 @@ import { fingerprintDraft, handoffReadyStorageKey, handoffStorageKey, legacyFing
 import { normalizeAnnotations } from "../editor/image-annotations.js";
 import { drawScreenshot, cloudImageLayers } from "../editor/image-renderer.js";
 
-export const CLOUD_CLAIM_SCHEMA = "meccha-manual/cloud-claim-v1";
+export const CLOUD_CLAIM_SCHEMA = "meccha-manual/cloud-claim-v2";
 export const CLOUD_CLAIM_CHUNK_BYTES = 192 * 1024;
 export const CLOUD_CLAIM_MAX_ASSET_BYTES = 10 * 1024 * 1024;
 export const CLOUD_CLAIM_MAX_TOTAL_BYTES = 100 * 1024 * 1024;

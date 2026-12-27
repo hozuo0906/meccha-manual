@@ -4,7 +4,7 @@ import test from "node:test";
 import { cleanDraft, handleExternalCloudClaimMessage, safeMessage } from "../apps/extension/background/cloud-claim.js";
 import { buildContinueUrl, canonicalDraftJson, createHandoffMetadata, findRecoverableHandoff, fingerprintDraft, handoffReadyStorageKey, handoffStorageKey, legacyFingerprintDraft, previousResultOnly, pruneExpiredHandoffs, withHandoffDraftLock } from "../apps/extension/editor/handoff.js";
 
-const validMessage = { schema: "meccha-manual/cloud-claim-v1", type: "handoff.prepare", handoffId: "A".repeat(43), action: "save" };
+const validMessage = { schema: "meccha-manual/cloud-claim-v2", type: "handoff.prepare", handoffId: "A".repeat(43), action: "save" };
 
 test("external claim message schema rejects unknown fields and credential shaped values", () => {
   assert.equal(safeMessage(validMessage, "handoff.prepare"), true);
@@ -193,7 +193,7 @@ test("PDF rejects the wrong tab, pending action, cancellation and unconfirmed re
   const ready = { handoffId, launchId, requestedAction: "export_pdf", tabId: 15, activationPolicy: "auto", expiresAt };
   const records = { [handoffStorageKey(handoffId)]: metadata, [handoffReadyStorageKey(handoffId, launchId)]: ready };
   const request = (type, change = {}, from = sender) => handleExternalCloudClaimMessage({
-    schema: "meccha-manual/cloud-claim-v1", type, action: "export_pdf", handoffId, launchId, ...change
+    schema: "meccha-manual/cloud-claim-v2", type, action: "export_pdf", handoffId, launchId, ...change
   }, from);
   globalThis.chrome = { storage: { local: { async get(key) { return { [key]: records[key] }; } } } };
   try {
@@ -294,7 +294,7 @@ test("Office completion requires the authenticated claim identity and matching c
   const previousChrome = globalThis.chrome;
   globalThis.chrome = { storage: { local: { async get() { return {}; } } } };
   try {
-    const message = { schema: "meccha-manual/cloud-claim-v1", type: "handoff.completed", handoffId, action: "office", officeFormat: "docx", manualId,
+    const message = { schema: "meccha-manual/cloud-claim-v2", type: "handoff.completed", handoffId, action: "office", officeFormat: "docx", manualId,
       cloudRef: { workspaceId: manualId, manualId, revisionId: manualId, updatedAt: "2026-10-03T00:00:00.000Z", contentVersion: "a".repeat(32), savedFingerprint: "a".repeat(64) } };
     assert.deepEqual(await handleExternalCloudClaimMessage(message, sender), { ok: false, error: "RECOVERY_IDENTITY_REQUIRED" });
   } finally {
@@ -322,7 +322,7 @@ test("Office completion rejects an active handoff even with a matching coordinat
     return key === handoffStorageKey(handoffId) ? { [key]: metadata } : { [key]: ready };
   } } } };
   try {
-    const message = { schema: "meccha-manual/cloud-claim-v1", type: "handoff.completed", handoffId, action: "office", officeFormat: "pptx", launchId,
+    const message = { schema: "meccha-manual/cloud-claim-v2", type: "handoff.completed", handoffId, action: "office", officeFormat: "pptx", launchId,
       manualId, operationId, claimIntentId, draftFingerprint,
       cloudRef: { workspaceId: manualId, manualId, revisionId: manualId, updatedAt: "2026-10-03T00:00:00.000Z", contentVersion: "c".repeat(32) } };
     assert.deepEqual(await handleExternalCloudClaimMessage(message, sender), { ok: false, error: "RECOVERY_MISMATCH" });
@@ -381,7 +381,7 @@ test("Office completion accepts the Worker cloudRef shape and adds the local fin
   } };
   try {
     const sender = { url: "https://meccha-manual-staging.meccha-iiyatsu.com/onboarding/continue", frameId: 0, tab: { id: 11 } };
-    const message = { schema: "meccha-manual/cloud-claim-v1", type: "handoff.completed", handoffId, action: "office", officeFormat: "docx", launchId,
+    const message = { schema: "meccha-manual/cloud-claim-v2", type: "handoff.completed", handoffId, action: "office", officeFormat: "docx", launchId,
       manualId, operationId, claimIntentId, draftFingerprint, cloudRef };
     assert.deepEqual(await handleExternalCloudClaimMessage(message, sender), { ok: true, status: "completed" });
     const saved = records.get("meccha-manual:cloud-ref:" + metadata.draftId);

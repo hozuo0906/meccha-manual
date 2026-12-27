@@ -234,7 +234,7 @@ export function buildContinueUrl(origin, handoffId, extensionId = globalThis.chr
   if (resultOnly && (!launchId || !recoveryParams || claimAction !== outputAction ||
       claimOfficeFormat !== officeFormat || !["finalize-pending", "completion-pending"].includes(recovery?.status))) throw new Error("INVALID_RECOVERY_REQUEST");
   const launchParam = launchId ? `&launchId=${encodeURIComponent(launchId)}` : "";
-  return `${origin}/onboarding/continue#handoff=${encodeURIComponent(handoffId)}&extensionId=${encodeURIComponent(extensionId)}${actionParam}${requestedActionParam}${requestedOfficeFormatParam}${recoveryParams}${launchParam}${resultOnly ? "&resultOnly=1" : ""}`;
+  return `${origin}/onboarding/continue#handoff=${encodeURIComponent(handoffId)}&extensionId=${encodeURIComponent(extensionId)}&claimProtocol=2${actionParam}${requestedActionParam}${requestedOfficeFormatParam}${recoveryParams}${launchParam}${resultOnly ? "&resultOnly=1" : ""}`;
 }
 
 export async function withHandoffReadyLock(handoffId, callback, navigatorLike = globalThis.navigator) {

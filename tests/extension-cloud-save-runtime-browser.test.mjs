@@ -243,7 +243,7 @@ test("actual MV3 coordinator completes authenticated Office docx and pptx claims
         const tabId = await tabIdForPage(worker, page);
         assert.ok(Number.isInteger(tabId));
         await setStorage(worker, handoffReadyStorageKey(handoffId, launchId), { handoffId, launchId, tabId, requestedAction: "office", requestedOfficeFormat: officeFormat, expiresAt, activationPolicy: "manual", pageReadyAt: new Date().toISOString(), activatedAt: new Date().toISOString() });
-        await page.goto(`${STAGING_ORIGIN}/onboarding/continue#handoff=${handoffId}&extensionId=${extensionId}&launchId=${launchId}&action=office&officeFormat=${officeFormat}`, { waitUntil: "domcontentloaded" });
+        await page.goto(`${STAGING_ORIGIN}/onboarding/continue#handoff=${handoffId}&extensionId=${extensionId}&claimProtocol=2&launchId=${launchId}&action=office&officeFormat=${officeFormat}`, { waitUntil: "domcontentloaded" });
         await page.waitForFunction(() => location.hash === "");
         await page.waitForFunction(() => {
           try {
@@ -270,7 +270,7 @@ test("actual MV3 coordinator completes authenticated Office docx and pptx claims
         await watchOfficeReturnReceipt(worker, handoffId);
         const wrongFormat = officeFormat === "docx" ? "pptx" : "docx";
         const wrongFormatReply = await sendExternalMessage(page, extensionId, {
-          schema: "meccha-manual/cloud-claim-v1",
+          schema: "meccha-manual/cloud-claim-v2",
           type: "handoff.office-return",
           handoffId,
           launchId,
@@ -278,7 +278,7 @@ test("actual MV3 coordinator completes authenticated Office docx and pptx claims
         });
         assert.deepEqual(wrongFormatReply, { ok: false, error: "OFFICE_RETURN_REJECTED" }, "a return for another Office format must be rejected");
         const wrongLaunchReply = await sendExternalMessage(page, extensionId, {
-          schema: "meccha-manual/cloud-claim-v1",
+          schema: "meccha-manual/cloud-claim-v2",
           type: "handoff.office-return",
           handoffId,
           launchId: "Z".repeat(43),
@@ -315,7 +315,7 @@ test("actual MV3 coordinator completes authenticated Office docx and pptx claims
           let duplicateDownloads = 0;
           editorPage.on("download", () => { duplicateDownloads += 1; });
           const duplicateReply = await editorPage.evaluate(async ({ hid, lid, format, fingerprint }) => chrome.runtime.sendMessage({
-            schema: "meccha-manual/cloud-claim-v1",
+            schema: "meccha-manual/cloud-claim-v2",
             type: "handoff.office-return-consume",
             handoffId: hid,
             launchId: lid,
@@ -493,7 +493,7 @@ async function verifyInterruptedClaim(t, scenario, index) {
     assert.match(ready.checkUntil, /Z$/);
     assert.ok(Date.parse(ready.checkUntil) > Date.now());
     assert.equal(requests.length, apiStart, "no requests before checking the previous save");
-    const sender = { schema: "meccha-manual/cloud-claim-v1", handoffId: previous.handoffId,
+    const sender = { schema: "meccha-manual/cloud-claim-v2", handoffId: previous.handoffId,
       action: previous.outputAction, launchId: resumed.launchId, ...(previous.officeFormat && { officeFormat: previous.officeFormat }) };
     const check = { ...sender, type: "handoff.recovery", resultOnly: true };
     const identity = await sendExternalMessage(recovery, extensionId, check);

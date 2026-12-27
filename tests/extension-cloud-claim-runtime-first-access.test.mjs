@@ -106,7 +106,7 @@ function externalPageHtml(extensionId = null) {
     if (!handoffId || !launchId) return;
     sent = true;
     try {
-      await chrome.runtime.sendMessage(id, { schema: "meccha-manual/cloud-claim-v1", type: "handoff.page-ready", handoffId, launchId, action });
+      await chrome.runtime.sendMessage(id, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.page-ready", handoffId, launchId, action });
     } catch {
       sent = false;
     }
