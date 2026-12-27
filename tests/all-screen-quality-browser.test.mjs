@@ -84,6 +84,12 @@ test('all-screen source render inventory covers public, library, authentication,
       for(const [label,extension] of [['Wordで書き出す','.docx'],['PowerPointで書き出す','.pptx']]){
         const action=page.getByRole('button',{name:label,exact:true});assert.equal(await action.isEnabled(),true);
         const [download]=await Promise.all([page.waitForEvent('download'),action.click()]);assert.ok(download.suggestedFilename().endsWith(extension));assert.equal(await download.failure(),null);
+        if (width <= 1100) {
+          const result = page.locator('.office-panel-result[data-kind=success]');
+          await result.waitFor({ state: 'visible' });
+          assert.ok((await result.innerText()).includes(label.split('で')[0]));
+          assert.equal(await action.evaluate(node => node === document.activeElement), true);
+        }
       }
       assert.equal(await page.getByRole('button',{name:'矢印・文字を追加',exact:true}).count(),0);
       await page.getByRole('button',{name:'PDF・印刷プレビュー',exact:true}).click();await page.locator('.manual-print-step').waitFor();await page.getByRole('button',{name:'編集に戻る',exact:true}).click();

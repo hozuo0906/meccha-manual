@@ -96,12 +96,15 @@ test("explicit sample import opens editable fixture, prevents double submit, ret
       await page.getByRole("button", { name: "手順書一覧", exact: true }).click();
       pending = Promise.withResolvers();
       await permanent.click();
+      assert.equal(await page.locator("#manual-library").isVisible(), false);
+      assert.equal(await page.locator("#cloud-detail").evaluate(node => node.inert), false);
       await page.getByLabel("タイトル", { exact: true }).fill("取り込み待機中の未保存タイトル");
       pending.resolve(); pending = null;
       await page.locator("#cloud-message").filter({ hasText: "編集中の内容を保持しています" }).waitFor();
       assert.equal(await page.getByLabel("タイトル", { exact: true }).inputValue(), "取り込み待機中の未保存タイトル");
       assert.equal(patches, 0);
       assert.equal(posts, 4);
+      await page.getByRole("button", { name: "手順書一覧", exact: true }).click();
       assert.equal(await page.locator(".manual-sample-badge").textContent(), "サンプル");
       await permanent.click();
       await page.locator("#cloud-message").filter({ hasText: "編集中の変更や処理を完了" }).waitFor();
@@ -171,12 +174,14 @@ test("sample import retains edits made during list, detail or share metadata rel
         await page.getByRole("button", { name: "手順書一覧", exact: true }).click();
         await page.getByRole("button", { name: label, exact: true }).click();
         await reached.promise;
+        assert.equal(await page.locator("#manual-library").isVisible(), false);
         const edited = `取得待ちの未保存タイトル ${phase} ${width}`;
         await title.fill(edited);
         release.resolve();
         await page.locator("#cloud-message").filter({ hasText: "編集中の内容を保持しています" }).waitFor();
         assert.equal(await title.inputValue(), edited, `${phase} at ${width} retains the user's input`);
         assert.equal(await title.evaluate(node => node === document.activeElement), true);
+        await page.getByRole("button", { name: "手順書一覧", exact: true }).click();
         assert.equal(await page.getByRole("button", { name: previous.title, exact: true }).getAttribute("aria-current"), "true");
         assert.equal(await page.getByRole("button", { name: label, exact: true }).isEnabled(), true);
       } finally { release.resolve(); await page.close(); }

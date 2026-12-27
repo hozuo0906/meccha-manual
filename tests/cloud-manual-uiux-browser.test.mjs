@@ -300,3 +300,318 @@ test("published-only manuals can print after both access checks, but a changed o
     assert.equal(await page.evaluate(() => window.prints), 1);
   } finally { await browser.close(); }
 });
+
+test("manual switcher keeps the displayed document and confines focus until a verified switch", {timeout: 60_000}, async t => {
+  const origin = "https://manual.test", workspaceId = "workspace-preview";
+  const api = "/api/workspaces/" + workspaceId + "/manuals";
+  const manualA = {id:"alpha", title:"受付の手引き", workspaceId, currentDraftRevisionId:"draft-alpha"};
+  const manualB = {id:"beta", title:"会計の手引き", workspaceId, currentDraftRevisionId:"draft-beta"};
+  const detail = manual => ({
+    manual, permissions:{canEdit:true},
+    draft:{id:manual.currentDraftRevisionId, title:manual.title, description:"", updatedAt:"v1", contentVersion:"a".repeat(32), state:"draft"},
+    steps:[{id:"step-" + manual.id, position:1, type:"action", title:"説明", instruction:"内容を確認します。", assetId:null}]
+  });
+  const browser = await chromium.launch({channel:"chromium",headless:true});
+  try {
+    const page = await browser.newPage({viewport:{width:1366,height:768}, reducedMotion:"reduce"});
+    page.setDefaultTimeout(6000);
+    const errors = [], reads = [];
+    let responseB = () => ({json:detail(manualB)});
+    page.on("pageerror", error => errors.push(error.message));
+    await page.route("**/*", async route => {
+      const request = route.request(), {origin:host, pathname} = new URL(request.url());
+      if (host !== origin || request.method() !== "GET") { errors.push(pathname); return route.abort(); }
+      if (pathname === "/manuals") return route.fulfill({contentType:"text/html", body:renderCloudManualsPage({workspaceId})});
+      if (pathname === "/assets/cloud-manual.css") return route.fulfill({contentType:"text/css", body:CLOUD_MANUAL_CSS});
+      if (pathname === "/assets/cloud-manual.js") return route.fulfill({contentType:"application/javascript", body:CLOUD_MANUAL_JS});
+      if (pathname === "/assets/editor-tools.js") return route.fulfill({contentType:"application/javascript", body:EDITOR_TOOLS_JS});
+      if (pathname === api) return route.fulfill({json:{manuals:[manualA, manualB]}});
+      if (pathname.endsWith("/share-links")) return route.fulfill({json:{share:null}});
+      if (pathname === api + "/alpha" || pathname === api + "/beta") {
+        reads.push(pathname.split("/").at(-1));
+        return route.fulfill(pathname.endsWith("/beta") ? await responseB() : {json:detail(manualA)});
+      }
+      return route.fulfill({status:404, body:""});
+    });
+    const button = name => page.getByRole("button", {name,exact:true});
+    const back = button("手順書一覧"), library = page.locator("#manual-library");
+    const title = page.getByLabel("タイトル", {exact:true}), message = page.locator("#cloud-message");
+    const focused = item => item.evaluate(node => document.activeElement === node);
+    async function start() {
+      await page.goto(origin + "/manuals");
+      await button(manualA.title).click();
+      await back.waitFor();
+      await back.click();
+      reads.length = 0;
+    }
+    for (const [failure, reply, explanation] of [
+      ["500", {status:500,json:{message:"読み込みに失敗しました"}}, "読み込みに失敗しました"],
+      ["wrong ID", {json:detail(manualA)}, "保存先の手順書を確認できませんでした"],
+      ["wrong workspace", {json:detail({...manualB,workspaceId:"other"})}, "保存先の手順書を確認できませんでした"]
+    ]) await t.test("manual switcher rejects " + failure + " without changing the reload or export target", async () => {
+      await start();
+      responseB = () => reply;
+      await button(manualB.title).click();
+      await message.filter({hasText:explanation}).waitFor();
+      assert.equal(await button(manualA.title).getAttribute("aria-current"), "true");
+      responseB = () => ({json:detail(manualB)});
+      await button("一覧を閉じる").click();
+      assert.equal(await title.inputValue(), manualA.title);
+      if (failure === "500") {
+        await button("最新の内容を読み込む").click();
+        await message.filter({hasText:"手順書を表示しています"}).waitFor({state:"attached"});
+        assert.deepEqual(reads, ["beta","alpha"]);
+      }
+      const [exported] = await Promise.all([
+        page.waitForEvent("download"),
+        button("Wordで書き出す").click()
+      ]);
+      await message.filter({hasText:"書き出しました"}).waitFor();
+      assert.deepEqual(reads, failure === "500" ? ["beta","alpha","alpha"] : ["beta","alpha"]);
+      assert.equal(exported.suggestedFilename(), manualA.title + ".docx");
+      assert.equal(await title.inputValue(), manualA.title);
+    });
+    await t.test("manual switcher traps Tab and restores focus after rotating, closing and switching", async () => {
+      await page.setViewportSize({width:390,height:844});
+      await start();
+      const first = page.getByRole("combobox", {name:"手順書の並び順"});
+      const last = button(manualB.title);
+      const search = page.getByRole("searchbox", {name:"手順書を検索"});
+      assert.equal(await focused(search), true);
+      for (const [width,height] of [[390,844],[683,450],[1366,768],[390,844]]) {
+        await page.setViewportSize({width,height});
+        await last.press("Tab");
+        assert.equal(await focused(first), true, "Tab loops inside the open list at " + width);
+        await page.keyboard.press("Shift+Tab");
+        assert.equal(await focused(last), true);
+        assert.equal(await page.locator("#cloud-detail").evaluate(node => node.inert), true);
+        assert.equal(await library.getAttribute("aria-modal"), "true");
+        assert.equal(await library.getAttribute("role"), "dialog");
+        if (width === 1366) {
+          await page.mouse.click(width - 30, height / 2);
+          await page.keyboard.press("Escape");
+          assert.equal(await library.isVisible(), false, "Escape still closes the list after clicking outside it");
+          assert.equal(await focused(back), true);
+          await back.click();
+          await page.mouse.click(width - 30, height / 2);
+          await page.keyboard.press("Tab");
+          assert.equal(await focused(first), true);
+        }
+      }
+      await search.fill("該当なし");
+      await button("検索をクリア").press("Tab");
+      assert.equal(await focused(first), true);
+      await button("検索をクリア").click();
+      await page.keyboard.press("Escape");
+      assert.equal(await focused(back), true);
+      assert.equal(await back.getAttribute("aria-expanded"), "false");
+      await back.click();
+      await button("一覧を閉じる").click();
+      assert.equal(await focused(back), true);
+      await back.click();
+      await last.click();
+      await library.waitFor({state:"hidden"});
+      assert.equal(await focused(back), true);
+      assert.equal(await title.inputValue(), manualB.title);
+      assert.equal(await page.locator("#cloud-detail").evaluate(node => node.inert), false);
+      assert.equal(await library.getAttribute("role"), null);
+      assert.equal(await library.getAttribute("aria-modal"), null);
+    });
+    await t.test("manual switcher ignores a late success after closing but still clears protected content on access loss", async () => {
+      for (const denied of [false, true]) {
+        await start();
+        const reached = Promise.withResolvers(), release = Promise.withResolvers();
+        responseB = async () => {
+          reached.resolve();
+          await release.promise;
+          return denied ? {status:403,json:{}} : {json:detail(manualB)};
+        };
+        try {
+          await button(manualB.title).click();
+          await reached.promise;
+          await button("一覧を閉じる").click();
+          const received = page.waitForResponse(origin + api + "/beta");
+          release.resolve();
+          await (await received).finished();
+          if (denied) {
+            await message.filter({hasText:"認証または権限を確認できません"}).waitFor();
+            assert.equal(await page.locator(".manual-editor").count(), 0);
+            assert.equal(await library.isVisible(), true);
+            assert.equal(await library.getAttribute("aria-modal"), null);
+          } else {
+            await back.click();
+            assert.equal(await button(manualA.title).getAttribute("aria-current"), "true");
+            await page.keyboard.press("Escape");
+            assert.equal(await title.inputValue(), manualA.title);
+          }
+        } finally { release.resolve(); }
+      }
+    });
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});
+
+test("manual library order, local step search and narrow panels retain unsaved work without requests", {timeout: 60_000}, async () => {
+  const origin = "https://manual.test", workspaceId = "workspace-preview";
+  const api = "/api/workspaces/" + workspaceId + "/manuals";
+  const manual = {id:"newer", title:"手引き 10", updatedAt:"2026-10-12T04:05:00Z"};
+  const other = {id:"older", title:"手引き 2", updatedAt:"2026-10-12T03:30:00Z"};
+  const steps = Array.from({length:20}, (_, i) => ({
+    id:"step-" + (i + 1), position:i + 1, title:i === 16 ? "研修のボードを指定" : "手引き " + (i + 1),
+    instruction:i === 16 ? "受付でTSMを確認" : "説明", type:"action"
+  }));
+  const browser = await chromium.launch({channel:"chromium",headless:true});
+  try {
+    const page = await browser.newPage({viewport:{width:1366,height:768}, locale:"ja-JP", timezoneId:"Asia/Tokyo"});
+    page.setDefaultTimeout(7000);
+    const requests = [], errors = [], downloads = [];
+    page.on("download", download => downloads.push(download.suggestedFilename()));
+    page.on("pageerror", error => errors.push(error.message));
+    await page.route("**/*", route => {
+      const request = route.request(), url = new URL(request.url());
+      requests.push(request.method() + " " + url.pathname);
+      if (url.origin !== origin || request.method() !== "GET") return route.abort();
+      const send = (body, contentType) => route.fulfill({contentType:contentType || "application/json",body:contentType ? body : JSON.stringify(body)});
+      if (url.pathname === "/manuals") return send(renderCloudManualsPage({
+        workspaceId:request.isNavigationRequest() ? workspaceId : "different-workspace"
+      }), "text/html");
+      if (url.pathname === "/manuals/sample") return send(renderCloudManualsPage({mode:"sample"}), "text/html");
+      if (url.pathname.startsWith("/manuals/sample/images/")) return send('<svg xmlns="http://www.w3.org/2000/svg" width="800" height="480"/>',"image/svg+xml");
+      if (["/assets/cloud-manual.css","/assets/manual-sample.css"].includes(url.pathname)) return send(CLOUD_MANUAL_CSS,"text/css");
+      if (["/assets/cloud-manual.js","/assets/manual-sample.js"].includes(url.pathname)) return send(CLOUD_MANUAL_JS,"application/javascript");
+      if (url.pathname === "/assets/editor-tools.js") return send(EDITOR_TOOLS_JS,"application/javascript");
+      if (url.pathname === api) return send({manuals:[other, manual]});
+      if (url.pathname === api + "/newer") return send({manual,draft:{id:"draft",title:manual.title,description:""},steps,permissions:{canEdit:true}});
+      if (url.pathname === api + "/newer/share-links") return send({share:null});
+      return route.fulfill({status:404,body:""});
+    });
+    await page.goto(origin + "/manuals");
+    const button = name => page.getByRole("button", {name, exact:true});
+    const order = page.getByRole("combobox", {name:"手順書の並び順"});
+    const names = () => page.locator(".cloud-list-button strong").allTextContents();
+    await button(manual.title).waitFor();
+    assert.deepEqual(await names(), [manual.title, other.title]);
+    assert.match(await button(manual.title).innerText(), /13:05/);
+    await order.selectOption({label:"タイトル順"});
+    assert.deepEqual(await names(), [other.title, manual.title]);
+    await order.selectOption({label:"更新が古い順"});
+    assert.deepEqual(await names(), [other.title, manual.title]);
+    const librarySearch = page.getByRole("searchbox", {name:"手順書を検索"});
+    await librarySearch.fill("手引き");
+    await librarySearch.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    assert.equal(await button(manual.title).evaluate(node => node === document.activeElement), true);
+    await page.keyboard.press("Enter");
+    const active = () => page.locator(".cloud-step").getAttribute("data-step-key");
+    await page.locator(".cloud-step").waitFor();
+    const requestCount = requests.length;
+    const search = page.getByRole("searchbox", {name:"手順を探す"});
+    await page.keyboard.press("Control+Shift+f");
+    assert.equal(await search.evaluate(node => node === document.activeElement), true);
+    await search.fill("ぼーど　ｔｓｍ");
+    const visible = page.locator(".manual-step-nav li:visible button");
+    assert.deepEqual(await visible.evaluateAll(nodes => nodes.map(node => node.dataset.stepKey)), ["step-17"]);
+    await search.dispatchEvent("keydown", {key:"Enter", isComposing:true});
+    assert.equal(await active(),"step-1");
+    await search.press("Enter");
+    assert.equal(await active(),"step-17");
+    assert.equal(await visible.count(),20);
+    assert.equal(await page.locator(".manual-step-nav [aria-current=step]").getAttribute("data-step-key"),"step-17");
+    const progress = page.locator(".manual-step-progress > span");
+    await page.waitForFunction(() => {
+      const bar = document.querySelector(".manual-step-progress > span");
+      return Math.abs(bar.getBoundingClientRect().width / bar.parentElement.clientWidth - 17/20) < 0.01;
+    });
+    await search.fill("手引き 1");
+    await search.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.stepKey), "step-10");
+    assert.equal(await active(),"step-17", "候補を調べるだけでは編集中の手順を変えない");
+    await button("手順の検索をクリア").click();
+    assert.equal(await search.evaluate(node => node === document.activeElement), true);
+    const instruction = page.getByLabel("手順 17の説明",{exact:true});
+    await instruction.fill("修正後の備品名を確認");
+    await search.fill("修正後の備品");
+    assert.deepEqual(await visible.evaluateAll(nodes => nodes.map(node => node.dataset.stepKey)), ["step-17"]);
+    await search.press("Escape");
+    await button("手順書一覧").click();
+    assert.match(await button(manual.title).innerText(), /未保存/);
+    await page.keyboard.press("Escape");
+    for (const width of [390,320,683]) {
+      await page.setViewportSize({width, height:width === 683 ? 450 : 568});
+      await page.emulateMedia({reducedMotion:"reduce",forcedColors:width === 320 ? "active" : "none"});
+      await button("手順").click();
+      await search.fill("該当なし");
+      assert.equal(await visible.count(),0);
+      assert.equal(await page.getByText("一致する手順がありません。").isVisible(),true);
+      await search.press("Escape");
+      assert.equal(await visible.count(),20);
+      assert.equal(await search.inputValue(),"");
+      await search.fill("手順 ０３");
+      await search.press("Enter");
+      assert.equal(await active(),"step-3");
+      assert.equal(await search.isVisible(),false);
+      assert.equal(await button("手順").evaluate(node => node === document.activeElement),true);
+      await page.keyboard.press("Control+Shift+f");
+      await search.fill("#１７");
+      await search.press("ArrowDown");
+      assert.equal(await visible.first().evaluate(node => node === document.activeElement),true);
+      await page.keyboard.press("Enter");
+      assert.equal(await instruction.inputValue(),"修正後の備品名を確認");
+      assert.equal(await page.locator(".cloud-save-state").getAttribute("data-state"),"dirty");
+      assert.equal(await progress.evaluate(node => getComputedStyle(node).transitionDuration),"0s");
+      const output = button("出力");
+      assert.ok(await page.locator(".manual-mobile-actions button:visible").evaluateAll(nodes => nodes.length === 4 && nodes.every(node => {
+        const box = node.getBoundingClientRect();
+        return box.width >= 44 && box.height >= 44 && box.right <= innerWidth && node.scrollWidth <= node.clientWidth + 1;
+      })));
+      await output.click();
+      for (const name of ["PDF・印刷プレビュー","Wordで書き出す","PowerPointで書き出す"]) assert.equal(await button(name).isVisible(), true);
+      assert.equal(await button("黒塗り").isVisible(), false);
+      assert.equal(await page.locator(".manual-print-preview").count(), 0);
+      await page.keyboard.press("Escape");
+      assert.equal(await output.evaluate(node => node === document.activeElement), true);
+      await button("編集").click();
+      const tools = page.locator(".manual-context-tools");
+      assert.equal(await button("黒塗り").isVisible(),true);
+      assert.equal(await button("手順書をアーカイブ").isEnabled(), true);
+      assert.ok(await tools.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+      await tools.evaluate(node => { node.scrollTop = node.scrollHeight; });
+      assert.ok(await tools.locator(".manual-panel-close").evaluate(node => {
+        const box = node.getBoundingClientRect();
+        return node.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+      }));
+      await page.keyboard.press("Escape");
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+    }
+    await button("出力").click();
+    await page.setViewportSize({width:820,height:620});
+    await page.locator(".manual-context-tools").waitFor({state:"hidden"});
+    assert.equal(await button("画像・編集").evaluate(node => node === document.activeElement),true);
+    await page.setViewportSize({width:390,height:844});
+    await button("出力").click();
+    await button("PDF・印刷プレビュー").click();
+    assert.match(await page.locator("#cloud-message").textContent(),/変更を保存してから/);
+    assert.equal(await page.locator(".manual-print-preview").count(),0);
+    assert.equal(await button("出力").evaluate(node => node === document.activeElement),true);
+    assert.equal(requests.length, requestCount, "検索と表示順の変更は読み込み済みの手順だけを使う");
+    await button("出力").click();
+    await button("Wordで書き出す").click();
+    await page.locator("#cloud-message").filter({hasText:"ログイン中のアカウントが変わったため"}).waitFor();
+    assert.deepEqual(requests.slice(requestCount), ["GET /manuals"], "別の保存先では出力前の確認で停止する");
+    assert.equal(await page.locator(".manual-editor").count(),0);
+    assert.deepEqual(downloads, []);
+    await page.goto(origin + "/manuals/sample");
+    await page.keyboard.press("Control+Shift+f");
+    await search.fill("５");
+    await search.press("Enter");
+    assert.equal(await active(), "sample-step-5");
+    await button("保存について").click();
+    assert.match(await page.locator("#cloud-message").textContent(), /サンプルの編集内容は保存・引き継ぎされません/);
+    await button("操作案内").click();
+    assert.equal(await button("手順書をアーカイブ").count(), 0);
+    assert.equal(await button("PowerPointで書き出す").isDisabled(), true);
+    assert.equal(requests.slice(requestCount).some(url => url.includes("/api/") || url.includes("/assets/editor-tools.js")), false);
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});

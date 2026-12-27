@@ -329,6 +329,111 @@ test("shared practice ignores a double tap on one detail and supports checking c
   } finally { await context?.close(); server.closeAllConnections?.(); await new Promise(resolve => server.close(resolve)); }
 });
 
+test("overlapping practice frames ignore a double tap but accept a separate point and replay", { timeout: 30000 }, async () => {
+  const marks = [.4, .401].map((x, i) => ({
+    id: "mark-" + i, type: "rectangle", x, y: .45, width: .16, height: .1, color: "#a14eba", strokeWidth: 4
+  }));
+  const { baseUrl, server, state } = await startViewerServer({ multiImage: true, marks });
+  let context;
+  try {
+    const launched = await launchPage(); context = launched.context; const page = launched.page;
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await openReader(page, baseUrl);
+    await page.locator(".reader-practice").click();
+    const target = page.locator(".reader-target");
+    const value = () => page.locator(".practice-progress").evaluate(el => el.value);
+    const box = await target.boundingBox();
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    await page.mouse.dblclick(x, y, { delay: 10 });
+    assert.equal(await value(), 1, "the second tap can land on a new button at the same point");
+    assert.match(await target.getAttribute("aria-label"), /2\s*\/\s*2/);
+    await page.mouse.click(x + 14, y);
+    assert.equal(await value(), 2);
+    await page.evaluate(() => {
+      document.querySelector(".practice-next").click();
+      document.querySelector(".practice-next").click();
+      document.querySelector(".practice-replay").click();
+    });
+    await page.mouse.click(x + 14, y);
+    assert.equal(await value(), 1, "a new rehearsal accepts the previous point immediately");
+    await target.press("Enter");
+    assert.equal(await value(), 2);
+    assert.equal(state.assetAttempts, 2);
+  } finally { await context?.close(); server.closeAllConnections?.(); await new Promise(resolve => server.close(resolve)); }
+});
+
+test("practice keeps the current frame, keyboard focus and zoom position separate from reading", { timeout: 35_000 }, async () => {
+  const marks = [
+    { type: "rectangle", id: "top", x: .05, y: .12, width: .13, height: .1, color: "#a14eba", strokeWidth: 4 },
+    { type: "rectangle", id: "bottom", x: .8, y: .7, width: .13, height: .1, color: "#a14eba", strokeWidth: 4 }
+  ];
+  const { baseUrl, server, state } = await startViewerServer({ multiImage: true, marks });
+  let context;
+  try {
+    const launched = await launchPage(); context = launched.context; const page = launched.page;
+    const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await page.setViewportSize({ width: 320, height: 680 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await openReader(page, baseUrl);
+    await page.waitForFunction(() => document.querySelector(".reader-practice")?.disabled === false);
+    const reading = page.locator(".reader-spot");
+    assert.match(await reading.innerText(), /1\s*\/\s*2/);
+    const storage = () => page.evaluate(() => [localStorage.length, sessionStorage.length]);
+    const before = await storage();
+    await page.locator(".reader-practice").click();
+    const detail = page.locator(".practice-detail"), target = page.locator(".reader-target");
+    assert.match(await page.locator(".practice-next").innerText(), /飛ばして次へ/);
+    await detail.press("Enter");
+    await detail.focus();
+    await page.setViewportSize({ width: 844, height: 390 });
+    await settle();
+    assert.equal(await target.evaluate(el => el === document.activeElement), true, "the corresponding mark replaces the hidden phone detail");
+    await page.keyboard.press("ArrowRight");
+    assert.equal(await page.locator(".practice-position").innerText(), "手順 2 / 3");
+    assert.equal(await page.locator(".practice-next").innerText(), "次へ");
+    assert.equal(await page.locator(".practice-caption").evaluate(el => el.getAnimations().length), 0);
+    await page.keyboard.press("ArrowLeft");
+    assert.match(await target.getAttribute("aria-label"), /2\s*\/\s*2/);
+    await page.locator(".practice-position").click();
+    assert.equal(await page.locator(".practice-caption").evaluate(el => el === document.activeElement), true);
+    await page.locator(".practice-zoom").click();
+    const jump = page.locator(".reader-zoom-spot");
+    assert.match(await jump.innerText(), /2\s*\/\s*2/);
+    await jump.click();
+    const stage = page.locator(".reader-image-stage");
+    assert.equal(await stage.evaluate(el => {
+      const b = el.getBoundingClientRect(), image = el.firstElementChild.getBoundingClientRect();
+      const x = image.left + .865 * image.width, y = image.top + .75 * image.height;
+      return x > b.left && x < b.right && y > b.top && y < b.bottom;
+    }), true, "the frame button locates the active exercise target");
+    const left = await stage.evaluate(el => el.scrollLeft);
+    await page.keyboard.press("ArrowLeft");
+    assert.ok(await stage.evaluate(el => el.scrollLeft) < left, "arrow keys pan while the zoom toolbar has focus");
+    await stage.evaluate(el => el.scrollTo(el.scrollWidth * .47 - el.clientWidth / 2, el.scrollHeight * .55 - el.clientHeight / 2));
+    await settle();
+    await page.setViewportSize({ width: 480, height: 320 });
+    await settle();
+    assert.equal(await stage.evaluate(el =>
+      Math.abs((el.scrollLeft + el.clientWidth / 2) / el.scrollWidth - .47) < .01 &&
+      Math.abs((el.scrollTop + el.clientHeight / 2) / el.scrollHeight - .55) < .01), true, "resizing keeps a manual pan");
+    await page.locator(".reader-zoom-more").click();
+    await page.locator(".reader-zoom-more").click();
+    await page.keyboard.press("Escape");
+    assert.match(await target.getAttribute("aria-label"), /2\s*\/\s*2/);
+    await page.emulateMedia({ forcedColors: "active", reducedMotion: "reduce" });
+    assert.equal(await target.evaluate(el => getComputedStyle(el.firstElementChild).outlineStyle), "double");
+    assert.equal(await page.locator(".shared-practice").evaluate(el =>
+      [...el.querySelectorAll("button")].filter(b => b.getClientRects().length)
+        .every(b => b.getBoundingClientRect().height >= 44 && b.getBoundingClientRect().width >= 44)), true);
+    await page.locator(".practice-close").click();
+    assert.match(await reading.innerText(), /1\s*\/\s*2/, "practice must not change the reader's frame selection");
+    await page.locator(".reader-return").click();
+    assert.equal(await page.locator("#share-step-1").evaluate(el => el === document.activeElement), true);
+    assert.equal(state.assetAttempts, 2);
+    assert.deepEqual(await storage(), before);
+  } finally { await context?.close(); server.closeAllConnections?.(); await new Promise(resolve => server.close(resolve)); }
+});
+
 test("a late denial from a discarded share cannot clear a revalidated screen", { timeout: 20_000 }, async () => {
   const { baseUrl, server } = await startViewerServer({ multiImage: true });
   let context;
