@@ -96,6 +96,8 @@ label { display: block; margin-bottom: 8px; font-size: .875rem; font-weight: 700
 .status:empty { display: none; }
 .status[data-tone="warning"] { background: #fff5e3; color: #70400d; }
 .status[data-tone="error"] { background: #fff1ee; color: #903324; }
+.shell:has(.recording-state[data-phase="start_failed"]) .status { white-space: pre-line; word-break: auto-phrase; text-wrap: balance; }
+.shell:has(.recording-state[data-phase="start_failed"]) .intro-copy { display: none; }
 .status[data-tone="info"] { color: var(--muted); background: #f4f8f7; }
 
 /* Saved drafts use a document icon. Showing source pixels here could undo an editor redaction. */

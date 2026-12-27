@@ -1,4 +1,4 @@
-import { targetOuterBounds } from "./viewports.js";
+import { targetOuterBounds, VIEWPORTS } from "./viewports.js";
 
 export const MAX_RESIZE_ATTEMPTS = 3;
 export const VIEWPORT_TOLERANCE_PX = 4;
@@ -27,11 +27,27 @@ export async function applyResponsiveViewport({ windowId, tabId, viewport, windo
 
   let actual = await measure(tabId);
   let bounds = targetOuterBounds(viewport, actual, current);
+  let previousClamp;
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     await windowsApi.update(windowId, bounds);
     current = await windowsApi.get(windowId);
     actual = await measure(tabId);
     if (withinTolerance(actual, viewport, tolerance)) return { actual, attempts: attempt + 1 };
+    // A docked side panel imposes a minimum outer width in some browsers.
+    // Accept only a stable browser-imposed phone width at the requested
+    // portrait height. Never relax the limit for a bad measure or a resize
+    // that was still settling. Report the measured size to the recorder.
+    const clamped = viewport === VIEWPORTS.smartphonePortrait &&
+      Number.isSafeInteger(actual.innerWidth) && Number.isSafeInteger(actual.innerHeight) &&
+      actual.innerWidth > viewport.width && actual.innerWidth <= 480 &&
+      Math.abs(actual.innerHeight - viewport.height) <= tolerance &&
+      current.width > bounds.width + tolerance &&
+      Math.abs(current.width - bounds.width - (actual.innerWidth - viewport.width)) <= tolerance;
+    if (clamped && previousClamp?.width === actual.innerWidth &&
+        previousClamp.height === actual.innerHeight && attempt === maxAttempts - 1) {
+      return { actual, attempts: attempt + 1 };
+    }
+    previousClamp = clamped ? { width: actual.innerWidth, height: actual.innerHeight } : null;
     bounds = {
       width: Math.max(320, current.width + viewport.width - actual.innerWidth),
       height: Math.max(320, current.height + viewport.height - actual.innerHeight)

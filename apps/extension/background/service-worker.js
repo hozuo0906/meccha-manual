@@ -326,14 +326,18 @@ async function startCapture(tabId, mode) {
   await clearRecoveryJournal();
   await setSession(session);
   try {
-    if (mode !== "pc") await applyResponsiveViewport({ windowId: tab.windowId, tabId, viewport, windowsApi: chrome.windows, measure: measureViewport });
+    if (mode !== "pc") {
+      const { actual } = await applyResponsiveViewport({ windowId: tab.windowId, tabId, viewport, windowsApi: chrome.windows, measure: measureViewport });
+      session.startViewport = { width: actual.innerWidth, height: actual.innerHeight };
+    }
     await injectRecorder(tabId);
     await setSession({ ...session, phase: "recording" });
     return { sessionId: session.id, modeLabel: viewport.label };
-  } catch {
+  } catch (error) {
     await stopRecorder(tabId);
     const restored = await attemptRestore(session);
     if (restored) await setSession(null);
+    if (restored && error?.message === "RESPONSIVE_VIEWPORT_UNAVAILABLE") throw error;
     throw new Error(restored ? "記録を開始できませんでした。下書きは変更されていません。" : "画面サイズを元に戻せませんでした。記録データと復元情報は残っています。もう一度復元してください。");
   }
 }
@@ -1005,6 +1009,7 @@ async function captureStatus() {
     recording: session?.phase === "recording",
     phase: session?.phase ?? null,
     mode: session?.mode,
+    startViewport: session?.startViewport,
     sessionId: session?.id,
     events: session?.events || [],
     stepImageRefs: session?.stepImageRefs || [],
@@ -1301,7 +1306,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       });
     }
     throw new TypeError("不正なメッセージです");
-  })().then((value) => sendResponse({ ok: true, value }), () => sendResponse({ ok: false, error: "操作を完了できませんでした。記録データはこの端末に残っています。もう一度お試しください。" }));
+  })().then((value) => sendResponse({ ok: true, value }), (error) => {
+    if (message?.type === "capture:start" && error?.message === "RESPONSIVE_VIEWPORT_UNAVAILABLE") {
+      return sendResponse({ ok: false, error: "RESPONSIVE_VIEWPORT_UNAVAILABLE" });
+    }
+    sendResponse({ ok: false, error: "操作を完了できませんでした。記録データはこの端末に残っています。もう一度お試しください。" });
+  });
   return true;
 });
 

@@ -140,11 +140,12 @@ async function openPanel(context, worker, url) {
       message: JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, returnByValue: true } })
     }).catch((error) => { cleanup(); reject(error); });
   });
-  return async (button) => {
+  const press = async (button) => {
     await until(() => evaluate(`!!document.querySelector("#${button}:not([disabled])")?.getClientRects().length`),
       Boolean, "Recording control unavailable");
     await evaluate(`document.querySelector("#${button}").click(); true`);
   };
+  return { press, evaluate };
 }
 
 // Decode only the committed images in the extension context. No screenshots
@@ -304,7 +305,7 @@ test("real MV3 keeps the pre-click scene and exactly one result per navigation",
     const target = await context.newPage();
     await target.goto(`${origin}/list?probe=${canary}`);
     await target.bringToFront();
-    const panel = await openPanel(context, worker, target.url());
+    const { press: panel } = await openPanel(context, worker, target.url());
     const live = () => worker.evaluate(async () => {
       const { activeCaptureSession: session, captureScreenshotAt } =
         await chrome.storage.session.get(["activeCaptureSession", "captureScreenshotAt"]);
@@ -446,6 +447,64 @@ test("real MV3 keeps the pre-click scene and exactly one result per navigation",
     await editor.waitForSelector("#steps li", { timeout: 10_000 });
     const { images, steps } = await readDraft(editor);
     await verifyDraft(t, { images, steps, events: final.events, segments, origin, documentIds: [first, second, lastDocument] });
+  } finally {
+    await context?.close();
+    await new Promise((resolve) => server.close(resolve));
+    await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test("native side panel records phone and tablet orientations and restores the original window", { timeout: 90_000 }, async () => {
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { "Content-Type": "text/html;charset=utf-8" });
+    response.end('<!doctype html><meta charset="UTF-8"><button>保存</button>');
+  });
+  const profile = await mkdtemp(join(tmpdir(), "meccha-size-"));
+  let context;
+  try {
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    context = await chromium.launchPersistentContext(profile, {
+      channel: "chromium", headless: true, viewport: null,
+      args: ["--window-size=1180,900", "--screen-info={2560x1440}", "--enable-unsafe-extension-debugging",
+        `--disable-extensions-except=${extensionRoot}`, `--load-extension=${extensionRoot}`]
+    });
+    await context.route(/^https?:/, (route) => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+    const isRecorder = (worker) => worker.url().endsWith("/background/service-worker.js");
+    const worker = context.serviceWorkers().find(isRecorder) ||
+      await context.waitForEvent("serviceworker", { predicate: isRecorder, timeout: 15_000 });
+    const target = await context.newPage();
+    await target.goto(origin);
+    await target.bringToFront();
+    const { press, evaluate } = await openPanel(context, worker, target.url());
+    const bounds = () => worker.evaluate(async () => {
+      const { left, top, width, height, state } = await chrome.windows.getCurrent();
+      return [left, top, width, height, state];
+    });
+    const original = await bounds();
+    const active = () => worker.evaluate(async () => (await chrome.storage.session.get("activeCaptureSession")).activeCaptureSession);
+    for (const [mode, minWidth, maxWidth, height] of [
+      ["smartphonePortrait", 390, 480, 844], ["smartphoneLandscape", 844, 844, 390],
+      ["tabletPortrait", 768, 768, 1024], ["tabletLandscape", 1024, 1024, 768]
+    ]) {
+      await until(() => evaluate('Boolean(document.querySelector("#mode:enabled")?.getClientRects().length && innerWidth)'), Boolean, "Mode unavailable");
+      await evaluate(`document.getElementById("mode").value = "${mode}"`);
+      await press("start");
+      const session = await until(active, (state) => state?.phase === "recording", "Could not start " + mode);
+      const size = await target.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+      assert.equal(session.mode, mode);
+      assert.deepEqual(session.startViewport, size);
+      assert.ok(size.width >= minWidth - 4 && size.width <= maxWidth + (minWidth === maxWidth ? 4 : 0), mode);
+      assert.ok(Math.abs(size.height - height) <= 4, mode);
+      await until(() => evaluate('document.getElementById("modeBadge").textContent'),
+        (label) => label.includes(`${size.width} × ${size.height}`), "Missing measured dimensions");
+      await target.locator("button").click();
+      await until(active, (s) => s?.stepImageRefs?.some((image) => image.status === "protected"), "Image missing " + mode);
+      await press("cancel");
+      await evaluate('document.querySelector("#discardDialog[open] [value=discard]").click(); true');
+      await until(active, (s) => !s, "Did not stop " + mode);
+      assert.deepEqual(await bounds(), original, mode);
+    }
   } finally {
     await context?.close();
     await new Promise((resolve) => server.close(resolve));

@@ -51,6 +51,29 @@ test("responsive correction is bounded and fails closed when clamped", async () 
   assert.equal(updates, 3);
 });
 
+test("phone portrait allows only a stable browser minimum width at the correct height", async () => {
+  const resize = async ({ widths = [451, 451, 451], height = 844, clamped = true, viewport = VIEWPORTS.smartphonePortrait } = {}) => {
+    let current = { id: 1, width: 1350, height: 930, state: "normal" };
+    let attempt = -1;
+    const windowsApi = {
+      get: async () => current,
+      update: async (_id, bounds) => {
+        attempt += 1;
+        current = { ...current, ...bounds, width: clamped ? widths[attempt] + 436 : bounds.width };
+      }
+    };
+    const measure = async () => attempt < 0
+      ? { innerWidth: 914, innerHeight: 840 } : { innerWidth: widths[attempt], innerHeight: height };
+    return applyResponsiveViewport({ windowId: 1, tabId: 3, viewport, windowsApi, measure });
+  };
+  assert.deepEqual(await resize(), { actual: { innerWidth: 451, innerHeight: 844 }, attempts: 3 });
+  assert.equal((await resize({ widths: [451, 451, 390] })).actual.innerWidth, 390);
+  for (const options of [
+    { widths: [481, 481, 481] }, { widths: [451, 462, 451] }, { widths: [375, 375, 375] },
+    { height: 780 }, { clamped: false }, { viewport: VIEWPORTS.tabletPortrait }
+  ]) await assert.rejects(resize(options), /RESPONSIVE_VIEWPORT_UNAVAILABLE/);
+});
+
 test("restore returns to normal, restores bounds, then restores non-normal state", async () => {
   const calls = [];
   const windowsApi = { get: async () => ({ state: "fullscreen" }), update: async (_id, value) => { calls.push(value); } };

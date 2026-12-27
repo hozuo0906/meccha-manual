@@ -14,6 +14,7 @@ const draftSection = document.querySelector("#draftSection");
 const recentDraft = document.querySelector("#recentDraft");
 const openDraft = document.querySelector("#openDraft");
 const recordingState = document.querySelector("#recordingState");
+const SITE_GUIDANCE = "記録したいサイトを開き、「めっちゃマニュアル」のアイコンを押してください。\n「新しいタブ」や拡張機能の管理画面では記録できません。";
 let currentCaptureState = {};
 let operationInFlight = false;
 let captureStateAvailable = false;
@@ -192,9 +193,10 @@ start.addEventListener("click", () => withBusy(start, "記録を開始してい�
   recordingState.setAttribute?.("data-phase", "starting");
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    const result = await send({ type: "capture:start", tabId: tab?.id, mode: mode.value });
+    if (!Number.isSafeInteger(tab?.id) || tab.id < 0) throw new Error("NO_ACTIVE_TAB");
+    const result = await send({ type: "capture:start", tabId: tab.id, mode: mode.value });
     renderCaptureState({ recording: true, phase: "recording", sessionId: result?.sessionId, mode: mode.value });
-  } catch {
+  } catch (error) {
     await refreshCaptureState();
     if (!captureStateAvailable) return;
     if (currentCaptureState.restorePending) {
@@ -205,7 +207,9 @@ start.addEventListener("click", () => withBusy(start, "記録を開始してい�
     recordingState.textContent = "開始できません";
     recordingState.setAttribute?.("data-phase", "start_failed");
     status.setAttribute?.("data-tone", "error");
-    status.textContent = "記録を開始できませんでした。記録したいページを開き、拡張機能のアイコンから再試行してください。";
+    if (error?.message === "RESPONSIVE_VIEWPORT_UNAVAILABLE") status.textContent = "画面を指定のサイズに調整できません。別の向きか「PC」を選んでください。";
+    else if (error?.message === "NO_ACTIVE_TAB") status.textContent = "記録するタブが見つかりません。\n" + SITE_GUIDANCE;
+    else status.textContent = SITE_GUIDANCE;
   }
 }));
 

@@ -190,16 +190,37 @@ for (const surface of ["popup", "sidepanel"]) {
     await page.waitForFunction(()=>!document.querySelector('#start').disabled);
     await page.evaluate(()=>{fixture.noActiveTab=true;});
     await page.locator('#start').click();
-    await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('開始できません'));
+    await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('タブが見つかりません'));
+    assert.equal(await page.evaluate(()=>fixture.messages.includes('capture:start')),false,'an invalid tab must not start a recording');
     assert.equal(await page.locator('#start').isDisabled(),false);
     assert.equal(await page.locator('#status').evaluate(el=>{const rect=el.getBoundingClientRect();return rect.top>=0 && rect.bottom<=innerHeight;}),true,'start failure is visible without scrolling');
     await page.screenshot({path:resolve(evidence,`${surface}-no-active-tab.png`)});
-    await page.evaluate(()=>{fixture.noActiveTab=false;fixture.failure='capture:start';});
+    await page.evaluate(()=>{
+      fixture.noActiveTab=false;
+      fixture.failure='capture:start';
+      fixture.urlReads=0;
+      chrome.tabs.query=async()=>[{
+        id:1,
+        get url(){fixture.urlReads++;return 'SYNTHETIC_URL';},
+        get pendingUrl(){fixture.urlReads++;return 'SYNTHETIC_PENDING_URL';}
+      }];
+    });
     await page.locator('#start').click();
-    await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('開始できません'));
+    await page.waitForFunction(()=>fixture.messages.includes('capture:start') && !document.querySelector('#start').disabled);
+    const guidance = await page.locator('#status').textContent();
+    assert.match(guidance,/記録したいサイト.*めっちゃマニュアル.*アイコン/);
+    assert.match(guidance,/新しいタブ.*拡張機能の管理画面.*記録できません/);
+    assert.doesNotMatch(guidance,/タブが見つかりません|SYNTHETIC|権限がありません/);
+    assert.equal(await page.evaluate(()=>fixture.urlReads),0);
+    await checkLayout(page);
     assert.equal(await page.locator('#finish').isVisible(),false);
     assert.match(await page.locator(surface==='sidepanel'?'#introTitle':'#recordingState').textContent(),/開始できません/);
     await page.screenshot({path:resolve(evidence,`${surface}-permission-denied.png`)});
+    await page.evaluate(()=>{fixture.failure=null;});
+    await page.locator('#start').press('Enter');
+    await page.waitForFunction(()=>fixture.state.phase==='recording' && !document.querySelector('#finish').disabled);
+    assert.doesNotMatch(await page.locator('#status').textContent(),/管理画面|タブが見つかりません/);
+    assert.equal(await page.evaluate(()=>fixture.urlReads),0);
     await page.goto(`${url}?scenario=offline`);
     await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('確認できません') || document.querySelector('#status').textContent.includes('読み込めません'));
     assert.equal(await page.locator('#start').isDisabled(),true);
@@ -382,7 +403,7 @@ test("sidepanel respects a scroll on the first frame after following new steps",
   await page.close();
 }));
 
-async function recordingHarness(surface, initialState = {}, {draftsFail = false, imagesFail = false, statusFailsAfterStart = false, lostReply, initialDrafts = []} = {}) {
+async function recordingHarness(surface, initialState = {}, {draftsFail = false, imagesFail = false, statusFailsAfterStart = false, lostReply, initialDrafts = [], startError, tab = {id:1}} = {}) {
   const vm = await import('node:vm');
   const source = (await readFile(resolve(root, surface, `${surface}.js`), 'utf8')).replace(/^import .*;\r?\n/gm, '');
   const elements = new Map();
@@ -416,13 +437,14 @@ async function recordingHarness(surface, initialState = {}, {draftsFail = false,
         messages.push(message.type);
         if(message.type==='capture:status'){if(statusFailsAfterStart && state.phase==='recording') throw Error('SYNTHETIC_STATE_UNAVAILABLE');return {ok:true,value:state};}
         if(pending===message.type) await new Promise(resolve=>{release=resolve;});
+        if(message.type==='capture:start' && startError)return {ok:false,error:startError};
         if(message.type==='capture:start'||message.type==='capture:resume')state={phase:'recording',recording:true,sessionId:'synthetic-session'};
         if(message.type==='capture:pause')state={...state,phase:'paused',recording:false};
         if(message.type===lostReply)throw Error('SYNTHETIC_LOST_REPLY');
         if(message.type==='capture:restore')return {ok:false,error:'SYNTHETIC_RESTORE_DENIAL'};
         return {ok:true,value:{}};
       }},
-      tabs:{query:async()=>[{id:1}],create:async()=>{throw Error('SYNTHETIC_EDITOR_DENIAL');}}
+      tabs:{query:async()=>[tab],create:async()=>{throw Error('SYNTHETIC_EDITOR_DENIAL');}}
     }
   });
   await new Promise(resolve=>setImmediate(resolve));
@@ -430,6 +452,24 @@ async function recordingHarness(surface, initialState = {}, {draftsFail = false,
 }
 
 for(const surface of ['popup','sidepanel']) {
+  test(`unit: ${surface} separates a missing tab, unavailable page and failed resize without disclosing raw errors`,async()=>{
+    for (const tab of [{}, {id:-1}]) {
+      const view=await recordingHarness(surface,{}, {tab});
+      await view.click('#start');
+      assert.equal(view.messages.includes('capture:start'),false);
+      assert.match(view.elements.get('#status').textContent,/記録するタブが見つかりません/);
+    }
+    const denied=await recordingHarness(surface,{}, {startError:'SYNTHETIC_RAW_ERROR'});
+    await denied.click('#start');
+    assert.match(denied.elements.get('#status').textContent,/記録したいサイト.*アイコン/);
+    assert.doesNotMatch(denied.elements.get('#status').textContent,/SYNTHETIC|見つかりません/);
+    const resize=await recordingHarness(surface,{}, {startError:'RESPONSIVE_VIEWPORT_UNAVAILABLE'});
+    resize.elements.get('#mode').value='smartphonePortrait';
+    await resize.click('#start');
+    assert.match(resize.elements.get('#status').textContent,/別の向きか「PC」/);
+    assert.doesNotMatch(resize.elements.get('#status').textContent,/管理画面|アイコン/);
+    assert.equal(resize.elements.get('#mode').disabled,false);
+  });
   test(`unit: ${surface} reconciles lost replies with the persisted capture phase`, async()=>{
     for (const [action, phase, next] of [['start',null,'pause'],['pause','recording','resume'],['resume','paused','pause']]) {
       const view=await recordingHarness(surface,{ phase },{lostReply:'capture:'+action});
@@ -486,7 +526,7 @@ test('unit: sidepanel keeps acknowledged recording state when the saved-draft li
   assert.equal(view.elements.get('#pause').hidden,false);
   assert.match(view.elements.get('#introTitle').textContent,/記録中/);
   assert.match(view.elements.get('#status').textContent,/一覧を更新できません/);
-  assert.doesNotMatch(view.elements.get('#status').textContent,/記録を開始できません/);
+  assert.doesNotMatch(view.elements.get('#status').textContent,/記録を開始できません|管理画面|別の向きか「PC」/);
 });
 
 test('unit: sidepanel keeps recording controls when the live-image list fails',async()=>{
@@ -495,7 +535,7 @@ test('unit: sidepanel keeps recording controls when the live-image list fails',a
   assert.equal(view.elements.get('#finish').hidden,false);
   assert.equal(view.elements.get('#finish').disabled,false);
   assert.match(view.elements.get('#status').textContent,/画像を読み込めません/);
-  assert.doesNotMatch(view.elements.get('#status').textContent,/記録を開始できません/);
+  assert.doesNotMatch(view.elements.get('#status').textContent,/記録を開始できません|管理画面|別の向きか「PC」/);
 });
 
 test('unit: sidepanel distinguishes an unknown post-start status from a rejected start',async()=>{
@@ -504,7 +544,7 @@ test('unit: sidepanel distinguishes an unknown post-start status from a rejected
   assert.equal(view.elements.get('#start').disabled,true);
   assert.match(view.elements.get('#introTitle').textContent,/状態を確認できません/);
   assert.match(view.elements.get('#status').textContent,/記録の状態を確認できません/);
-  assert.doesNotMatch(view.elements.get('#status').textContent,/記録を開始できません/);
+  assert.doesNotMatch(view.elements.get('#status').textContent,/記録を開始できません|管理画面|別の向きか「PC」/);
 });
 
 

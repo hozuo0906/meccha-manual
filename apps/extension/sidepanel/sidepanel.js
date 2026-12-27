@@ -34,6 +34,12 @@ const controls = document.querySelector(".controls");
 const SEMANTIC_LABELS = new Set(["ボタン", "リンク", "メニュー", "入力欄", "選択欄", "ファイル選択", "保護された入力欄", "操作対象"]);
 const DRAFT_POLL_INTERVAL_MS = 3_000;
 const EDITOR_READY_TIMEOUT_MS = 8_000;
+const SITE_GUIDANCE = "記録したいサイトを開き、「めっちゃマニュアル」のアイコンを押してください。\n「新しいタブ」や拡張機能の管理画面では記録できません。";
+const START_FAILURES = {
+  unavailable: SITE_GUIDANCE,
+  missingTab: "記録するタブが見つかりません。\n" + SITE_GUIDANCE,
+  resize: "画面を指定のサイズに調整できません。別の向きか「PC」を選んでください。"
+};
 
 function syncControlsSpace() {
   if (!controls) return;
@@ -507,8 +513,10 @@ function renderStatus(state = {}, imageEntries = []) {
   captureStateAvailable = true;
   const waitingForRestore = Boolean(state.restorePending || state.phase === "starting" || state.phase === "restore_pending");
   const statePhase = waitingForRestore ? "restore_pending" : state.phase || "idle";
+  const startFailed = Object.values(START_FAILURES).includes(statusOverride);
+  if (startFailed && statePhase !== "idle") statusOverride = "";
   const phase = statePhase === "idle" && statusOverride
-    ? statusOverride.includes("記録を開始できません") ? "start_failed"
+    ? startFailed ? "start_failed"
       : statusOverride.includes("編集画面") ? "editor_failed" : "action_failed"
     : statePhase;
   const starting = phase === "idle" && start.getAttribute?.("aria-busy") === "true";
@@ -537,7 +545,11 @@ function renderStatus(state = {}, imageEntries = []) {
   const active = ["recording", "paused", "finish_failed", "reinjection_failed", "cancel_failed"].includes(state.phase);
   if (state.mode) {
     mode.value = state.mode;
-    setText(modeBadge, MODE_LABELS[state.mode] || state.mode);
+    const size = state.startViewport;
+    const dimensions = size && Number.isSafeInteger(size.width) && Number.isSafeInteger(size.height)
+      ? ` ${size.width} × ${size.height}` : "";
+    setText(modeBadge, (MODE_LABELS[state.mode] || state.mode) + dimensions);
+    modeBadge.title = dimensions ? `記録開始時のページサイズ${dimensions} px` : "";
   }
   startSection.hidden = active || waitingForRestore;
   liveSection.hidden = !active;
@@ -747,7 +759,11 @@ async function withError(action, fallback, button, pendingLabel) {
         || button === pause && phase === "paused"
         || button === resume && phase === "recording"
         || button === cancel && phase === "cancel_failed";
-      if (captureStateAvailable && !recovered) statusOverride = fallback;
+      if (captureStateAvailable && !recovered) {
+        if (button === start && error?.message === "RESPONSIVE_VIEWPORT_UNAVAILABLE") statusOverride = START_FAILURES.resize;
+        else if (button === start && error?.message === "NO_ACTIVE_TAB") statusOverride = START_FAILURES.missingTab;
+        else statusOverride = fallback;
+      }
     }
   } finally {
     operationInFlight = false;
@@ -771,10 +787,11 @@ start.addEventListener("click", () => withError(async () => {
   setText(recordingState, "開始中");
   recordingState.setAttribute?.("data-phase", "starting");
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  await send({ type: "capture:start", tabId: tab?.id, mode: mode.value });
+  if (!Number.isSafeInteger(tab?.id) || tab.id < 0) throw new Error("NO_ACTIVE_TAB");
+  await send({ type: "capture:start", tabId: tab.id, mode: mode.value });
   statusOverride = "";
   await refresh(true);
-}, "記録を開始できませんでした。記録したいページを開き、拡張機能のアイコンから再試行してください。", start, "記録を開始しています…"));
+}, START_FAILURES.unavailable, start, "記録を開始しています…"));
 
 finish.addEventListener("click", async () => {
   if (finishInFlight || operationInFlight) return;

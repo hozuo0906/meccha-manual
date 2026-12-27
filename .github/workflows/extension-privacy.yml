@@ -27,7 +27,7 @@ jobs:
       - id: native-recording
         run: timeout --signal=TERM --kill-after=10s 6m xvfb-run -a node --test --test-reporter=tap tests/extension-native-recording-browser.test.mjs
       - id: navigation
-        run: timeout --signal=TERM --kill-after=10s 4m xvfb-run -a node --test --test-reporter=tap tests/extension-navigation-browser.test.mjs
+        run: timeout --signal=TERM --kill-after=10s 4m xvfb-run -a -s "-screen 0 2560x1440x24" node --test --test-reporter=tap tests/extension-navigation-browser.test.mjs
       - id: editor
         run: timeout --signal=TERM --kill-after=10s 4m xvfb-run -a node --test --test-reporter=tap tests/extension-editor-browser.test.mjs
       - id: office
