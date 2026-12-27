@@ -393,6 +393,44 @@ export const CLOUD_MANUAL_JS = `(() => {
     : { canEdit: true, canWrite: true, canOutput: true });
   const sampleDetail = editorMode === "sample" ? ${JSON.stringify(MANUAL_SAMPLE_DETAIL)} : null;
   const workspaceId = root?.dataset.workspaceId || "";
+  const pdfReturn = location.hash === "#export_pdf";
+  if (pdfReturn) history.replaceState(null, "", location.pathname + location.search);
+  function consumePdfReturn() {
+    if (!pdfReturn) return null;
+    try {
+      const key = "meccha-manual:onboarding-operation";
+      const state = JSON.parse(sessionStorage.getItem(key) || "null");
+      if (state?.version !== 2 || !Array.isArray(state.entries)) return null;
+      const matches = state.entries.filter(item => item?.handoffId === state.activeHandoffId);
+      if (matches.length !== 1) return null;
+      const entry = matches[0];
+      const { pdfRequestedAt, pdfImageMap, pdfLogoId, cloudRef: ref } = entry;
+      if (pdfRequestedAt === undefined) return null;
+      // Consume before any asynchronous work. History, refresh, and failures do
+      // not become an implicit second attempt to open the saved document.
+      delete entry.pdfRequestedAt;
+      delete entry.pdfImageMap;
+      delete entry.pdfLogoId;
+      sessionStorage.setItem(key, JSON.stringify(state));
+      const now = Date.now();
+      const id = value => typeof value === "string" && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(value);
+      const handle = value => typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value);
+      if (!mode.canOutput || sampleDetail || location.pathname !== "/manuals" || location.search ||
+          performance.getEntriesByType("navigation")[0]?.type !== "navigate" ||
+          !Number.isSafeInteger(pdfRequestedAt) || pdfRequestedAt > now || now - pdfRequestedAt > 60000 ||
+          !(Date.parse(entry.recoveryExpiresAt) > now) || !["active","recovery"].includes(entry.state) ||
+          entry.outputAction !== "export_pdf" || entry.requestedAction !== "export_pdf" ||
+          entry.officeFormat !== undefined || entry.requestedOfficeFormat !== undefined ||
+          entry.claimStatus !== "completed" || !handle(entry.handoffId) || !handle(entry.launchId) || !handle(entry.operationId) ||
+          !/^[a-p]{32}$/.test(entry.extensionId) || !/^[a-f0-9]{64}$/.test(entry.draftFingerprint) || !id(entry.claimIntentId) ||
+          !id(workspaceId) || ref?.workspaceId !== workspaceId || (entry.workspaceId && entry.workspaceId !== workspaceId) ||
+          !id(ref.manualId) || ref.manualId !== entry.manualId || !id(ref.revisionId) ||
+          !/^[a-f0-9]{32}$/.test(ref.contentVersion) || !Number.isFinite(Date.parse(ref.updatedAt)) ||
+          typeof pdfImageMap !== "string" || !/^[01]{1,200}$/.test(pdfImageMap) || (pdfLogoId != null && !id(pdfLogoId))) return null;
+      return { ref, claimIntentId: entry.claimIntentId, operationId: entry.operationId, pdfImageMap, pdfLogoId };
+    } catch { return null; }
+  }
+  const pdfRequest = consumePdfReturn();
   // All business requests, including future callers, pass this mode boundary.
   function requireCloudWrite() { if (!mode.canWrite) throw new Error("サンプルでは保存・共有できません。"); }
   function initializeEditor(data) {
@@ -649,6 +687,14 @@ export const CLOUD_MANUAL_JS = `(() => {
     return "";
   }
   function clearProtectedEditor() { manuals = []; selected = null; detailData = null; editorState = null; dirty = false; saveState = null; shareState = null; shareToken = null; shareMetaError = null; sharePending = null; renderList(); renderDetail(null); }
+  function showPdfAccessLost() {
+    clearProtectedEditor();
+    setMessage("認証または閲覧権限を確認できないため、手順書を閉じました。ログイン状態を確認してください。", "error");
+    const retry = make("button", "画面を更新する", "primary");
+    retry.type = "button"; retry.addEventListener("click", () => location.reload());
+    const panel = make("section", "", "cloud-empty-library cloud-list-unavailable");
+    panel.append(retry); list.replaceChildren(panel); retry.focus();
+  }
   function renderSharePanel(data, canEdit) {
     const panel = make("section", "", "share-panel");
     const busy = shareBusy && shareRequest?.manualId === data.manual.id;
@@ -889,7 +935,7 @@ export const CLOUD_MANUAL_JS = `(() => {
     const reload = action("最新の内容を読み込む", "refresh"); reloadButton = reload; reload.type = "button"; reload.disabled = saveInFlight; reload.addEventListener("click", () => { if (!dirty || window.confirm("編集中の変更を破棄して最新の内容を読み込みますか？")) { if (sampleDetail) resetSample(); else openManual(selected.id, { force: true }); } });
     const imageButtons = make("div", "", "cloud-image-tools");
     const branding=action("チームの見た目","settings");branding.type="button";branding.addEventListener("click",()=>{closePanels();openBrandingSettings(branding);});
-    const print=action("PDF・印刷プレビュー","print");print.type="button";print.addEventListener("click",()=>{closePanels();openPrintPreview(print);});
+    const print=action("PDF・印刷プレビュー","print");print.type="button";print.dataset.manualPrint="";print.addEventListener("click",()=>{closePanels();openPrintPreview(print);});
     const office = make("section", "", "cloud-office-export");
     office.append(make("p", "Word・PowerPointには編集中の内容が反映されます。", "cloud-note"));
     const officeActions = make("div", "", "cloud-office-export-actions");
@@ -1246,13 +1292,18 @@ export const CLOUD_MANUAL_JS = `(() => {
       if (options.preserveDetail || options.preserveDetailIf?.()) { renderList(); return "preserved"; }
       selected = openId ? manuals.find((item) => item.id === openId) || selected : selected && manuals.find((item) => item.id === selected.id) || null;
       renderList();
-      if (selected) { const opened = await openManual(selected.id, options); if (opened === "preserved") return opened; if (opened !== true) return false; }
+      if (selected) {
+        const opened = await openManual(selected.id, options);
+        if (opened === "preserved" || (options.pdf && opened === "auth-lost")) return opened;
+        if (opened !== true) return false;
+      }
       else if (!selected) { renderDetail(null); setMessage(manuals.length ? "続きから編集する手順書を選択してください。" : "最初の手順書を、Chrome拡張から作成できます。"); }
       return true;
     } catch (error) {
       if (serial !== requestSerial) return false;
-      if (error.status === 401 || error.status === 403) clearProtectedEditor();
       list.removeAttribute("aria-busy");
+      if (options.pdf && (error.status === 401 || error.status === 403)) return "auth-lost";
+      if (error.status === 401 || error.status === 403) clearProtectedEditor();
       renderList();
       if(!manuals.length){
         if (count) count.textContent = "";
@@ -1290,9 +1341,15 @@ export const CLOUD_MANUAL_JS = `(() => {
     try {
       const data = await json(workspacePath() + "/manuals/" + encodeURIComponent(id));
       if (serial !== requestSerial) return;
+      if (data?.manual?.id !== id || (data.manual.workspaceId !== undefined && data.manual.workspaceId !== workspaceId)) {
+        setMessage("保存先の手順書を確認できませんでした。一覧から選び直してください。", "error");
+        return false;
+      }
+      if (options.pdf && !matchesPdfRevision(data, options.pdf)) return false;
       if (options.expectedUpdatedAt && (data?.draft?.updatedAt !== options.expectedUpdatedAt || !savedSnapshotMatches(options.expectedSnapshot, data))) return false;
       const shareResult = await loadShareMetadata(id);
       if (serial !== requestSerial) return;
+      if (shareResult.error?.status === 401) throw shareResult.error;
       if (preserveDetailIf()) {
         if (sameManual && options.expectedSnapshot) {
           detailData = data;
@@ -1359,7 +1416,36 @@ export const CLOUD_MANUAL_JS = `(() => {
   });
   const librarySettings=action("チームの見た目","settings");librarySettings.title="チームの見た目";librarySettings.type="button";librarySettings.addEventListener("click",()=>openBrandingSettings(librarySettings));if (mode.canWrite) header?.append(librarySettings);
   if (mode.canWrite) root.querySelector("[data-sample-import-entry]")?.append(sampleImportButton());
-  if (sampleDetail) loadManuals(); else if (!workspaceId) setMessage("ワークスペースを確認できません。", "error"); else loadManuals(new URLSearchParams(location.search).get("shareManualId") || "");
+  async function resumeSavedPdf(request) {
+    setMessage("PDFに保存する手順書を確認しています…");
+    const serial = requestSerial;
+    try {
+      // Session metadata is a hint only. Authorize the exact completed claim
+      // again before opening any manual, even if a tab copied sessionStorage.
+      const { ref, claimIntentId, operationId } = request;
+      const receipt = await json("/api/onboarding/claims/" + claimIntentId + "?operationId=" + encodeURIComponent(operationId));
+      if (serial !== requestSerial) return;
+      if (receipt?.status !== "completed" || receipt.manualId !== ref.manualId ||
+          !["workspaceId", "manualId", "revisionId", "updatedAt", "contentVersion"].every(key => receipt.cloudRef?.[key] === ref[key])) {
+        throw new Error("PDF_RECEIPT_MISMATCH");
+      }
+      const opened = await loadManuals(ref.manualId, { pdf: request });
+      if (opened === "auth-lost") return showPdfAccessLost();
+      if (opened === true && matchesPdfRevision(detailData, request)) {
+        await openPrintPreview(detail.querySelector("[data-manual-print]"), request);
+        return;
+      }
+    } catch (error) {
+      if (serial !== requestSerial) return;
+      if (error.status === 401 || error.status === 403) return showPdfAccessLost();
+      await loadManuals();
+    }
+    setMessage("保存した版を確認できないため、PDFを開けませんでした。一覧から最新の手順書を確認してください。", "error");
+  }
+  if (sampleDetail) loadManuals();
+  else if (!workspaceId) setMessage("ワークスペースを確認できません。", "error");
+  else if (pdfRequest) resumeSavedPdf(pdfRequest);
+  else loadManuals(new URLSearchParams(location.search).get("shareManualId") || "");
 })();`;
 
 export function renderCloudManualsPage({ workspaceId = "", assetVersion = "", mode = "cloud" } = {}) {

@@ -20,6 +20,7 @@ export const MANUAL_PRINT_CSS = `
 .manual-print-step h2 span {flex:none;background:var(--manual-mint);color:var(--manual-teal);border-radius:50%;font-size:15px;width:32px;text-align:center;line-height:32px}
 .manual-print-step>img {display:block;width:100%;max-height:560px;object-fit:contain;margin-top:16px;break-inside:avoid}
 .manual-print-step p {white-space:pre-wrap;line-height:1.85;margin:12px 0 0}
+.manual-print-step a {display:inline-block;margin-top:10px;color:#08645f;text-decoration:underline;text-underline-offset:3px;max-width:100%}
 @media(max-width:760px) {
   .manual-print-document {margin:12px;padding:18px}
   .manual-print-toolbar {padding:8px 12px;flex-wrap:wrap;gap:6px 12px;justify-content:space-between}
@@ -34,7 +35,7 @@ export const MANUAL_PRINT_CSS = `
   .manual-print-toolbar {display:none}
   .manual-print-document {margin:0;padding:0;max-width:none;box-shadow:none;border-radius:0;print-color-adjust:exact}
   .manual-print-preview:not([data-print-ready=true]) .manual-print-document {display:none}
-  .manual-print-preview:not([data-print-ready=true])::after {content:"画像の確認が終わってから、プレビューで「PDF / 印刷」を選んでください。"}
+  .manual-print-preview:not([data-print-ready=true])::after {content:"手順書と画像の確認が終わってから、プレビューで「PDF / 印刷」を選んでください。"}
   .manual-print-step {page-break-inside:avoid;padding:12pt 0}
   .manual-print-step>img {max-height:165mm}
 }
@@ -53,7 +54,42 @@ export const READER_INSTRUCTION_JS = String.raw`
 `;
 export const MANUAL_PRINT_JS = `
   ${READER_INSTRUCTION_JS}
-  async function openPrintPreview(trigger) {
+  function matchesPdfRevision(data, request) {
+    const { ref, pdfImageMap, pdfLogoId } = request;
+    const logoId = data?.branding?.logoId;
+    const mediaUrl = (path, id) => id ? workspacePath() + path + encodeURIComponent(id) : null;
+    return ref.workspaceId === workspaceId && data?.manual?.id === ref.manualId && data.manual.isSample === false &&
+      data.manual.currentDraftRevisionId === ref.revisionId && data.draft?.id === ref.revisionId &&
+      data.draft.state === "draft" && data.draft.updatedAt === ref.updatedAt && data.draft.contentVersion === ref.contentVersion &&
+      Array.isArray(data.steps) && data.steps.length > 0 &&
+      data.steps.every(step => (step.assetUrl ?? null) === mediaUrl("/assets/", step.assetId)) &&
+      (data.branding?.logoUrl ?? null) === mediaUrl("/branding/logos/", logoId) &&
+      data.steps.map(step => step.assetId ? "1" : "0").join("") === pdfImageMap &&
+      (pdfLogoId === undefined || (logoId ?? null) === pdfLogoId);
+  }
+  function samePrintSource(data, snapshot) {
+    return data?.manual?.id === snapshot.manual.id && (data.manual.workspaceId === undefined || data.manual.workspaceId === workspaceId) &&
+      (data.manual.currentDraftRevisionId === undefined || data.manual.currentDraftRevisionId === snapshot.draft.id) &&
+      snapshot.draft.id && data.draft?.id === snapshot.draft.id && snapshot.draft.updatedAt && data.draft.updatedAt === snapshot.draft.updatedAt &&
+      snapshot.draft.contentVersion && data.draft.contentVersion === snapshot.draft.contentVersion &&
+      data.branding?.versionId === snapshot.branding?.versionId && data.branding?.logoId === snapshot.branding?.logoId &&
+      data.branding?.logoUrl === snapshot.branding?.logoUrl && Array.isArray(data.steps) && data.steps.length === snapshot.steps.length &&
+      data.steps.every((step, i) => step.assetId === snapshot.steps[i].assetId && step.assetUrl === snapshot.steps[i].assetUrl);
+  }
+  function printStepLink(step) {
+    // The only link source is the dedicated field canonicalized by stepUrl().
+    // Do not recognize URLs in titles, descriptions, or recorded instructions.
+    if (step.type !== "action" || typeof step.url !== "string" || !step.url || step.url.length > 2048) return null;
+    let target;
+    try { target = new URL(step.url); } catch { return null; }
+    if (!["https:", "http:"].includes(target.protocol) || target.username || target.password ||
+        target.href !== step.url || step.url.includes(String.fromCharCode(92)) ||
+        target.hostname.split(".").some(label => label.startsWith("xn--"))) return null;
+    const link = make("a", "参照先を開く（" + target.host + "）");
+    link.href = target.href; link.rel = "noopener noreferrer"; link.referrerPolicy = "no-referrer"; link.target = "_blank";
+    return link;
+  }
+  async function openPrintPreview(trigger, expectedPdf = null) {
     if (!mode.canOutput) return;
     if (document.querySelector(".manual-print-preview")) return;
     if (dirty || saveInFlight || activeCloudImageEditor || cloudImageBusy || pendingImageJobs.size) {
@@ -73,9 +109,15 @@ export const MANUAL_PRINT_JS = `
     const controller = new AbortController();
     const { signal } = controller;
     root.inert = true;
+    let reloadOnDismiss = false;
     const dismiss = () => {
       if (signal.aborted) return;
       controller.abort(); preview.remove(); root.inert = false;
+      if (reloadOnDismiss) {
+        clearProtectedEditor();
+        loadManuals();
+        return;
+      }
       const alternative = innerWidth <= 760 ? ".manual-mobile-actions button:nth-child(2)" : ".manual-tools-toggle";
       (trigger?.getClientRects().length ? trigger : detail.querySelector(alternative))?.focus();
     };
@@ -84,14 +126,51 @@ export const MANUAL_PRINT_JS = `
     document.addEventListener("keydown", event => {
       if (event.isComposing) return;
       if (event.key === "Escape") { event.preventDefault(); dismiss(); }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "p") { event.preventDefault(); print.click(); }
       if (event.key === "Tab") {
         event.preventDefault();
-        (document.activeElement === close && !print.disabled ? print : close).focus();
+        const controls = [...preview.querySelectorAll("button:enabled, a[href]")].filter(el => el.getClientRects().length);
+        const index = controls.indexOf(document.activeElement);
+        controls[index < 0 ? 0 : (index + (event.shiftKey ? -1 : 1) + controls.length) % controls.length]?.focus();
       }
     }, {signal});
-    print.addEventListener("click", () => { if (!print.disabled && !signal.aborted) window.print(); });
-    close.focus();
+    const readyText = "保存済みの内容です。印刷画面で「PDFに保存」を選べます。";
     const paper = make("article", "", "manual-print-document"), heading = make("header");
+    function accessLost(error) {
+      if (error?.status !== 401 && error?.status !== 403) return false;
+      dismiss();
+      showPdfAccessLost();
+      return true;
+    }
+    async function verifyPrintSource() {
+      try {
+        // Reopening from the editor must not bypass a failed return check.
+        // A text-only manual would otherwise print entirely from memory.
+        const latest = await json(workspacePath() + "/manuals/" + encodeURIComponent(snapshot.manual.id), {signal});
+        if (signal.aborted) return false;
+        if (!dirty && !saveInFlight && samePrintSource(latest, snapshot) && samePrintSource(detailData, snapshot) &&
+            (!expectedPdf || matchesPdfRevision(latest, expectedPdf))) return true;
+      } catch (error) {
+        if (signal.aborted || accessLost(error)) return false;
+      }
+      reloadOnDismiss = true;
+      paper.hidden = true;
+      status.textContent = "保存した版を確認できません。一覧に戻って最新の手順書を開き直してください。";
+      status.className = "cloud-image-error";
+      close.textContent = "一覧に戻る"; close.focus();
+      return false;
+    }
+    print.addEventListener("click", async () => {
+      if (print.disabled || signal.aborted) return;
+      print.disabled = true; delete preview.dataset.printReady;
+      status.textContent = "保存した版を確認しています…";
+      if (!await verifyPrintSource() || signal.aborted) return;
+      status.textContent = readyText;
+      preview.dataset.printReady = "true"; print.disabled = false;
+      window.print();
+    });
+    close.focus();
+    if (!await verifyPrintSource() || signal.aborted) return;
     const color = snapshot.branding?.themeColor;
     paper.style.setProperty("--print-accent", /^#[0-9a-f]{6}$/i.test(color || "") ? color : "#08645f");
     heading.append(make("h1", snapshot.draft.title));
@@ -101,8 +180,12 @@ export const MANUAL_PRINT_JS = `
     let failedLabel = "チームのロゴ";
     try {
       const logoUrl = safeBrandLogoUrl(snapshot.branding?.logoUrl);
+      const logoId = snapshot.branding?.logoId;
+      if ((logoId || snapshot.branding?.logoUrl) && (!logoId || logoUrl !== location.origin + workspacePath() + "/branding/logos/" + encodeURIComponent(logoId))) throw new Error("invalid logo reference");
       if (logoUrl) {
-        const logo = make("img"); logo.alt = "チームのロゴ"; logo.src = logoUrl;
+        const response = await fetch(logoUrl, {credentials:"same-origin",cache:"no-store",redirect:"error",signal});
+        if (!response.ok) throw response;
+        const logo = make("img"); logo.alt = "チームのロゴ"; logo.src = await blobToDataUrl(await response.blob());
         await logo.decode(); if (signal.aborted) return; heading.prepend(logo);
       }
       for (const [index, step] of snapshot.steps.entries()) {
@@ -113,14 +196,16 @@ export const MANUAL_PRINT_JS = `
         title.prepend(make("span", String(number))); section.append(title);
         const instruction = readerInstruction(step);
         if (instruction.trim()) section.append(make("p", instruction));
+        const link = printStepLink(step);
+        if (link) section.append(link);
         paper.append(section);
-        if (!step.assetId) continue;
         failedLabel = "手順 " + number + " の画像";
+        if (!step.assetId && !step.assetUrl) continue;
         status.textContent = "手順 " + number + " / " + snapshot.steps.length + " の画像を確認しています…";
         const path = imageUrlFor(step);
-        if (!path) throw new Error("missing image reference");
-        const response = await fetch(path, {credentials:"same-origin",cache:"no-store",signal});
-        if (!response.ok) throw new Error("image unavailable");
+        if (!step.assetId || !path || (expectedPdf && path !== location.origin + workspacePath() + "/assets/" + encodeURIComponent(step.assetId))) throw new Error("missing image reference");
+        const response = await fetch(path, {credentials:"same-origin",cache:"no-store",redirect:"error",signal});
+        if (!response.ok) throw response;
         const image = new Image();
         image.src = await blobToDataUrl(await response.blob()); await image.decode();
         if (signal.aborted) return;
@@ -133,10 +218,11 @@ export const MANUAL_PRINT_JS = `
         const rendered = make("img"); rendered.src = await blobToDataUrl(blob); rendered.alt = failedLabel;
         await rendered.decode(); if (signal.aborted) return; section.append(rendered);
       }
-      status.textContent = "保存済みの内容です。印刷画面で「PDFに保存」を選べます。";
+      status.textContent = readyText;
       preview.dataset.printReady = "true"; print.disabled = false;
-    } catch {
-      if (signal.aborted) return;
+    } catch (error) {
+      if (signal.aborted || accessLost(error)) return;
+      paper.hidden = true;
       status.textContent = failedLabel + "を表示できませんでした。編集に戻って、もう一度お試しください。";
       status.className = "cloud-image-error";
     }

@@ -3,6 +3,8 @@ import { createServer } from "node:http";
 import test from "node:test";
 import { chromium } from "./support/test-browser.mjs";
 import { ONBOARDING_CSS, ONBOARDING_JS, renderOnboardingContinuePage } from "../apps/worker/src/onboarding-assets.ts";
+import { CLOUD_MANUAL_CSS, CLOUD_MANUAL_JS, renderCloudManualsPage } from "../apps/worker/src/cloud-manual-assets.ts";
+import { EDITOR_TOOLS_JS } from "../apps/worker/src/editor-tools-assets.ts";
 
 test("guest share claim returns to manual sharing settings without auto-issuing a link", { timeout: 20_000 }, async () => {
   const handoffId = "A".repeat(43);
@@ -61,5 +63,325 @@ test("guest share claim returns to manual sharing settings without auto-issuing 
     await context?.close();
     server.closeAllConnections?.();
     await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("PDF returns once to the confirmed cloud revision and fails closed on missing media or a changed revision", { timeout: 90_000 }, async () => {
+  const origin = "https://manual.test";
+  const handoffId = "H".repeat(43), launchId = "L".repeat(43), extensionId = "a".repeat(32);
+  const operationId = "O".repeat(43), draftFingerprint = "1".repeat(64);
+  const id = n => "00000000-0000-4000-8000-" + String(n).padStart(12, "0");
+  const workspaceId = id(1), manualId = id(2), revisionId = id(3), claimIntentId = id(4), assetId = id(5), logoId = id(6);
+  const cloudRef = { workspaceId, manualId, revisionId, updatedAt: new Date().toISOString(), contentVersion: "b".repeat(32) };
+  const api = "/api/workspaces/" + workspaceId;
+  const returnUrl = origin + "/onboarding/continue";
+  const handoff = returnUrl + "#handoff=" + handoffId + "&extensionId=" + extensionId;
+  const launched = handoff + "&launchId=" + launchId;
+  const destination = launched + "&action=export_pdf";
+  const privateText = "SYNTHETIC_PRIVATE_BOOKING";
+  const link = "https://help.example.test/workflow?lang=ja#confirm";
+  const draft = { title: "合成の予約操作ガイド", description: "研修用", branding: { themeColor: "#08645f", hasLogo: true }, steps: [
+    { type: "action", title: "予定表を開く", instruction: "日付を選びます。", url: link, screenshotId: "image" },
+    { type: "action", title: "確認する", instruction: "https://private.example.test/" + privateText },
+    { type: "action", title: "予約を保存する", instruction: "保存を押します。" }
+  ] };
+  const manual = { id: manualId, title: draft.title, currentDraftRevisionId: revisionId, isSample: false };
+  const messages = [], requests = [], errors = [], downloads = [];
+  const browser = await chromium.launch({ channel: "chromium", headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 800 }, locale: "ja-JP" });
+    page.setDefaultTimeout(6000);
+    page.on("pageerror", error => errors.push(error.message));
+    page.on("download", item => downloads.push(item.suggestedFilename()));
+    const png64 = await page.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 160; canvas.height = 64;
+      const context = canvas.getContext("2d");
+      context.fillStyle = "#08645f"; context.fillRect(0, 0, 160, 64);
+      return canvas.toDataURL().split(",")[1];
+    });
+    const png = Buffer.from(png64, "base64");
+    let fault = "", saved = false, textOnly = false;
+    await page.exposeFunction("testPdfHandoff", (recipient, message) => {
+      messages.push({ recipient, ...message });
+      const expiresAt = new Date(Date.now() + (fault === "expired" ? -1_000 : 120_000)).toISOString();
+      switch (message.type) {
+        case "handoff.page-ready": return { ok: true, status: "ready", draftFingerprint, extensionId, expiresAt };
+        case "handoff.begin": return { ok: true, status: "active", operationId, expiresAt };
+        case "handoff.recovery": return saved && (fault === "new-tab" || fault === "new-tab-login")
+          ? { ok: true, status: "completion-pending", operationId, claimIntentId, draftFingerprint, manualId, expiresAt }
+          : saved
+          ? { ok: true, status: "finalize-pending", operationId, claimIntentId, draftFingerprint, expiresAt }
+          : { ok: false, error: "RECOVERY_NOT_FOUND" };
+        case "handoff.prepare": return textOnly
+          ? { ok: true, draft: { ...draft, steps: draft.steps.slice(1), branding: undefined }, assets: [], draftFingerprint }
+          : { ok: true, draft, assets: [{ screenshotId: "image", assetSlot: 0 }], draftFingerprint };
+        case "handoff.asset.start": case "handoff.logo.start":
+          return { ok: true, totalChunks: 1, byteLength: png.length, contentType: "image/png", sha256: "a".repeat(64) };
+        case "handoff.asset.chunk": case "handoff.logo.chunk": return { ok: true, sequence: 0, chunk: png64 };
+        case "handoff.finalize-pending": return { ok: true, status: "finalize-pending", operationId, claimIntentId, draftFingerprint };
+        case "handoff.completed": return fault === "extension" ? { ok: false } : { ok: true, status: "completed" };
+        default: errors.push(message.type); return { ok: false };
+      }
+    });
+    await page.addInitScript(() => {
+      globalThis.chrome = { runtime: { sendMessage: (...args) => globalThis.testPdfHandoff(...args) } };
+      globalThis.printCalls = 0; globalThis.print = () => { globalThis.printCalls += 1; };
+    });
+    await page.route("**/*", async route => {
+      const request = route.request();
+      const { origin: requestOrigin, pathname, search } = new URL(request.url());
+      if (requestOrigin !== origin) { errors.push("unexpected external request"); return route.abort(); }
+      requests.push([request.method(), pathname, search]);
+      const send = (body, contentType = "application/json", status = 200) => route.fulfill({
+        status, contentType, headers: { "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; connect-src 'self'; script-src 'self'; style-src 'self'" },
+        body: contentType === "application/json" ? JSON.stringify(body) : body
+      });
+      if (pathname === "/") return send("<!doctype html><title>Login</title>", "text/html");
+      if (pathname === "/onboarding/continue") return send(renderOnboardingContinuePage({ bootstrapEnabled: true }), "text/html");
+      if (pathname === "/assets/onboarding.js") return send(ONBOARDING_JS, "application/javascript");
+      if (pathname === "/assets/onboarding.css") return send(ONBOARDING_CSS, "text/css");
+      if (pathname === "/manuals" || pathname === "/sample") return send(renderCloudManualsPage({ workspaceId, mode: pathname === "/sample" ? "sample" : "cloud" }), "text/html");
+      if (pathname === "/assets/cloud-manual.css" || pathname === "/assets/manual-sample.css") return send(CLOUD_MANUAL_CSS, "text/css");
+      if (pathname === "/assets/cloud-manual.js" || pathname === "/assets/manual-sample.js") return send(CLOUD_MANUAL_JS, "application/javascript");
+      if (pathname === "/assets/editor-tools.js") return send(EDITOR_TOOLS_JS, "application/javascript");
+      if (pathname === "/api/onboarding/bootstrap") return fault === "login" ? send({}, "application/json", 401) : send({ status: "ready", workspaceId });
+      if (pathname === "/api/onboarding/claim-intents") return send({ claimIntentId });
+      if (pathname === "/api/onboarding/claim-intents/" + claimIntentId + "/assets/0") return send({ status: "staged" });
+      if (pathname === "/api/onboarding/claim-intents/" + claimIntentId + "/branding/logo") return send({ status: "ready", logoId });
+      if (pathname === "/api/onboarding/claims/" + claimIntentId) {
+        if (request.method() === "POST") {
+          saved = true;
+          if (fault === "lost-response") return route.abort();
+          return send({ status: "claimed", manualId, cloudRef: fault === "bad-ref" ? null :
+            fault === "other-destination" ? { ...cloudRef, workspaceId: id(7) } : cloudRef });
+        }
+        if (!saved || search !== "?operationId=" + operationId) return send({}, "application/json", 403);
+        if (fault === "receipt-denied" || fault === "new-tab-login") return send({}, "application/json", 401);
+        return send({ status: "completed", manualId, cloudRef: fault === "receipt" ? { ...cloudRef, revisionId: id(9) } : cloudRef });
+      }
+      if (pathname === api + "/manuals") return fault === "list-denied" ? send({}, "application/json", 403) : send({ manuals: [manual] });
+      if (pathname === api + "/manuals/" + manualId) {
+        if (fault === "logout") return send({}, "application/json", 401);
+        if (fault === "offline") return route.abort();
+        const steps = draft.steps.map((step, index) => ({ id: id(10 + index), position: index + 1, type: step.type, title: step.title, instruction: step.instruction,
+          url: index === 0 ? step.url : index === 1 ? "javascript:alert(1)" : "https://username:password@private.example.test/",
+          assetId: index === 0 && fault !== "omitted-image" ? assetId : null,
+          assetUrl: index === 0 && fault !== "omitted-image" ? api + "/assets/" + (fault === "wrong-image" ? id(8) : assetId) : null, annotations: [] }));
+        return send({ manual: { ...manual, isSample: fault === "sample", workspaceId: fault === "other-workspace" ? id(7) : workspaceId },
+          draft: { id: revisionId, state: "draft", title: fault === "changed" ? "更新後の研修用ガイド" : draft.title, description: draft.description, updatedAt: cloudRef.updatedAt,
+            contentVersion: fault === "changed" ? "e".repeat(32) : cloudRef.contentVersion },
+          steps: textOnly ? steps.slice(1) : steps,
+          branding: textOnly ? { logoId: null, logoUrl: null } : { logoId, logoUrl: api + "/branding/logos/" + (fault === "wrong-logo" ? id(7) : logoId) },
+          permissions: { canEdit: true } });
+      }
+      if (pathname === api + "/assets/" + assetId) return send(fault === "bad-image" ? Buffer.from("broken") : png, "image/png", fault === "image-denied" ? 403 : 200);
+      if (pathname === api + "/branding/logos/" + logoId) return send(fault === "bad-logo" ? Buffer.from("broken") : png, "image/png", fault === "logo-denied" ? 401 : 200);
+      if (pathname.endsWith("/share-links") && request.method() === "GET") return send({ share: null });
+      if (pathname.startsWith("/api/")) errors.push(pathname);
+      return send(png, "image/png");
+    });
+    const preview = page.locator(".manual-print-preview");
+    const ready = page.locator('.manual-print-preview[data-print-ready="true"]');
+    const print = page.getByRole("button", { name: "PDF / 印刷", exact: true });
+    const begin = page.locator("#bootstrap");
+    const confirm = page.locator("#save-confirm");
+    const prepare = async (nextFault = "") => {
+      fault = nextFault; saved = false;
+      await page.goto(origin + "/");
+      await page.evaluate(() => sessionStorage.clear());
+      await page.goto(destination);
+      await begin.click();
+    };
+    const resetAndSubmit = async nextFault => { await prepare(nextFault); await confirm.click(); };
+    const printCalls = () => page.evaluate(() => globalThis.printCalls);
+    for (const invalid of [
+      handoff + "&action=export_pdf",
+      destination + "&officeFormat=docx", destination + "&requestedOfficeFormat=pptx",
+      destination + "&requestedAction=save", destination + "&requestedAction=share",
+      destination + "&requestedAction=office&requestedOfficeFormat=docx",
+      launched + "&action=save&requestedAction=export_pdf", launched + "&action=share&requestedAction=export_pdf",
+      launched + "&action=office&officeFormat=docx&requestedAction=export_pdf", destination + "&title=" + privateText
+    ]) {
+      await page.goto(origin + "/");
+      await page.goto(invalid);
+      assert.equal(await begin.isDisabled(), true, invalid);
+      assert.equal(page.url(), returnUrl);
+      assert.equal(await page.evaluate(() => sessionStorage.length), 0);
+    }
+    assert.equal(messages.length, 0);
+    assert.equal(requests.some(([, path]) => path.startsWith("/api/")), false);
+    await prepare("expired");
+    await page.locator("#status.error").waitFor();
+    assert.equal(saved, false);
+    assert.equal(await confirm.isVisible(), false);
+    await prepare();
+    await page.locator("#save-cancel").click();
+    assert.equal(saved, false);
+    assert.equal(await preview.count(), 0);
+    await prepare("login");
+    await page.waitForURL(url => url.pathname === "/" && url.searchParams.get("return") === "/onboarding/continue");
+    fault = "";
+    await page.goto(returnUrl);
+    assert.equal(page.url(), returnUrl);
+    await begin.click();
+    await confirm.waitFor();
+    assert.match(await page.locator("#save-purpose").innerText(), /PDFに保存/u);
+    assert.equal(requests.some(([, path]) => path.startsWith("/api/onboarding/claim")), false, "no transfer before explicit confirmation");
+    assert.equal(await page.evaluate(() => JSON.stringify(sessionStorage).includes("SYNTHETIC_PRIVATE_BOOKING")), false);
+    await confirm.click();
+    await ready.waitFor();
+    assert.equal(page.url(), origin + "/manuals");
+    assert.equal(await printCalls(), 0);
+    assert.equal(await preview.locator(".manual-print-step").count(), 3);
+    assert.equal(await preview.locator("img").count(), 2);
+    assert.equal(await preview.locator("a").count(), 1, "only the explicit canonical URL is clickable");
+    assert.equal(await preview.locator("a").getAttribute("href"), link);
+    assert.equal(await preview.locator("a").getAttribute("rel"), "noopener noreferrer");
+    assert.equal(await preview.locator("a").getAttribute("referrerpolicy"), "no-referrer");
+    assert.ok(await preview.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
+    const storage = await page.evaluate(() => JSON.stringify({ ...sessionStorage, ...localStorage }));
+    assert.doesNotMatch(storage, /合成の予約操作ガイド|SYNTHETIC_PRIVATE_BOOKING|private\.example|help\.example|pdfRequestedAt|pdfImageMap|pdfLogoId|product-login-return|data:image/u);
+    assert.ok(messages.every(message => message.recipient === extensionId && message.handoffId === handoffId && message.launchId === launchId &&
+      message.action === "export_pdf" && !Object.hasOwn(message, "officeFormat")));
+    assert.equal(messages.filter(message => message.type === "handoff.completed").length, 1);
+    assert.deepEqual(messages.find(message => message.type === "handoff.completed").cloudRef, cloudRef);
+    await page.keyboard.press("Tab");
+    assert.equal(await print.evaluate(node => document.activeElement === node), true);
+    await page.keyboard.press("Tab");
+    assert.equal(await preview.locator("a").evaluate(node => document.activeElement === node), true);
+    const pdf = await page.pdf({ format: "A4" });
+    const annotations = pdf.toString("latin1").match(/\/URI\s*\([^)]+\)/g) ?? [];
+    assert.deepEqual(annotations, ["/URI (" + link + ")"]);
+    await print.click();
+    await page.waitForFunction(() => globalThis.printCalls === 1);
+    fault = "changed";
+    await print.click();
+    await preview.locator(".cloud-image-error").waitFor();
+    assert.equal(await printCalls(), 1);
+    assert.equal(await print.isDisabled(), true);
+    assert.equal(await preview.locator(".manual-print-document").isHidden(), true);
+    await page.reload();
+    await page.locator(".cloud-list-button").waitFor();
+    assert.equal(await preview.count(), 0);
+    assert.equal(await printCalls(), 0);
+    await page.goto(origin + "/");
+    await page.goto(origin + "/manuals#export_pdf");
+    await page.locator(".cloud-list-button").waitFor();
+    assert.equal(await preview.count(), 0, "consumed claims cannot replay from a fragment");
+    await page.goto(origin + "/sample#export_pdf");
+    await page.locator(".cloud-step").first().waitFor();
+    assert.equal(await preview.count(), 0);
+    for (const blocked of ["bad-ref", "extension", "other-destination"]) {
+      await resetAndSubmit(blocked);
+      await page.locator("#status.error").waitFor();
+      assert.equal(page.url(), returnUrl);
+      assert.equal(await preview.count(), 0);
+    }
+    for (const mismatch of ["receipt", "sample", "changed", "omitted-image", "wrong-image", "wrong-logo", "other-workspace"]) {
+      await resetAndSubmit(mismatch);
+      await page.locator("#cloud-message").filter({ hasText: "保存した版を確認できない" }).waitFor();
+      assert.equal(await preview.count(), 0, mismatch);
+      assert.equal(await printCalls(), 0);
+    }
+    for (const failedMedia of ["bad-logo", "bad-image"]) {
+      await resetAndSubmit(failedMedia);
+      await preview.locator(".cloud-image-error").waitFor();
+      assert.equal(await print.isDisabled(), true, failedMedia);
+      assert.equal(await preview.locator(".manual-print-document").isHidden(), true);
+      assert.equal(await printCalls(), 0);
+    }
+    const assertSessionClosed = async () => {
+      await page.locator("#cloud-message").filter({ hasText: "ログイン状態を確認" }).waitFor();
+      assert.equal(await page.locator(".manual-editor,.manual-print-preview,[data-manual-print]").count(), 0);
+      assert.equal(await printCalls(), 0, "logging out cannot expose a cached PDF via the regular print button");
+    };
+    for (const unavailable of ["receipt-denied", "list-denied", "logout", "logo-denied", "image-denied"]) {
+      await resetAndSubmit(unavailable);
+      await assertSessionClosed();
+    }
+    await resetAndSubmit("lost-response");
+    await page.locator("#status.error").waitFor();
+    const writes = () => requests.filter(([method, path]) => method === "POST" && path.startsWith("/api/onboarding/claims/")).length;
+    const before = writes();
+    await begin.click();
+    await ready.waitFor();
+    assert.equal(writes(), before, "a lost response reconciles with a read only");
+    assert.equal(await printCalls(), 0);
+    for (const missing of [undefined, 100]) {
+      await resetAndSubmit("lost-response");
+      await page.locator("#status.error").waitFor();
+      await page.evaluate(value => {
+        const key = "meccha-manual:onboarding-operation";
+        const state = JSON.parse(sessionStorage.getItem(key));
+        state.entries[0].pdfImageMap = value;
+        sessionStorage.setItem(key, JSON.stringify(state));
+      }, missing);
+      const attempts = writes();
+      await begin.click();
+      await page.getByRole("button", { name: "手順書の一覧を開く" }).waitFor();
+      assert.equal(writes(), attempts);
+      assert.equal(await preview.count(), 0, "missing image evidence must not resume automatically");
+    }
+    // The extension retains the completion identity if persisting the local
+    // receipt fails. A replacement tab does not have the original cloudRef.
+    fault = "new-tab-login";
+    saved = true;
+    await page.goto(origin + "/");
+    await page.evaluate(() => sessionStorage.clear());
+    await page.goto(destination + "&operationId=" + operationId + "&claimIntentId=" + claimIntentId + "&draftFingerprint=" + draftFingerprint);
+    const beforeRecovery = writes();
+    const beforeCompleted = messages.filter(message => message.type === "handoff.completed").length;
+    await begin.click();
+    await page.waitForURL(url => url.pathname === "/" && url.searchParams.get("return") === "/onboarding/continue");
+    assert.equal(writes(), beforeRecovery);
+    fault = "new-tab";
+    await page.goto(returnUrl);
+    await begin.click();
+    await page.getByRole("button", { name: "手順書の一覧を開く" }).waitFor();
+    assert.equal(writes(), beforeRecovery);
+    assert.equal(messages.filter(message => message.type === "handoff.completed").length, beforeCompleted + 1);
+    assert.deepEqual(messages.filter(message => message.type === "handoff.completed").at(-1).cloudRef, cloudRef);
+    assert.equal(await preview.count(), 0);
+    textOnly = true;
+    await resetAndSubmit("");
+    await ready.waitFor();
+    assert.equal(await preview.locator("img").count(), 0);
+    fault = "logout";
+    await print.click();
+    await assertSessionClosed();
+    const openFromEditor = async () => {
+      await page.locator(".manual-mobile-actions button:nth-child(2)").click();
+      await page.locator("[data-manual-print]").click();
+    };
+    for (const failedCheck of ["offline", "other-workspace", "changed"]) {
+      await resetAndSubmit("");
+      await ready.waitFor();
+      fault = failedCheck;
+      await print.click();
+      await preview.locator(".cloud-image-error").waitFor();
+      assert.equal(await print.isDisabled(), true);
+      assert.equal(await printCalls(), 0);
+      await page.keyboard.press("Escape");
+      await page.locator(".cloud-list-button").waitFor();
+      assert.equal(await page.locator(".manual-editor,[data-manual-print]").count(), 0, "a failed recheck discards the stale editor");
+      fault = "changed";
+      await page.locator(".cloud-list-button").click();
+      await openFromEditor();
+      await ready.waitFor();
+      assert.equal(await preview.locator("h1").innerText(), "更新後の研修用ガイド");
+      await print.click();
+      await page.waitForFunction(() => globalThis.printCalls === 1);
+    }
+    await resetAndSubmit("");
+    await ready.waitFor();
+    await page.keyboard.press("Escape");
+    fault = "logout";
+    await openFromEditor();
+    await assertSessionClosed();
+    assert.deepEqual(downloads, []);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
   }
 });

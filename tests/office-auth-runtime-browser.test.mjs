@@ -531,6 +531,110 @@ test("opening and cancelling cloud save in a second tab preserves a single authe
   }
 });
 
+test("PDF resumes the confirmed revision after product login without sharing or printing automatically", { timeout: 120_000 }, async () => {
+  const fixture = await createFixture("google");
+  const profile = profilePath(await mkdtemp(join(tmpdir(), "meccha-manual-office-runtime-")));
+  let context;
+  try {
+    let worker, extensionId;
+    ({ context, worker, extensionId } = await openExtension(profile));
+    const routes = { onboardingReferers: [] };
+    await installStagingRoutes(context, fixture, "google", routes);
+    const requests = [];
+    context.on("request", (request) => {
+      const url = new URL(request.url());
+      if (url.origin === STAGING_ORIGIN) requests.push({ path: url.pathname, method: request.method() });
+    });
+    await context.addInitScript(() => { window.print = () => { window.testPrintCount = (window.testPrintCount || 0) + 1; }; });
+    const id = "pdf-authenticated";
+    const privacyReview = { replacementCount: 0, protectedRegionCount: 0, reviewRequired: true, reasonCodes: ["manual_image_review"], replacements: [] };
+    const dataUrl = await worker.evaluate(async () => {
+      const surface = new OffscreenCanvas(160, 90);
+      const ctx = surface.getContext("2d");
+      ctx.fillStyle = "#ed2154"; ctx.fillRect(0, 0, surface.width, surface.height);
+      const bytes = new Uint8Array(await (await surface.convertToBlob()).arrayBuffer());
+      return "data:image/png;base64," + btoa(String.fromCharCode(...bytes));
+    });
+    const mask = { x: 0.25, y: 0.25, width: 0.5, height: 0.5 };
+    await putDraft(worker, {
+      id, title: "予約の状態を確認する", description: "合成の予約画面", updatedAt: "2026-10-03T00:00:00.000Z",
+      steps: [{ id: "s1", order: 1, instruction: "予約の状態を確認します。", screenshotId: "i1",
+        imageState: { status: "protected", reason: null, attempts: 1, version: 1 }, privacyReview }],
+      screenshots: [{ id: "i1", dataUrl, masks: [mask], privacyReview }]
+    });
+    const editor = await context.newPage();
+    await editor.goto(`chrome-extension://${extensionId}/editor/editor.html#${id}`);
+    const readDraft = () => editor.evaluate(async (draftId) => (await import("../storage/draft-store.js")).draftStore.get(draftId), id);
+    const selectPdf = async () => {
+      const menu = editor.locator(".header-office-actions");
+      if (!await menu.evaluate((node) => node.open)) await menu.locator("summary").click();
+      await editor.locator("#exportPdf").click();
+      await editor.locator("#outputGate[open]").waitFor();
+      assert.match(await editor.locator("#outputGateTitle").innerText(), /PDF/u);
+    };
+    await selectPdf();
+    await editor.locator("#outputIssues button").waitFor();
+    assert.equal(await editor.locator("#startRegistration").isDisabled(), true);
+    await editor.locator("#cancelOutput").click();
+    await editor.locator("#exportPdf:focus").waitFor();
+    await editor.locator(".header-office-actions summary").click();
+    await editor.locator("[data-confirm-image]:enabled").click();
+    await editor.locator("#reviewCount").filter({ hasText: "1 / 1" }).waitFor();
+    assert.deepEqual(requests, [], "previewing and cancelling must stay local");
+    await selectPdf();
+    routes.newTab = context.waitForEvent("page", { timeout: 15_000 });
+    const [web] = await Promise.all([routes.newTab, editor.locator("#startRegistration:enabled").click()]);
+    web.setDefaultTimeout(15_000);
+    await web.locator("#bootstrap:enabled").click();
+    const login = web.locator('#product-auth-buttons a[href^="/api/auth/google/start"]');
+    await login.waitFor();
+    assert.equal(fixture.env.MANUAL_ASSETS.objects.size, 0);
+    assert.equal(requests.some(({ path }) => path.startsWith("/api/") && /\/(?:claim[-s]|assets|manuals)/u.test(path)), false, "no guest payload before authentication");
+    await login.click();
+    await web.waitForURL(STAGING_ORIGIN + "/onboarding/continue");
+    const resume = web.getByRole("button", { name: "保存を再開する" });
+    if (await resume.isVisible()) await resume.click();
+    await web.getByRole("button", { name: "保存先を準備する" }).click();
+    const confirm = web.getByRole("button", { name: "この内容で保存する" });
+    await confirm.waitFor();
+    assert.match(await web.locator("#save-purpose").innerText(), /PDF/u);
+    assert.equal(fixture.env.MANUAL_ASSETS.objects.size, 0, "no upload until the user confirms the saved content");
+    await confirm.click();
+    await web.waitForURL(STAGING_ORIGIN + "/manuals");
+    const preview = web.locator(".manual-print-preview[data-print-ready=true]");
+    await preview.waitFor();
+    assert.match(await preview.innerText(), /予約の状態を確認します。/u);
+    assert.equal(await web.evaluate(() => window.testPrintCount ?? 0), 0);
+    const pixels = await preview.locator(".manual-print-step img").evaluate(async (img) => {
+      await img.decode();
+      const canvas = new OffscreenCanvas(img.naturalWidth, img.naturalHeight);
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(img, 0, 0);
+      return [ctx.getImageData(80, 45, 1, 1).data[0], ctx.getImageData(10, 10, 1, 1).data[0]];
+    });
+    assert.ok(pixels[0] < 55 && pixels[1] > 190, "the actual decoded preview must preserve the redaction and surrounding image");
+    const pdf = await web.pdf({ format: "A4", printBackground: true });
+    assert.equal(pdf.subarray(0, 5).toString(), "%PDF-");
+    const retained = await readDraft();
+    assert.equal(retained.screenshots[0].dataUrl, dataUrl);
+    assert.deepEqual(retained.screenshots[0].masks, [mask]);
+    assert.equal(await getStorage(worker, officeIntentStorageKey(id)), null);
+    assert.equal(fixture.database.prepare("SELECT COUNT(*) AS n FROM manuals").get().n, 1);
+    assert.equal(fixture.database.prepare("SELECT status FROM claim_intents").get().status, "completed");
+    assert.equal(requests.some(({ path, method }) => method !== "GET" && path.startsWith("/api/") && path.includes("/share")), false);
+    assert.equal(fixture.database.prepare("SELECT COUNT(*) AS n FROM share_links").get().n, 0);
+    await preview.getByRole("button", { name: "PDF / 印刷" }).click();
+    await web.waitForFunction(() => window.testPrintCount === 1);
+    await web.reload({ waitUntil: "networkidle" });
+    assert.equal(await web.locator(".manual-print-preview").count(), 0);
+    assert.equal(await web.evaluate(() => window.testPrintCount ?? 0), 0);
+  } finally {
+    await closeContext(context);
+    fixture.restoreFetch();
+    await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => undefined);
+  }
+});
+
 test("editor startRegistration creates the real Office handoff for both synthetic providers", { timeout: 600_000 }, async () => {
   for (const provider of ["google", "chatgpt"]) {
     const fixture = await createFixture(provider);
