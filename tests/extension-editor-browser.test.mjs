@@ -2324,6 +2324,43 @@ test("cancel prevents late editor activation when cancellation persistence fails
   }
 });
 
+test("image editing keeps the canvas, keyboard target and actions visible in short windows", { timeout: 30_000 }, async () => {
+  await withLocalReader(1, async (page) => {
+    await page.locator(".image-edit-button").click();
+    await page.locator("#imageEditorDialog[open]").waitFor();
+    const viewports = [[640,360], [683,384], [568,320], [512,288], [768,432], [769,432], [768,800],
+      [320,480], [390,844], [1024,768], [1366,768]];
+    for (const [width,height] of viewports) {
+      await page.setViewportSize({ width, height });
+      await page.locator('[data-editor-tool="replacement"]').click();
+      await page.keyboard.press("Enter");
+      await page.keyboard.press("ArrowRight");
+      const result = await page.locator("#imageEditorDialog").evaluate((dialog) => {
+        const get = (selector) => dialog.querySelector(selector);
+        const button = get('[data-replacement-action="add"]');
+        const tools = get(".image-editor-tools");
+        const rect = button.getBoundingClientRect();
+        const pane = tools.getBoundingClientRect();
+        const visible = (node) => {
+          const box = node.getBoundingClientRect();
+          return box.width >= 44 && box.height >= 44 && [box.top + 1, box.bottom - 1].every((y) =>
+            node.contains(document.elementFromPoint(box.left + box.width / 2, y)));
+        };
+        return {
+          focused: document.activeElement === button && visible(button),
+          ring: rect.top >= pane.top + 5 && rect.bottom <= pane.bottom - 5,
+          canvas: visible(get("#imageEditorCanvas")),
+          actions: [...dialog.querySelectorAll("[data-editor-cancel], [data-editor-save]")].every(visible),
+          fits: [dialog, tools, get(".image-editor-actions")].every((node) => node.scrollWidth <= node.clientWidth + 1)
+        };
+      });
+      assert.deepEqual(result, { focused:true, ring:true, canvas:true, actions:true, fits:true }, width + "×" + height);
+    }
+    await page.locator(".image-editor-actions [data-editor-cancel]").click();
+    await page.locator("#imageEditorDialog").waitFor({state:"hidden"});
+  });
+});
+
 test("a manually added step accepts a sanitized image and opens the editor", { timeout: 20_000 }, async () => {
   const server = serveExtension();
   await new Promise((resolveServer) => server.listen(0, "127.0.0.1", resolveServer));

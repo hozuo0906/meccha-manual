@@ -597,3 +597,67 @@ button.secondary,input,textarea,.tool-grid button,.selection-group button{border
 .image-editor-tools [data-editor-replacement-type]{min-height:44px}
 
 @media(max-width:760px){.image-editor-dialog[open]{height:100%;min-height:0;overflow:hidden}.image-editor-dialog .image-editor-form{height:100%;min-height:0;overflow:hidden}.image-editor-dialog .image-editor-form>header{position:static;min-height:58px;padding:8px 12px;background:#fff;border-bottom:1px solid #d7e2e5}.image-editor-dialog .image-editor-workspace{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(140px,30dvh) minmax(0,1fr);flex:1;min-height:0;overflow:hidden}.image-editor-dialog .image-editor-canvas-wrap{display:flex;flex-direction:column;align-items:center;min-height:0;overflow:auto;padding:10px}.image-editor-dialog #imageEditorCanvas{width:auto;height:auto;min-height:0;max-width:100%;max-height:calc(100% - 24px);flex:none;object-fit:contain}.image-editor-dialog .image-editor-canvas-wrap>.editor-help{flex:none;font-size:12px;margin:2px 0}.image-editor-dialog .image-editor-tools{min-height:0;overflow:auto;padding:12px;display:flex;flex-direction:column}.image-editor-dialog .image-editor-actions{position:static;padding:8px 12px;min-height:64px;flex:none}}
+
+/* Keep both the image and its controls reachable at landscape and zoomed widths.
+   This part is also included in the cloud image editor. */
+.image-editor-dialog[open] .property-group { grid-template-columns:minmax(0,1fr) }
+.image-editor-dialog[open] .property-group label { min-width:0 }
+.image-editor-dialog[open] .property-group select {
+  box-sizing:border-box;width:100%;min-width:0;max-width:100%;min-height:44px;
+}
+@media (min-width:480px) and (max-width:768px), (min-width:769px) and (max-height:580px) {
+  .image-editor-dialog[open] .image-editor-workspace {
+    display:grid;
+    grid-template-columns:minmax(0,1fr) clamp(214px,33vw,264px);
+    grid-template-rows:minmax(0,1fr);
+    min-height:0;
+    overflow:hidden;
+  }
+  .image-editor-dialog[open] .image-editor-tools {
+    display:flex;flex-direction:column;min-width:0;min-height:0;
+    overflow:auto;padding:11px;gap:12px;scroll-padding-block:8px;
+    border-left:1px solid var(--border);
+  }
+  .image-editor-dialog[open] .tool-grid { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .image-editor-dialog[open] .tool-grid button { padding-inline:3px }
+  .image-editor-dialog[open] .image-editor-actions {
+    flex-wrap:nowrap;min-height:54px;padding:5px 10px;gap:8px;
+  }
+  .image-editor-dialog[open] .image-editor-actions>span { flex:1;min-width:0 }
+}
+@media (max-height:580px) {
+  .image-editor-dialog[open] .image-editor-form>header { min-height:54px;padding:5px 10px }
+  .image-editor-dialog[open] .image-editor-form>header h2 { margin:0 }
+  .image-editor-dialog[open] .image-editor-form>header .eyebrow { display:none }
+  .image-editor-dialog[open] .image-editor-actions { min-height:54px;padding:5px 10px;gap:6px }
+  .image-editor-dialog[open] .image-editor-error { inset:6px;overflow:auto;padding:10px;gap:8px;align-content:safe center }
+}
+@media (max-width:479px) and (max-height:500px) {
+  .image-editor-dialog[open] .image-editor-workspace { grid-template-rows:minmax(0,min(30dvh,52%)) minmax(0,1fr) }
+  .image-editor-dialog[open] .image-editor-tools { scroll-padding-block:6px }
+  .image-editor-dialog[open] .image-editor-actions>span { display:none }
+}
+@media (min-width:480px) and (max-width:768px), (max-height:580px) {
+  .image-editor-dialog[open] .image-editor-canvas-wrap {
+    display:grid;grid-template-rows:minmax(0,1fr) auto;grid-template-columns:minmax(0,1fr);
+    place-items:center;min-height:0;overflow:auto;padding:8px;gap:4px;
+  }
+  .image-editor-dialog[open] #imageEditorCanvas { width:auto;height:auto;min-height:0;max-width:100%;max-height:100% }
+  .image-editor-dialog[open] .image-editor-canvas-wrap>.editor-help { margin:0;text-align:center;line-height:1.4 }
+  .image-editor-dialog[open] .image-editor-tools :is(button,select,summary,input) { min-height:44px }
+}
+@media (max-height:384px) {
+  .image-editor-dialog[open] .image-editor-canvas-wrap>.editor-help { display:none }
+}
+/* At 200% on a small landscape display, two bars leave no room to edit. */
+@media (min-width:480px) and (max-height:335px) {
+  .image-editor-dialog[open] .image-editor-form {
+    display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:minmax(0,1fr) auto;
+  }
+  .image-editor-dialog[open] .image-editor-workspace { grid-area:1/1/2/3 }
+  .image-editor-dialog[open] .image-editor-form>header {
+    grid-area:2/1;padding-right:0;background:#fff;border-bottom:0;border-top:1px solid var(--border);
+  }
+  .image-editor-dialog[open] .image-editor-actions { grid-area:2/2 }
+  .image-editor-dialog[open] .image-editor-actions>span { display:none }
+}
