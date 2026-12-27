@@ -1289,6 +1289,7 @@ const headingSize = new ResizeObserver(([entry]) => {
   const menu = row.querySelector(".step-menu");
   if (compact) menu.querySelector(".step-controls").prepend(command);
   else row.insertBefore(command, menu);
+  writing.refresh();
   if (active) {
     menu.open = false;
     focusInEditor(compact ? menu.querySelector("summary") : command);
@@ -1339,7 +1340,7 @@ function render() {
   }
   const previous = adjacent(-1, "前の手順", "prev");
   const next = adjacent(1, "次の手順", "next");
-  const menu = document.createElement("details"); menu.className = "step-menu"; const summary = document.createElement("summary"); summary.append(icon("more")); summary.title = "手順の操作（並べ替え・複製・削除など）"; summary.setAttribute("aria-label", "手順の操作");
+  const menu = document.createElement("details"); menu.className = "step-menu"; const summary = document.createElement("summary"); summary.append(icon("more")); summary.setAttribute("aria-label", "手順の操作");
   const controls = document.createElement("div"); controls.className = "step-controls";
   for (const [text, direction, disabled] of [["前へ移動", "up", step.order === 1], ["後へ移動", "down", step.order === draft.steps.length]]) { const move = button(text, () => reorderStep(step.id, direction)); move.disabled = disabled; controls.append(move); }
   const duplicate = button("複製", async () => {
@@ -1382,13 +1383,15 @@ function render() {
     menu.open = false;
     writing.open(improve);
   }, "text-button");
-  improve.setAttribute("aria-description", "複数の手順の文案をまとめて確認できます");
   improve.id = "editWording";
   improve.setAttribute("aria-haspopup", "dialog");
+  improve.setAttribute("aria-controls", "writingDialog");
   const long = document.createElement("span"), short = document.createElement("span");
   long.className = "long-label"; long.textContent = "操作文を整える";
-  short.className = "short-label"; short.textContent = "一括編集";
-  improve.append(icon("edit"), long, short);
+  short.className = "short-label"; short.textContent = "操作文";
+  const candidates = document.createElement("span");
+  candidates.className = "writing-candidates";
+  improve.append(long, short, candidates);
   headingRow.insertBefore(improve, menu);
   const field = document.createElement("div");
   field.className = "instruction-label";
@@ -1424,7 +1427,8 @@ function render() {
   editText.append(verb);
   editText.prepend(icon("type"));
   editText.setAttribute("aria-label", "説明を編集");
-  editText.title = "この手順の説明を編集";
+  editText.title = "手順" + step.order + "の説明を編集";
+  editText.setAttribute("aria-description", "手順" + step.order + "の入力欄へ移動します。");
   editText.setAttribute("aria-controls", instruction.id);
   improve.before(excerpt, editText);
   function returnToStep() {

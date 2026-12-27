@@ -1124,7 +1124,7 @@ test("editing the instruction keeps the caret and returns to the same step in co
     await resize(844, 390);
     await prepareShortReview(page, id);
     await reserveScrollbar(page);
-    assert.equal(await page.getByRole("button", { name: "一括編集", exact: true }).count(), 1);
+    assert.equal(await page.getByRole("button", { name: "操作文 4件", exact: true }).count(), 1);
     await bulk.focus();
     await resize(416, 320);
     await page.locator(".step-menu summary:focus").waitFor();
@@ -1132,7 +1132,7 @@ test("editing the instruction keeps the caret and returns to the same step in co
     await summary.press("Enter");
     await page.keyboard.press("Tab");
     await page.locator(".step-controls #editWording:focus").waitFor();
-    assert.equal(await page.getByRole("button", { name: "操作文を整える", exact: true }).count(), 1);
+    assert.equal(await page.getByRole("button", { name: "操作文を整える 4件", exact: true }).count(), 1);
     await visible(bulk);
     await resize(844, 390);
     await page.locator(".step-heading > #editWording:focus").waitFor();
@@ -1512,6 +1512,46 @@ test("editor inspection follows each protected target across resize without chan
   });
 });
 
+test("a single recorded proposal identifies its step and leaves the current explanation in place", { timeout: 30_000 }, async () => {
+  await withLocalReader(2, async (page, id) => {
+    await page.evaluate(async (key) => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      const draft = await draftStore.get(key);
+      Object.assign(draft.steps[0], { kind: "click", at: 10, instruction: "日付を確かめます。" });
+      Object.assign(draft.steps[1], { kind: "click", at: 330, instruction: "対象のボタンを押します。" });
+      await draftStore.put(draft);
+    }, id);
+    await page.setViewportSize({ width: 1024, height: 660 });
+    await page.reload();
+    const entry = page.locator("#stepInstruction"), review = page.locator("#editWording");
+    const menu = page.locator(".step-menu summary");
+    await review.waitFor();
+    assert.equal(await page.getByRole("button", { name: "操作文 1件", exact: true }).count(), 1);
+    assert.match(await review.getAttribute("aria-description"), /手順2の記録文/);
+    assert.match(await page.locator(".edit-instruction").getAttribute("aria-description"), /手順1の入力欄/);
+    assert.doesNotMatch(await menu.getAttribute("title"), /操作文/);
+    await page.setViewportSize({ width: 320, height: 480 });
+    await page.locator(".step-controls #editWording").waitFor({ state: "attached" });
+    assert.match(await menu.getAttribute("title"), /操作文を整える（1件）/);
+    assert.equal(await menu.getAttribute("aria-description"), await menu.getAttribute("title"));
+    await menu.press("Enter");
+    await review.press("Enter");
+    const input = page.locator("#writingFields [data-kind=target]");
+    await input.waitFor();
+    assert.deepEqual(await page.locator("#writingList .writing-step").allInnerTexts(), ["手順 2"]);
+    await input.fill("予約を確定");
+    await page.locator("#writingApply").click();
+    await page.locator("#stepInstruction:focus").waitFor();
+    await page.waitForFunction(() => document.querySelector("#status").textContent.includes("1手順の操作文を更新"));
+    assert.equal(await entry.inputValue(), "日付を確かめます。");
+    assert.equal(await review.evaluate(el => el.hidden), true);
+    assert.equal(await menu.getAttribute("aria-description"), null);
+    assert.doesNotMatch(await menu.getAttribute("title"), /操作文/);
+    const saved = await page.evaluate(async (key) => (await import("/storage/draft-store.js")).draftStore.get(key), id);
+    assert.equal(saved.steps[1].instruction, "「予約を確定」を押します。");
+  });
+});
+
 test("review the wording of an already checked manual before sharing without changing its pictures", { timeout: 35_000 }, async () => {
   await withLocalReader(7, async (page, id) => {
     const read = () => page.evaluate(async (key) => (await import("/storage/draft-store.js")).draftStore.get(key), id);
@@ -1552,7 +1592,31 @@ test("review the wording of an already checked manual before sharing without cha
     assert.equal(await confirm.isDisabled(), true);
     assert.equal(await page.locator("#writingFields input").count(), 3);
     assert.equal(await option.inputValue(), "");
-    await option.fill("消えるはず");
+    await page.setViewportSize({ width: 416, height: 320 });
+    const example = page.locator("#writingFields .writing-example").first();
+    assert.equal(await example.locator("span").innerText(), "現在");
+    assert.ok((await option.getAttribute("aria-describedby")).split(" ").includes(await example.getAttribute("id")));
+    await option.fill("消える");
+    assert.equal(await example.locator("span").innerText(), "変更案");
+    const repeated = await option.evaluate(input => {
+      const watch = new MutationObserver(() => {});
+      watch.observe(document.getElementById("writingCount"), { childList: true, subtree: true, characterData: true });
+      input.value += "はず";
+      input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      const count = watch.takeRecords().length;
+      watch.disconnect();
+      return count;
+    });
+    assert.equal(repeated, 0, "unchanged live counts must not announce each character");
+    await page.waitForFunction(() => {
+      const list = document.getElementById("writingList").getBoundingClientRect();
+      const preview = document.querySelector("#writingFields .writing-example").getBoundingClientRect();
+      const input = document.activeElement;
+      return input.matches("#writingFields input") && input.getBoundingClientRect().top >= list.top &&
+        preview.bottom <= list.bottom + 1;
+    }, null, { timeout: 2500 });
+    assert.match(await example.innerText(), /消えるはず/);
+    await page.setViewportSize({ width: 1366, height: 850 });
     await page.locator("#writingCancel").click();
     await page.locator("#writingDialog").waitFor({ state: "hidden" });
     assert.deepEqual((await read()).steps, before.steps);
