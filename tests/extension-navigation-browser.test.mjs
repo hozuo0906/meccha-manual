@@ -296,12 +296,28 @@ async function verifyPressFeedback({ target, live, ready, record }) {
   };
   await target.evaluate(() => window.show("filter"));
   const start = Date.now();
-  await record("select status in a GET form", ["input"], () => target.selectOption("#filter select", "1"), "filter");
+  let captured;
+  await record("select status in a GET form", ["input"], async () => {
+    const baseline = (await live()).events.length;
+    await target.selectOption("#filter select", "1");
+    const state = await until(live, (current) => current?.events.length > baseline && !current.pending, "Selection did not settle");
+    captured = state.lastShot;
+    assert.ok(captured >= start, "The selection itself needs a new photograph");
+  }, "filter");
   await delay(Math.max(0, 5000 - (Date.now() - start)));
+  assert.equal((await live()).lastShot, captured, "A matching selection must not consume a second photograph");
   await record("held submit uses the unscaled frame after a selection", ["click", "navigation"], async () => {
     assert.ok(Math.abs(await hold(target.locator("#apply"))) < 0.01);
     await target.mouse.up();
   }, "filtered", "filter");
+
+  // A style-only repaint after the selection lacks a mutation event.
+  // Do not put the earlier selection pixels on the next step.
+  await target.evaluate(() => window.show("filter"));
+  await record("select before repaint", ["input"], () => target.selectOption("#filter select", "1"), "filter");
+  await target.evaluate(() => window.paint("cssChanged"));
+  await record("different scene after select", ["click", "navigation"],
+    () => target.locator("#apply").click(), "filtered", "cssChanged", true);
 
   // Neither translation nor an update outside the scaled button qualifies.
   for (const [stage, destination] of [["drift", "afterDrift"], ["shrink", "afterShrink"]]) {
@@ -380,6 +396,7 @@ async function restartDuringNavigation(context, worker, target) {
 async function verifyDraft(t, { images, steps, events, segments, origin, documentIds }) {
   const metadata = JSON.stringify([events, steps]);
   assert.equal(metadata.includes(canary) || metadata.includes(origin), false, "URL leaked into step metadata");
+  assert.doesNotMatch(metadata, /frameToken|selectionFrame|selectionPurpose|documentId/);
   assert.ok(Object.values(syntheticFields).every((text) => !metadata.includes(text)), "Input values leaked into step metadata");
   assert.ok(documentIds.every((id) => !metadata.includes(id)), "Document identity leaked into step metadata");
   assert.deepEqual(steps.map((s) => s.eventId), events.map((e) => e.eventId));

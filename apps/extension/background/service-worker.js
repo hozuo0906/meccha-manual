@@ -375,16 +375,19 @@ async function assertCaptureTarget(session, expectedIdentity = null) {
   return current;
 }
 
-async function currentClickTarget(session, event) {
+async function currentClickTarget(session, event, phase) {
   const selection = event?.kind === "input" && event.label === "選択欄";
   if (!selection && (event?.kind !== "click" || event.clickTarget?.topFrame !== true)) return null;
   try {
     const [result] = await chrome.scripting.executeScript({ target: { tabId: session.tabId },
-      func: (eventId) => globalThis.__mecchaManualRecorder?.("click-target", eventId), args: [event.eventId] });
+      func: (eventId, pass) => globalThis.__mecchaManualRecorder?.("click-target", eventId, pass), args: [event.eventId, selection ? phase : null] });
     const current = result?.result;
-    if (selection) return normalizeCaptureEvent({ kind: "click", clickTarget: current }).clickTarget || null;
+    if (selection) {
+      const rect = normalizeCaptureEvent({ kind: "click", clickTarget: current?.rect || current }).clickTarget;
+      return rect ? { rect, documentId: result.frameId === 0 ? result.documentId : null, token: current.token } : null;
+    }
     const keys = ["x", "y", "width", "height", "viewportWidth", "viewportHeight", "devicePixelRatio", "scrollX", "scrollY", "topFrame"];
-    return current && keys.every((key) => current[key] === event.clickTarget[key]) ? current : null;
+    return current && keys.every((key) => current[key] === event.clickTarget[key]) ? { rect: current } : null;
   } catch { return null; }
 }
 
@@ -424,7 +427,7 @@ async function takeScreenshot(session, assertCurrent = () => undefined, event) {
   assertCaptureCurrent();
   await assertCaptureTarget(session, initialIdentity);
   assertCaptureCurrent();
-  clickTarget = await currentClickTarget(session, event);
+  clickTarget = await currentClickTarget(session, event, "before");
   assertCaptureCurrent();
   try { await chrome.storage.session.set({ [SCREENSHOT_TIMING_KEY]: { pending: true } }); }
   catch { throw new Error("SCREENSHOT_STORAGE_FAILED"); }
@@ -442,7 +445,19 @@ async function takeScreenshot(session, assertCurrent = () => undefined, event) {
   assertCaptureCurrent();
   await assertCaptureTarget(session, initialIdentity);
   assertCaptureCurrent();
-  if (clickTarget && await currentClickTarget(session, event)) return markClick(dataUrl, clickTarget);
+  const after = clickTarget && await currentClickTarget(session, event, "after");
+  assertCaptureCurrent();
+  if (clickTarget && after && Object.keys(clickTarget.rect).every((key) => after.rect[key] === clickTarget.rect[key])) {
+    // Keep only the original pixels, not this selection's rectangle. The
+    // next step has its own annotation and its own image review.
+    if (clickTarget.documentId && clickTarget.documentId === after.documentId &&
+        typeof after.token === "string" && /^[0-9a-f-]{36}$/.test(after.token)) {
+      const { viewportWidth, viewportHeight, devicePixelRatio, scrollX, scrollY } = after.rect;
+      rememberPreparedClick(session, after.documentId, after.token,
+        { viewportWidth, viewportHeight, devicePixelRatio, scrollX, scrollY }, dataUrl);
+    }
+    return markClick(dataUrl, clickTarget.rect);
+  }
   return dataUrl;
 }
 
@@ -473,6 +488,13 @@ async function remainingScreenshotDelay() {
 
 // One ephemeral, uncommitted frame, scoped to the current recording, top
 // document and viewport. Never persist it or send image bytes to a page.
+function rememberPreparedClick(session, documentId, token, viewport, dataUrl) {
+  dropPreparedClick();
+  preparedClick = { sessionId: session.id, tabId: session.tabId, windowId: session.windowId,
+    documentId, token, viewport, dataUrl, expires: Date.now() + PREPARED_CLICK_TTL_MS };
+  preparedExpiry = setTimeout(dropPreparedClick, PREPARED_CLICK_TTL_MS);
+}
+
 async function prepareClick(message, sender) {
   if (sender.frameId !== 0 || !sender.documentId || !sender.tab?.active ||
       typeof message.token !== "string" || !/^[0-9a-f-]{36}$/.test(message.token)) return { ready: false };
@@ -504,11 +526,7 @@ async function prepareClick(message, sender) {
     const after = await viewport();
     assertCurrent();
     if (!after || Object.keys(before).some((k) => before[k] !== after[k])) return { ready: false };
-    dropPreparedClick();
-    preparedClick = { sessionId: session.id, tabId: session.tabId, windowId: session.windowId,
-      documentId: sender.documentId, token: message.token, viewport: after, dataUrl,
-      expires: Date.now() + PREPARED_CLICK_TTL_MS };
-    preparedExpiry = setTimeout(dropPreparedClick, PREPARED_CLICK_TTL_MS);
+    rememberPreparedClick(session, sender.documentId, message.token, after, dataUrl);
     return { ready: true };
   } catch { return { ready: false }; }
 }

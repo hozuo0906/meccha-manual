@@ -404,12 +404,14 @@
         typeof crypto.randomUUID !== "function" || typeof document.visibilityState !== "string") return null;
     let revision = 0;
     let ticket;
+    let selection;
     let timer;
     let disposed = false;
     let requestedUntil = 0;
     const invalidate = () => {
       revision += 1;
       ticket = null;
+      selection = null;
       clearTimeout(timer);
     };
     const visible = () => !disposed && document.visibilityState === "visible";
@@ -564,8 +566,13 @@
       const scale = smallScale(getComputedStyle(target).transform);
       if (scale && scale >= press.minimum - 0.000001) return { scale, transition };
     };
+    const acceptScene = (token, scene, fields) => {
+      ticket = { token, expires: Date.now() + 7500, ...scene, fields };
+      clearTimeout(timer);
+      timer = setTimeout(invalidate, 7500);
+    };
     const schedule = (wait = 180) => {
-      if (!visible() || valid() || Date.now() > requestedUntil) return;
+      if (!visible() || selection || valid() || Date.now() > requestedUntil) return;
       clearTimeout(timer);
       timer = setTimeout(async () => {
         if (!visible() || valid() || Date.now() > requestedUntil) return;
@@ -580,9 +587,7 @@
           if (version !== revision || !visible()) return;
           if (response?.ok && response.value?.ready) {
             if (!scene.unchanged()) return schedule();
-            ticket = { token, expires: Date.now() + 7500, ...scene, fields };
-            clearTimeout(timer);
-            timer = setTimeout(invalidate, 7500);
+            acceptScene(token, scene, fields);
           } else if (response?.value?.retryAfter > 0) {
             schedule(Math.min(650, response.value.retryAfter + 20));
           }
@@ -623,6 +628,33 @@
     addEventListener("pointerdown", pointerDown, true);
     request();
     return {
+      // Bracket the real selection photograph. Only a stable, unchanged
+      // scene can also describe the next click during the capture cooldown.
+      selectionFrame(eventId, phase) {
+        try {
+          if (!visible()) return;
+          if (phase === "before") {
+            const scene = capturePositions();
+            const fields = scene && stableControls();
+            if (!fields) return;
+            invalidate();
+            selection = { eventId, scene, fields };
+            timer = setTimeout(changed, 1200);
+            return;
+          }
+          const prior = selection;
+          if (phase !== "after" || !prior || prior.eventId !== eventId) return;
+          if (observer.takeRecords().length || !prior.scene.unchanged() ||
+              hasMovingContent() || !stableControls(prior.fields)) {
+            changed();
+            return;
+          }
+          const token = crypto.randomUUID();
+          selection = null;
+          acceptScene(token, prior.scene, prior.fields);
+          return token;
+        } catch { changed(); }
+      },
       take(event, target) {
         try {
           if (!event.isTrusted || !visible() || !valid() || observer.takeRecords().length) return;
@@ -764,11 +796,14 @@
   addEventListener("hashchange", historyNavigation, true);
   addEventListener(HISTORY_EVENT, historyNavigation, true);
 
-  globalThis.__mecchaManualRecorder = (command = "drain", eventId) => {
+  globalThis.__mecchaManualRecorder = (command = "drain", eventId, phase) => {
     if (command === "click-target") {
       if (!latestClick || latestClick.eventId !== eventId || !latestClick.target?.isConnected) return null;
       const current = clickTargetRect(latestClick.target);
       if (!current || Object.keys(latestClick.rect).some(key => current[key] !== latestClick.rect[key])) return null;
+      if (latestClick.target.tagName === "SELECT" && phase) {
+        return { rect: current, token: clickScene?.selectionFrame(eventId, phase) };
+      }
       return current;
     }
     if (command === "retain") {
