@@ -59,8 +59,15 @@ let outputInFlight = false;
 let pendingHandoffTabId = null;
 let activeHandoffAttempt = null;
 let handoffRunGeneration = 0;
-let selectedStepId = draft.editorState?.selectedStepId || draft.steps[0]?.id;
-let previewZoom = Math.max(1, Math.min(3, Number(draft.editorState?.zoom) || 1));
+// Selection and magnification are per-tab view state. A reader moving
+// through an old tab must never write the entire draft back to IndexedDB.
+const initialView = history.state?.draftId === id ? history.state : draft.editorState;
+let selectedStepId = initialView?.selectedStepId || draft.steps[0]?.id;
+let previewZoom = Math.max(1, Math.min(3, Number(initialView?.zoom) || 1));
+function rememberView() {
+  try { history.replaceState({ draftId: id, selectedStepId, zoom: previewZoom }, ""); }
+  catch { /* The editor still works if history updates are rate limited. */ }
+}
 const pendingImages = new Map();
 const displayFailures = new Set();
 const editorViewStates = new Map();
@@ -81,6 +88,50 @@ let outputPreflight = false;
 let officeExportInFlight = false;
 let historyGroup = null;
 let localWriteFailed = false;
+let localRevision = draft.localRevision ?? null;
+let draftConflict = false;
+const conflictDialog = document.querySelector("#draftConflict");
+const conflictMessage = "別のタブで下書きが更新されました。最新版を開いてください。";
+function showConflict() {
+  const link = document.querySelector("#openCurrentDraft");
+  link.href = "editor.html#" + encodeURIComponent(id);
+  document.querySelector("#conflictText").value = [
+    title.value, description.value, ...draft.steps.map((step) => step.order + ". " + step.instruction)
+  ].filter(Boolean).join("\n\n");
+  if (!conflictDialog.open) conflictDialog.showModal();
+  link.focus();
+}
+document.querySelector("#dismissConflict").addEventListener("click", () => conflictDialog.close());
+function handleConflict(error) {
+  if (error?.message !== "DRAFT_CONFLICT") return false;
+  const first = !draftConflict;
+  draftConflict = true;
+  localWriteFailed = true;
+  const retry = document.querySelector("#retrySave");
+  retry.hidden = false;
+  retry.textContent = "更新を確認";
+  status.textContent = conflictMessage;
+  setSaveState("このタブは古い版です", "error");
+  if (first) showConflict();
+  return true;
+}
+async function saveCurrent(value) {
+  if (draftConflict) throw new Error("DRAFT_CONFLICT");
+  const revision = crypto.randomUUID();
+  await draftStore.put({ ...value, localRevision: revision }, { id, revision: localRevision });
+  localRevision = revision;
+}
+async function verifyCurrentRevision() {
+  await persistQueue;
+  const expected = localRevision;
+  const saved = await draftStore.get(id);
+  if (localRevision !== expected || queuedWrites || localWriteFailed) {
+    throw officeError("office-export-changed", "編集中の内容が変わりました。保存後にもう一度書き出してください。");
+  }
+  if (!saved || draftConflict || (saved.localRevision ?? null) !== expected) {
+    throw new Error("DRAFT_CONFLICT");
+  }
+}
 let panelTrigger = null;
 const workSurface = document.querySelector("#workSurface");
 const contextTools = document.querySelector("#contextTools");
@@ -109,11 +160,20 @@ const cleanup = createStepCleanup({
 });
 createDraftCopy({
   draft, snapshot, imageStatus, screenshotFor,
+  showSource(stepId) {
+    selectStep(stepId);
+    detail.querySelector(".image-state-actions button")?.focus();
+  },
   isBusy: () => Boolean(pendingImages.size || imageDialog.open || outputGate.open || outputPreflight || officeExportInFlight || localWriteFailed),
   async save(copy) {
     await persistQueue;
     if (localWriteFailed) throw new Error("SOURCE_SAVE_FAILED");
-    return draftStore.add(copy);
+    try {
+      await draftStore.add(copy, { id, revision: localRevision });
+    } catch (error) {
+      handleConflict(error);
+      throw error;
+    }
   }
 });
 const preview = createManualPreview({
@@ -184,6 +244,7 @@ function imageStatus(step) {
   if (pendingImages.has(step.id)) return "queued";
   if (displayFailures.has(step.id) || uploadFailures.has(step.id)) return "failed";
   if (step.imageState?.status === "none") return "none";
+  if (step.screenshotId && !screenshotFor(step)) return "unavailable";
   if (step.privacyReview?.reviewRequired || screenshotFor(step)?.privacyReview?.reviewRequired) return "protected";
   return step.imageState?.status || (screenshotFor(step) ? "ready" : "unavailable");
 }
@@ -207,6 +268,7 @@ function imageLabel(step) {
   const state = imageStatus(step);
   if (["queued", "capturing"].includes(state)) return "画像を準備しています";
   if (state === "none") return "説明のみの手順";
+  if (step.screenshotId && !screenshotFor(step)) return "保存済みの画像が見つかりません";
   if (state === "protected") return review?.reasonCodes?.includes("manual_image_review") ? "画像を確認してください" : "画像の確認が必要です";
   if (state === "failed") return displayFailures.has(step.id) ? "保存済みの画像を読み込めませんでした" : "画像を準備できませんでした";
   if (state === "unavailable" || !screenshotFor(step)) return "この操作の画像を取得できませんでした";
@@ -348,6 +410,7 @@ async function resumeOfficeAfterClaim(metadata) {
     // the download.
     const intent = await readOfficeIntent();
     if (!intent || intent.handoffId !== metadata.handoffId || intent.officeFormat !== metadata.officeFormat || intent.draftFingerprint !== metadata.draftFingerprint) return;
+    await verifyCurrentRevision();
     if (Date.parse(metadata.expiresAt || "") <= Date.now() || await fingerprintDraft(draft) !== intent.draftFingerprint) {
       setOfficeExportStatus("認証後に手順書が変更されたため、Office出力を中止しました。最新の内容で再試行してください。", "warning");
       await clearOfficeIntent();
@@ -361,11 +424,14 @@ async function resumeOfficeAfterClaim(metadata) {
   const resume = metadata.officeReturnReceipt ? (async () => {
     const intent = await readOfficeIntent();
     if (!intent || intent.handoffId !== metadata.handoffId || intent.officeFormat !== metadata.officeFormat || intent.draftFingerprint !== metadata.draftFingerprint) return;
+    // A stale editor must not spend the return receipt of the current tab.
+    await verifyCurrentRevision();
     const consumed = await consumeOfficeReturnReceipt(metadata, intent);
     if (!consumed) return;
     return resumeWithLock();
   })() : resumeWithLock();
-  officeResumePromise = Promise.resolve(resume).catch(() => {
+  officeResumePromise = Promise.resolve(resume).catch((error) => {
+    if (handleConflict(error)) return;
     setOfficeExportStatus("認証後のOfficeファイル作成に失敗しました。もう一度Office出力を選んでください。", "error");
   }).finally(() => { officeResumePromise = null; });
   await officeResumePromise;
@@ -476,20 +542,23 @@ function mergePendingCandidate(base, candidate, current) {
   return merged;
 }
 
-function persist(message = "この端末に保存しました。") {
+function persist(message = "この端末に保存しました。", { preflight = false } = {}) {
   return enqueuePersist(async () => {
     draft.title = title.value;
     draft.description = description.value;
     draft.editorState = { selectedStepId, zoom: previewZoom };
-    draft.updatedAt = new Date().toISOString();
+    const viewOnly = preflight && !localWriteFailed;
+    if (!viewOnly) draft.updatedAt = new Date().toISOString();
     setSaveState("端末に保存中…", "saving");
     try {
       await refreshCloudReference();
-      await draftStore.put(draft);
+      if (viewOnly) await draftStore.put(draft, { id, revision: localRevision, viewOnly });
+      else await saveCurrent(draft);
       status.textContent = message;
       localWriteFailed = false; document.querySelector("#retrySave").hidden = true; setSaveState(pendingImages.size ? "画像を保存中…" : "端末に保存済み", pendingImages.size ? "saving" : "saved");
       return true;
-    } catch {
+    } catch (error) {
+      if (handleConflict(error)) return false;
       status.textContent = "下書きを保存できませんでした。記録内容は送信されていません。空き容量を確認するか、もう一度お試しください。";
       localWriteFailed = true; document.querySelector("#retrySave").hidden = false; setSaveState("端末に保存できません", "error");
       return false;
@@ -507,7 +576,7 @@ function persistCandidate(candidate, message = "この端末に保存しまし�
     candidate.updatedAt = new Date().toISOString();
     setSaveState("端末に保存中…", "saving");
     try {
-      await draftStore.put(candidate);
+      await saveCurrent(candidate);
       // A write may stay pending while the user edits another field. Merge
       // only the candidate's changed fields into the current draft so image
       // edits survive without replacing newer text, step, or ordering edits.
@@ -520,7 +589,14 @@ function persistCandidate(candidate, message = "この端末に保存しまし�
       localWriteFailed = false; document.querySelector("#retrySave").hidden = true; setSaveState(pendingImages.size ? "画像を保存中…" : "端末に保存済み", pendingImages.size ? "saving" : "saved");
       return { ok: true, candidate: merged, hasPendingEdits };
     }
-    catch { status.textContent = "下書きを保存できませんでした。編集内容は保持されています。空き容量を確認するか、もう一度お試しください。"; localWriteFailed = true; document.querySelector("#retrySave").hidden = false; setSaveState("端末に保存できません", "error"); return { ok: false }; }
+    catch (error) {
+      if (handleConflict(error)) return { ok: false };
+      status.textContent = "下書きを保存できませんでした。編集内容は保持されています。空き容量を確認するか、もう一度お試しください。";
+      localWriteFailed = true;
+      document.querySelector("#retrySave").hidden = false;
+      setSaveState("端末に保存できません", "error");
+      return { ok: false };
+    }
   });
 }
 
@@ -673,7 +749,14 @@ function renderScreenshot(step) {
     const edit = button("画像を編集", () => openImageEditor(step), "image-edit-button quiet"); edit.prepend(icon("edit")); edit.dataset.editorTrigger = screenshot.id; edit.disabled = pendingImages.has(step.id); actionRow.append(edit);
     const zoom = document.createElement("div"); zoom.className = "zoom-controls";
     const label = document.createElement("span"); label.textContent = `${Math.round(previewZoom * 100)}%`;
-    const updateZoom = (next) => { previewZoom = Math.max(1, Math.min(3, next)); draft.editorState = { selectedStepId, zoom: previewZoom }; const preview = area.querySelector(".screenshot-preview"); preview.dataset.zoomed = String(previewZoom > 1); preview.style.setProperty("--preview-zoom", `${previewZoom * 100}%`); label.textContent = `${Math.round(previewZoom * 100)}%`; persist(); };
+    const updateZoom = (next) => {
+      previewZoom = Math.max(1, Math.min(3, next));
+      const preview = area.querySelector(".screenshot-preview");
+      preview.dataset.zoomed = String(previewZoom > 1);
+      preview.style.setProperty("--preview-zoom", `${previewZoom * 100}%`);
+      label.textContent = `${Math.round(previewZoom * 100)}%`;
+      rememberView();
+    };
     const minus = button("−", () => updateZoom(previewZoom - .25)); minus.setAttribute("aria-label", "表示を縮小");
     const plus = button("＋", () => updateZoom(previewZoom + .25)); plus.setAttribute("aria-label", "表示を拡大");
     const reset = button("全体表示", () => updateZoom(1), "quiet");
@@ -928,7 +1011,7 @@ function selectStep(stepId) {
   render();
   workSurface.scrollTop = 0;
   workSurface.closest(".layout").scrollTop = 0;
-  void persist();
+  rememberView();
 }
 async function reorderStep(step, direction, focusList = false) {
   remember(); moveStep(draft, step.id, direction); selectedStepId = step.id; render();
@@ -1076,7 +1159,7 @@ contextTools.querySelectorAll("[data-open-tool]").forEach((control) => {
   });
 });
 document.querySelector("#reviewPrivacy").addEventListener("click", () => { const step = draft.steps.find((entry) => entry.id === selectedStepId); if (!step) return; if (shownReplacements.has(step.id)) shownReplacements.delete(step.id); else shownReplacements.add(step.id); renderStepArticle(step); });
-document.querySelector("#retrySave").addEventListener("click", () => persist());
+document.querySelector("#retrySave").addEventListener("click", () => draftConflict ? showConflict() : persist());
 window.addEventListener("beforeunload", (event) => { if (localWriteFailed || pendingImages.size || queuedWrites > 0) { event.preventDefault(); event.returnValue = ""; } });
 
 function renderOutputSummary() {
@@ -1093,7 +1176,7 @@ function textFieldsValid() {
   return title.validity.valid && description.validity.valid;
 }
 function updateRegistrationAvailability() {
-  const origin = getOnboardingOrigin(); const blocked = outputPreflight || unresolvedSteps().length > 0 || pendingImages.size > 0 || !textFieldsValid();
+  const origin = getOnboardingOrigin(); const blocked = draftConflict || outputPreflight || unresolvedSteps().length > 0 || pendingImages.size > 0 || !textFieldsValid();
   startRegistration.disabled = !origin || blocked || outputInFlight;
   if (startShare) startShare.disabled = !origin || blocked || outputInFlight;
   if (!origin) gateStatus.textContent = pendingRegistrationMessage;
@@ -1210,11 +1293,17 @@ async function exportOffice(format, button) {
     if (officeDraftContent(draft, title.value, description.value) !== exportContent) throw officeError("office-export-changed", "編集中の内容が変わったため、Officeファイルの作成を中止しました。最新の内容で再試行してください。");
     const bytes = format === "docx" ? tools.buildDocx({ title: exportSnapshot.title, description: exportSnapshot.description, steps }) : tools.buildPptx({ title: exportSnapshot.title, description: exportSnapshot.description, steps });
     if (!(bytes instanceof Uint8Array) || !bytes.length) throw officeError("office-export-failed", "Officeファイルを作成できませんでした。内容を確認して再試行してください。");
+    await verifyCurrentRevision();
+    if (officeDraftContent(draft, title.value, description.value) !== exportContent) throw officeError("office-export-changed", "編集中の内容が変わったため、Officeファイルの作成を中止しました。最新の内容で再試行してください。");
     downloadOffice(bytes, exportSnapshot.title, format); setOfficeExportStatus(`${format === "docx" ? "Word" : "PowerPoint"}ファイルを書き出しました。認証済みワークスペースへの保存を確認しました。共有設定は変更していません。`, "success");
-  } catch (error) { setOfficeExportStatus(officeExportMessage(error), error?.code === "office-export-changed" ? "warning" : "error"); }
+  } catch (error) {
+    if (handleConflict(error)) setOfficeExportStatus(conflictMessage, "warning");
+    else setOfficeExportStatus(officeExportMessage(error), error?.code === "office-export-changed" ? "warning" : "error");
+  }
   finally { officeExportInFlight = false; [exportWord, exportPowerPoint].forEach((item) => { if (item) item.disabled = false; }); if (button) button.removeAttribute("aria-busy"); updateImageSummary(); }
 }
 async function openOutput(action, officeFormat = undefined) {
+  if (draftConflict) { showConflict(); return; }
   if (action === "office" && !validOfficeFormat(officeFormat)) return;
   if (action !== "office") officeFormat = undefined;
   if(imageDialog.open){status.textContent="画像の変更を適用するか、閉じてから保存・共有へ進んでください。";return;}
@@ -1237,7 +1326,13 @@ async function openOutput(action, officeFormat = undefined) {
   if (generation !== outputGateGeneration || !outputGate.open) return;
   await verifyOutputImages(generation);
   if (generation !== outputGateGeneration || !outputGate.open) return;
-  if (!await persist()) { outputPreflight = false; gateStatus.textContent = "端末に保存できないため、クラウドへ進めません。編集内容を確認して再試行してください。"; startRegistration.disabled = true; startShare.disabled = true; return; }
+  if (!await persist(undefined, { preflight: true })) {
+    outputPreflight = false;
+    gateStatus.textContent = draftConflict ? conflictMessage : "端末に保存できないため、クラウドへ進めません。編集内容を確認して再試行してください。";
+    startRegistration.disabled = true;
+    startShare.disabled = true;
+    return;
+  }
   if (generation !== outputGateGeneration || !outputGate.open) return;
   outputPreflight = false; gateStatus.textContent = unresolvedSteps().length ? "確認が必要な手順を選んで、画像の問題を解消してください。" : "端末の最新の内容を保存します。"; renderListOnly(); renderOutputSummary();
 }
@@ -1476,7 +1571,7 @@ async function startOutput(outputAction, officeFormat = undefined) {
   gateStatus.textContent = "保存先の準備画面を開いています。ログインが必要な場合は、表示された画面で続けてください。";
   try {
     await withHandoffDraftLock(draft.id, async () => {
-      if (!await persist()) throw new Error("LOCAL_SAVE_FAILED");
+      if (!await persist(undefined, { preflight: true })) throw new Error("LOCAL_SAVE_FAILED");
       if (pendingImages.size || unresolvedSteps().length) throw new Error("IMAGE_REVIEW_REQUIRED");
       await pruneExpiredHandoffs();
       const extensionId = chrome.runtime?.id;
@@ -1518,13 +1613,13 @@ async function startOutput(outputAction, officeFormat = undefined) {
     await cleanupProvisionalHandoffTab(run);
     if (isActiveHandoffRun(run)) {
       if (handoffProgress) handoffProgress.hidden = true;
-      gateStatus.textContent = ["HANDOFF_STORAGE_UNAVAILABLE", "HANDOFF_LOCK_UNAVAILABLE"].includes(error?.message)
+      gateStatus.textContent = draftConflict ? conflictMessage : ["HANDOFF_STORAGE_UNAVAILABLE", "HANDOFF_LOCK_UNAVAILABLE"].includes(error?.message)
         ? "保存の準備ができませんでした。編集画面からもう一度お試しください。手順書はこの端末に残っています。"
         : "保存先を開けませんでした。元の手順書はこの端末に残っています。";
       activeHandoffAttempt = null;
     }
   } finally {
-    if (getOnboardingOrigin()) {
+    if (getOnboardingOrigin() && !draftConflict) {
       startRegistration.disabled = false;
       if (startShare) startShare.disabled = false;
     }

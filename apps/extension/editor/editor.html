@@ -136,6 +136,18 @@
       </footer>
     </form>
   </dialog>
+  <dialog id="draftConflict" aria-labelledby="conflictTitle" aria-describedby="conflictHint">
+    <h2 id="conflictTitle">別のタブで下書きが更新されました</h2>
+    <p id="conflictHint">新しい編集や黒塗りを守るため、このタブの内容は保存・複製・出力できません。最新版を別のタブで開き、必要な文章を移してください。</p>
+    <details>
+      <summary>このタブの文章を確認</summary>
+      <textarea id="conflictText" aria-label="このタブの文章" rows="6" readonly></textarea>
+    </details>
+    <footer>
+      <button type="button" class="secondary" id="dismissConflict">このタブに戻る</button>
+      <a id="openCurrentDraft" target="_blank" rel="noopener noreferrer">最新版を開く</a>
+    </footer>
+  </dialog>
   <dialog id="copyDialog" aria-labelledby="copyTitle" aria-describedby="copyHint">
     <form method="dialog" id="copyForm">
       <h2 id="copyTitle">手順を選んで複製</h2>
@@ -148,6 +160,11 @@
         <button type="button" class="text-button" id="copyNone">選択解除</button>
       </div>
       <ul id="copyChoices"></ul>
+      <div id="copyMissing" hidden>
+        <p id="copyMissingHint" role="status"></p>
+        <label><input type="checkbox" id="copyWithoutMissing" aria-describedby="copyMissingHint">複製先では該当の手順を説明だけにする</label>
+        <button class="text-button" type="button" id="showMissingSource">元の手順で画像を追加</button>
+      </div>
       <p id="copyError" role="alert" hidden></p>
       <footer>
         <span id="copyCount" role="status"></span>

@@ -96,12 +96,16 @@ export function createStepCleanup({ draft, screenshotFor, imageStatus, isBusy, c
 
 // The input is the same limited snapshot as undo. Keep masks, annotations
 // and review state intact, but never inherit a cloud reference or handoff.
-function copySelection(saved, displayMode, selected, title) {
+function copySelection(saved, displayMode, selected, title, textOnly) {
   const now = new Date().toISOString();
   const imageIds = new Map();
   const steps = saved.steps.filter((step) => selected.has(step.id)).map((step, index) => {
     const copy = { ...step, id: crypto.randomUUID(), order: index + 1 };
-    if (step.screenshotId) {
+    if (textOnly.has(step.id) || step.imageState?.status === "none") {
+      delete copy.screenshotId;
+      delete copy.privacyReview;
+      copy.imageState = { status: "none", reason: null, attempts: 0, version: 1 };
+    } else if (step.screenshotId) {
       if (!imageIds.has(step.screenshotId)) imageIds.set(step.screenshotId, crypto.randomUUID());
       copy.screenshotId = imageIds.get(step.screenshotId);
     }
@@ -120,7 +124,7 @@ function copySelection(saved, displayMode, selected, title) {
   };
 }
 
-export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, isBusy, save }) {
+export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, isBusy, save, showSource }) {
   const byId = (id) => document.getElementById(id);
   const trigger = byId("copyDraft");
   const dialog = byId("copyDialog");
@@ -131,12 +135,28 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
   const submit = byId("saveCopy");
   const error = byId("copyError");
   const link = byId("openCopy");
+  const missingNote = byId("copyMissing");
+  const textOnly = byId("copyWithoutMissing");
+  const missingSteps = (selected) => draft.steps.filter((step) =>
+    selected.has(step.id) && imageStatus(step) !== "none" && !screenshotFor(step));
+  let missingKey = "";
+  let sourceId;
   let saving = false;
   const choices = () => new Set([...list.querySelectorAll("input:checked")].map((control) => control.value));
   function update() {
-    const count = choices().size;
+    const selected = choices();
+    const count = selected.size;
+    const missing = missingSteps(selected);
+    const nextKey = JSON.stringify(missing.map((step) => step.id));
+    if (missingKey !== nextKey) textOnly.checked = false;
+    missingKey = nextKey;
+    missingNote.hidden = !missing.length;
+    if (missing.length) {
+      const numbers = missing.slice(0, 4).map((step) => step.order).join("、");
+      byId("copyMissingHint").textContent = "手順" + numbers + (missing.length > 4 ? "ほか" + (missing.length - 4) + "件" : "") + "の画像がありません。";
+    }
     byId("copyCount").textContent = count + " / " + draft.steps.length + "手順";
-    submit.disabled = saving || !count || !name.value.trim() || Array.from(name.value.trim()).length > 64;
+    submit.disabled = saving || !count || (missing.length > 0 && !textOnly.checked) || !name.value.trim() || Array.from(name.value.trim()).length > 64;
   }
   function select(which) {
     for (const box of list.querySelectorAll("input")) box.checked = which === "all" || (which === "main" && box.dataset.main === "true");
@@ -147,6 +167,7 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
     trigger.closest("details").open = false;
     form.hidden = false;
     done.hidden = error.hidden = true;
+    textOnly.checked = false;
     link.removeAttribute("href");
     name.value = Array.from(byId("title").value.trim() || "無題の手順書").slice(0, 60).join("") + "のコピー";
     list.replaceChildren();
@@ -164,7 +185,7 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
       const state = imageStatus(step);
       if (state !== "ready" || !screenshotFor(step)) {
         const status = document.createElement("small");
-        status.textContent = screenshotFor(step) ? "要確認" : "画像なし";
+        status.textContent = state === "none" ? "説明のみ" : screenshotFor(step) ? "要確認" : "画像なし";
         label.append(status);
       }
       item.append(label);
@@ -179,6 +200,11 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
   byId("copyNone").addEventListener("click", () => select("none"));
   byId("copyMain").addEventListener("click", () => select("main"));
   list.addEventListener("change", update);
+  textOnly.addEventListener("change", update);
+  byId("showMissingSource").addEventListener("click", () => {
+    sourceId = missingSteps(choices())[0]?.id;
+    if (sourceId) dialog.close();
+  });
   name.addEventListener("input", update);
   byId("cancelCopy").addEventListener("click", () => dialog.close());
   byId("closeCopy").addEventListener("click", () => dialog.close());
@@ -186,6 +212,11 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
   dialog.addEventListener("cancel", (event) => { if (saving) event.preventDefault(); });
   dialog.addEventListener("close", () => {
     list.replaceChildren();
+    if (sourceId) {
+      showSource(sourceId);
+      sourceId = undefined;
+      return;
+    }
     document.querySelector(".description-details summary")?.focus({ preventScroll: true });
   });
   form.addEventListener("submit", async (event) => {
@@ -197,13 +228,18 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
       return;
     }
     const ids = choices();
+    const missing = missingSteps(ids);
+    if (missing.length && (!textOnly.checked || missingKey !== JSON.stringify(missing.map((step) => step.id)))) {
+      update();
+      return;
+    }
     const controls = [...form.elements];
     saving = true;
     error.hidden = true;
     for (const control of controls) control.disabled = true;
     submit.textContent = "複製中…";
     try {
-      const copy = copySelection(snapshot(), draft.displayMode, ids, name.value.trim());
+      const copy = copySelection(snapshot(), draft.displayMode, ids, name.value.trim(), new Set(missing.map((step) => step.id)));
       await save(copy);
       byId("copySummary").textContent = copy.title + "（" + copy.steps.length + "手順）";
       form.hidden = true;
@@ -212,7 +248,9 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
       link.href = "editor.html#" + copy.id;
       link.focus();
     } catch (failure) {
-      error.textContent = failure?.message === "DRAFT_SELECTION_CHANGED"
+      error.textContent = failure?.message === "DRAFT_CONFLICT"
+        ? "別のタブで下書きが更新されました。最新版を開いて複製してください。"
+        : failure?.message === "DRAFT_SELECTION_CHANGED"
         ? "手順か画像が見つかりません。元の手順書を確認し、もう一度選んでください。"
         : "複製できませんでした。元の手順書は残っています。端末の空き容量を確認して再試行してください。";
       error.hidden = false;

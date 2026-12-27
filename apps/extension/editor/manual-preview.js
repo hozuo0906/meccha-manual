@@ -71,6 +71,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     if (box) {
       if (box.parentElement === detail.parentElement) clearDetail();
       delete box.dataset.painted;
+      if (box.nextElementSibling === document.activeElement) scroll.focus({ preventScroll: true });
       if (box.nextElementSibling) box.nextElementSibling.disabled = true;
     }
   }
@@ -119,6 +120,12 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     current = index;
     position.textContent = "手順 " + (index + 1) + " / " + draft.steps.length;
     picker.selectedIndex = index;
+    // Keep keyboard events inside the reader when a boundary disables the
+    // active button. Holding Enter should not immediately reverse direction.
+    if ((index === 0 && document.activeElement === prev) ||
+        (index === draft.steps.length - 1 && document.activeElement === next)) {
+      scroll.focus({ preventScroll: true });
+    }
     prev.disabled = index === 0;
     next.disabled = index === draft.steps.length - 1;
     const link = contents.children[index]?.querySelector("button");
@@ -132,6 +139,9 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
   function go(index) {
     if (index < 0 || index >= draft.steps.length) return;
     mark(index);
+    if (body.contains(document.activeElement) && !body.children[index].contains(document.activeElement)) {
+      scroll.focus({ preventScroll: true });
+    }
     if (single) {
       for (const section of body.children) section.hidden = Number(section.dataset.index) !== index;
     }
@@ -248,9 +258,18 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
   });
   dialog.addEventListener("keydown", (event) => {
     if (event.target === picker || event.altKey || event.metaKey || event.ctrlKey || event.isComposing) return;
-    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    const row = contents.contains(event.target) && event.target.closest("li");
+    const from = row ? Array.from(contents.children).indexOf(row) : current;
+    let destination;
+    if (event.key === "ArrowLeft" || (row && event.key === "ArrowUp")) destination = from - 1;
+    else if (event.key === "ArrowRight" || (row && event.key === "ArrowDown")) destination = from + 1;
+    else if (row && event.key === "Home") destination = 0;
+    else if (row && event.key === "End") destination = draft.steps.length - 1;
+    else return;
     event.preventDefault();
-    go(current + (event.key === "ArrowLeft" ? -1 : 1));
+    if (destination < 0 || destination >= draft.steps.length) return;
+    go(destination);
+    if (row) contents.querySelector('[aria-current="step"]')?.focus({ preventScroll: true });
   });
   function clear() {
     clearDetail();

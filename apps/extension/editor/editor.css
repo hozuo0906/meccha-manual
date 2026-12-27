@@ -114,6 +114,14 @@ textarea:focus,input:focus { border-color:var(--teal);box-shadow:0 0 0 3px #d3ed
 .cleanup-result { background:var(--soft);padding:10px 14px;border-radius:8px;color:var(--teal-dark) }
 #cleanupDialog footer { justify-content:flex-end }
 #copyDraft { justify-self:start;align-self:start;gap:8px }
+#draftConflict { width:min(94vw,510px);max-height:92dvh;border:none;border-radius:16px;color:var(--ink);padding:clamp(16px,4vw,28px);box-shadow:0 18px 68px #13272d35 }
+#draftConflict::backdrop { background:#12222980 }
+#draftConflict h2 { font-size:20px;line-height:1.5 }
+#draftConflict p { margin-block:12px;color:var(--muted);font-size:15px;line-height:1.8 }
+#draftConflict summary { padding-block:10px;cursor:pointer;font-weight:600 }
+#conflictText { width:100%;font-size:15px;line-height:1.7 }
+#draftConflict footer { display:flex;flex-wrap:wrap;gap:10px;justify-content:flex-end;margin-top:16px }
+#openCurrentDraft { display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 14px;border-radius:8px;background:var(--teal-dark);color:white;font-weight:700;text-decoration:none }
 #copyDialog { border:0;color:var(--ink);border-radius:18px;width:min(94vw,580px);max-height:94dvh;padding:0;box-shadow:0 18px 68px #13272d35 }
 #copyDialog::backdrop { background:#12222966 }
 #copyDialog[open] { animation:sheet-in 150ms ease-out }
@@ -133,6 +141,11 @@ textarea:focus,input:focus { border-color:var(--teal);box-shadow:0 0 0 3px #d3ed
 #copyDialog footer { justify-content:flex-end }
 #copyCount { margin-right:auto;font-size:14px;font-weight:700;color:var(--teal-dark) }
 #copyDialog #copyError { color:#9e3125 }
+#copyMissing { padding:10px 12px;border-radius:10px;background:#fff6e9 }
+#copyMissing #copyMissingHint { color:#81410b;font-weight:600 }
+#copyMissing label { display:flex;gap:10px;align-items:center;min-height:44px;font-size:14px;line-height:1.6;cursor:pointer }
+#copyWithoutMissing { width:20px;height:20px;flex:none;accent-color:var(--teal) }
+#copyMissing .text-button { padding-left:0 }
 #openCopy { display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:8px 16px;border-radius:9px;background:var(--teal-dark);color:white;text-decoration:none;font-size:15px;font-weight:700 }
 #openCopy:hover { background:#03534e }
 @media (max-width:420px) {

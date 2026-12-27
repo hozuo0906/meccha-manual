@@ -174,6 +174,111 @@ async function withLocalReader(count, run) {
   }
 }
 
+test("stale editors cannot overwrite, duplicate or export a newer mask, including during a delayed write", { timeout: 100_000 }, async () => {
+  await withLocalReader(2, async (page, id) => {
+    const other = async () => {
+      const tab = await page.context().newPage();
+      tab.setDefaultTimeout(7000);
+      await tab.goto(page.url());
+      await tab.locator("#step-step-1").waitFor();
+      return tab;
+    };
+    const read = () => page.evaluate(async () => (await import("/storage/draft-store.js")).draftStore.list());
+    const [stale, writer, output, staleImage] = await Promise.all([other(), other(), other(), other()]);
+    // Start a write before the newer edit but let it reach the store afterwards.
+    await writer.evaluate(async () => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      const put = draftStore.put;
+      draftStore.put = async (...args) => {
+        await new Promise((resolve) => { globalThis.releaseWriter = resolve; });
+        return put(...args);
+      };
+    });
+    await writer.locator("#title").fill("別のタブの文章を残す");
+    await writer.waitForFunction(() => Boolean(globalThis.releaseWriter));
+    await openImageEditor(page);
+    await page.locator('[data-editor-tool="mask"]').click();
+    await dragCanvas(page, page.locator("#imageEditorCanvas"), .25, .15, .6, .4);
+    await page.locator("[data-editor-save]").click();
+    await page.locator("#imageEditorDialog").waitFor({ state: "hidden" });
+    const [saved] = await read();
+    assert.equal(saved.screenshots[0].masks.length, 2);
+    assert.equal(saved.screenshots[0].privacyReview.reviewRequired, true);
+    await writer.evaluate(() => globalThis.releaseWriter());
+    await writer.locator("#draftConflict").waitFor();
+    assert.ok((await writer.locator("#conflictText").inputValue()).includes("別のタブの文章を残す"));
+    await writer.locator("#dismissConflict").click();
+    await writer.locator("#retrySave").click();
+    await writer.locator("#draftConflict").waitFor();
+    const freshTab = writer.waitForEvent("popup");
+    await writer.locator("#openCurrentDraft").click();
+    const fresh = await freshTab;
+    await fresh.locator('#steps [data-state="review"]').first().waitFor();
+    assert.equal(await fresh.locator("#title").inputValue(), saved.title);
+    await stale.locator("#previewManual").click();
+    await stale.locator("#readerNext").click();
+    await stale.locator("#editFromPreview").click();
+    await stale.locator('#step-step-2 button[aria-label="表示を拡大"]').click();
+    assert.deepEqual(await read(), [saved], "reading and zooming are per-tab operations");
+    await stale.locator(".description-details summary").click();
+    await stale.locator("#copyDraft").click();
+    await stale.locator("#saveCopy").click();
+    await stale.locator("#draftConflict").waitFor();
+    assert.match(await stale.locator("#copyError").textContent(), /最新版/);
+    await openImageEditor(staleImage);
+    await staleImage.locator('[data-editor-tool="rectangle"]').click();
+    await dragCanvas(staleImage, staleImage.locator("#imageEditorCanvas"), .4, .2, .6, .3);
+    await staleImage.locator("[data-editor-save]").click();
+    await staleImage.locator("#draftConflict").waitFor();
+    await output.locator("#share").click();
+    await output.locator("#draftConflict").waitFor();
+    assert.equal(await output.locator("#startShare").isDisabled(), true);
+    assert.deepEqual(await read(), [saved]);
+    await fresh.locator("#title").fill("続きから編集");
+    await fresh.waitForFunction(async (id) => (await (await import("/storage/draft-store.js")).draftStore.get(id)).title === "続きから編集", id);
+    assert.equal((await readScreenshot(fresh, id)).masks.length, 2);
+  });
+});
+
+test("copies explicitly distinguish missing references from intentional text and never drop an image silently", { timeout: 30_000 }, async () => {
+  await withLocalReader(3, async (page, id) => {
+    await page.evaluate(async (id) => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      const saved = await draftStore.get(id);
+      saved.screenshots = saved.screenshots.slice(0, 1);
+      saved.steps[1].imageState = { status: "ready", version: 4 };
+      saved.steps[2].imageState = { status: "none", version: 1 };
+      delete saved.steps[2].screenshotId;
+      await draftStore.put(saved);
+    }, id);
+    await page.reload();
+    const click = (selector) => page.locator(selector).click();
+    await page.locator('#steps [data-step-id="step-2"] .step-indicator[data-state="unavailable"]').waitFor();
+    await click(".description-details summary");
+    await click("#copyDraft");
+    assert.match(await page.locator("#copyMissingHint").textContent(), /手順2の画像/);
+    assert.match(await page.locator("#copyChoices li").nth(2).textContent(), /説明のみ/);
+    assert.equal(await page.locator("#saveCopy").isDisabled(), true);
+    await click("#showMissingSource");
+    await page.locator("#step-step-2 .image-state-actions").waitFor();
+    await click(".description-details summary");
+    await click("#copyDraft");
+    await click("#copyWithoutMissing");
+    await click('#copyChoices input[value="step-2"]');
+    assert.equal(await page.locator("#copyMissing").isVisible(), false);
+    await click('#copyChoices input[value="step-2"]');
+    assert.equal(await page.locator("#copyWithoutMissing").isChecked(), false);
+    await click("#copyWithoutMissing");
+    await click("#saveCopy");
+    await page.locator("#openCopy").waitFor();
+    const list = await page.evaluate(async () => (await import("/storage/draft-store.js")).draftStore.list());
+    assert.equal(list.find((value) => value.id === id).steps[1].screenshotId, "image-2");
+    const copy = list.find((value) => value.id !== id);
+    assert.equal(copy.screenshots.length, 1);
+    assert.deepEqual(copy.steps.slice(1).map((step) => [step.screenshotId, step.imageState.status]), [[undefined,"none"],[undefined,"none"]]);
+  });
+});
+
 test("copying selected steps keeps the original and never reuses its cloud destination or excluded images", { timeout: 35_000 }, async () => {
   await withLocalReader(5, async (page, id) => {
     const click = (selector) => page.locator(selector).click();
@@ -2756,4 +2861,47 @@ test("restored step rail and unavailable draft recovery stay visible without wri
     }
     assert.deepEqual(errors, []);
   } finally { await context?.close(); server.closeAllConnections?.(); await new Promise(resolve => server.close(resolve)); }
+});
+
+test("preview keyboard navigation keeps the focused contents entry aligned with the step", { timeout: 25_000 }, async () => {
+  await withLocalReader(16, async (page) => {
+    await page.locator("#previewManual").click();
+    await page.locator("#readerToc button").first().focus();
+    for (const [key, step] of [["ArrowRight", 2], ["Enter", 2], ["ArrowDown", 3], ["ArrowUp", 2], ["End", 16], ["ArrowLeft", 15], ["Home", 1]]) {
+      await page.keyboard.press(key);
+      assert.equal(await page.locator("#readerPosition").textContent(), "手順 " + step + " / 16");
+      assert.equal(await page.locator("#readerToc button").nth(step - 1).evaluate((button) => {
+        const row = button.getBoundingClientRect();
+        const list = button.closest("ol").getBoundingClientRect();
+        return document.activeElement === button && button.getAttribute("aria-current") === "step"
+          && row.top >= list.top - 1 && row.bottom <= list.bottom + 1;
+      }), true, key + " keeps the active entry visible and focused");
+    }
+  });
+});
+
+test("preview keyboard navigation survives disabled end controls and hidden image actions", { timeout: 25_000 }, async () => {
+  await withLocalReader(3, async (page) => {
+    await page.locator("#previewManual").click();
+    const press = async (key, step) => {
+      await page.keyboard.press(key);
+      assert.equal(await page.locator("#readerPosition").textContent(), "手順 " + step + " / 3");
+      assert.equal(await page.locator("#manualPreview :focus:visible").count(), 1, "focus stays in the preview after " + key);
+    };
+    await page.locator("#readerNext").focus();
+    await press("Enter", 2);
+    await press("Enter", 3);
+    assert.equal(await page.locator("#readerNext").isDisabled(), true);
+    await press("ArrowLeft", 2);
+    await page.locator("#readerPrev").focus();
+    await press("Enter", 1);
+    assert.equal(await page.locator("#readerPrev").isDisabled(), true);
+    await press("ArrowRight", 2);
+    await page.locator("#readerMode").click();
+    await page.locator("#readerSteps section:visible .reader-enlarge:enabled").focus();
+    await press("ArrowRight", 3);
+    await press("ArrowLeft", 2);
+    await page.locator("#editFromPreview").press("Enter");
+    await page.locator("#step-step-2 textarea:focus").waitFor();
+  });
 });
