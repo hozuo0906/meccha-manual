@@ -52,13 +52,17 @@ textarea:focus,input:focus { border-color:var(--teal);box-shadow:0 0 0 3px #d3ed
 .hint,.editor-help { font-size:13px;line-height:1.7;color:var(--muted) }
 .eyebrow { font-size:12px;color:var(--muted) }
 .editor-header {
-  display:flex;align-items:center;flex:none;min-height:76px;padding:8px 22px;gap:12px;
+  display:flex;align-items:center;flex:none;min-height:76px;padding:4px 22px;gap:12px;
   background:white;border-bottom:1px solid var(--border);position:relative;z-index:6;
 }
 .brand-mark { object-fit:contain;flex:none }
 .header-fields { min-width:0;flex:1;display:grid;gap:2px }
-#title { border:1px solid transparent;font-size:18px;letter-spacing:.005em;font-weight:700;min-height:34px;line-height:1.4;padding:2px 7px;text-overflow:ellipsis }
+.title-entry { position:relative;display:block;min-width:0;cursor:text }
+.title-entry>.ui-icon { position:absolute;top:50%;left:6px;transform:translateY(-50%);color:var(--muted);width:17px;height:17px }
+.title-entry:focus-within>.ui-icon { color:var(--teal) }
+#title { border:1px solid transparent;font-size:18px;letter-spacing:.005em;font-weight:700;min-height:44px;line-height:1.4;padding:2px 7px 2px 29px;text-overflow:ellipsis }
 #title:hover,#title:focus { border-color:#82999b }
+#title:focus-visible { outline-offset:-3px }
 .save-feedback { display:flex;gap:12px;align-items:center;min-width:0;margin-left:8px;font-size:12.5px;color:var(--muted) }
 .save-state { display:inline-flex;align-items:center;gap:6px;font-weight:600;color:var(--teal);white-space:nowrap }
 #saveState::before { content:"";width:8px;height:8px;border-radius:50%;background:currentColor }
@@ -312,8 +316,10 @@ textarea:focus,input:focus { border-color:var(--teal);box-shadow:0 0 0 3px #d3ed
 .image-status[data-state=review]::before { content:"";height:7px;width:7px;border-radius:50%;background:#d79122 }
 .zoom-controls { margin-left:auto;gap:1px;font-size:13px;color:var(--muted) }
 .zoom-controls button { padding:0 6px;min-width:44px;border-color:transparent;color:var(--muted);background:transparent }
+.zoom-controls>span { min-width:46px;text-align:center;font-variant-numeric:tabular-nums }
 .zoom-controls .ui-icon { width:16px;height:16px }
-.next-review { order:0 }
+.next-review { order:0;scroll-margin-block:6px }
+.zoom-controls button { scroll-margin-block:6px }
 .image-state-actions { border-radius:10px;background:var(--blue);padding:8px 12px;gap:12px;margin:2px 0 10px;color:#31545d;font-size:13px }
 .image-state-actions>span { flex:1;min-width:145px }
 .confirm-image { color:white;white-space:nowrap }
@@ -518,7 +524,7 @@ dialog::backdrop { background:#172d3666 }
   #readerPractice[aria-pressed=false] span,.reader-bar:has(#readerPractice:not([hidden])) .reader-back-label { display:none }
   #readerPractice[aria-pressed=false]::after { content:"練習" }
   #readerPractice[data-resume]::after { content:"再開" }
-  .reader-bar:has(#readerPractice:not([hidden])) #backToEdit::after { content:"戻る" }
+  .reader-bar:has(#readerPractice:not([hidden])) #backToEdit::after { content:"編集へ" }
   #manualPreview[data-practice=true] .reader-footer button { padding:6px }
 }
 @media (max-width:440px) {
@@ -547,7 +553,7 @@ dialog::backdrop { background:#172d3666 }
   #openTools { color:var(--teal);background:white;border:1px solid #729b97;padding:6px 10px }
   #openNavigation,#mobileShare { display:none }
   .header-actions { gap:4px }
-  .editor-header { padding:8px 14px;gap:10px }
+  .editor-header { padding:4px 14px;gap:10px }
   .header-actions button,.header-actions summary { padding:8px 10px }
   .header-actions .description-details>summary span { display:none }
   .description-popover { position:fixed;top:73px;left:50% }
@@ -572,9 +578,10 @@ dialog::backdrop { background:#172d3666 }
   .step-heading { gap:1px }
 }
 @media (max-width:768px) {
-  .editor-header { min-height:76px;padding:8px 12px;gap:5px }
+  .editor-header { min-height:76px;padding:4px 12px;gap:5px }
   .header-fields { min-width:0 }
-  #title { font-size:16px;padding-inline:3px }
+  .title-entry>.ui-icon { left:3px;width:15px;height:15px }
+  #title { font-size:16px;padding-inline:23px 3px }
   .brand-mark,.header-actions>#share { display:none }
   .header-actions { gap:0 }
   .header-actions #save { width:44px;min-width:44px;padding:0;font-size:0;gap:0;margin-left:1px }
@@ -655,13 +662,13 @@ dialog::backdrop { background:#172d3666 }
   #save[title="クラウドへ更新"] { background:#eaf8fb }
   #readerPosition { font-size:12px }
 }
-@media (max-width:520px) and (min-height:540px) {
+@media (max-width:520px) and (min-height:540px), (max-width:415px) and (min-height:480px) {
   /* Put the title on its own line to distinguish similar manuals. */
   .editor-header:not(:has(#retrySave:not([hidden]))) {
-    display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 4px;padding-block:5px
+    display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 4px;padding-block:1px;min-height:96px
   }
   .editor-header:has(#retrySave[hidden]) .header-fields { display:contents }
-  .editor-header:has(#retrySave[hidden]) #title { grid-area:1/1/2/-1 }
+  .editor-header:has(#retrySave[hidden]) .title-entry { grid-area:1/1/2/-1 }
   .editor-header:has(#retrySave[hidden]) .header-actions { grid-area:2/2 }
   .editor-header:has(#retrySave[hidden]) .save-feedback {
     grid-area:2/1;display:grid;justify-items:start;grid-template-columns:minmax(0,1fr);gap:1px;font-size:12px
@@ -733,6 +740,83 @@ dialog::backdrop { background:#172d3666 }
 #workSurface #quickCopy small { text-align:right;margin-left:auto }
 #workSurface #organizeSteps { background:white;border:1px solid var(--border);padding-inline:10px }
 #workSurface #organizeSteps:hover:enabled { background:var(--soft) }
+/* Keep the picture and the decision together at short window heights.
+   An enlarged picture keeps its full row for panning. */
+@media (max-width:768px) and (max-height:690px) {
+  #workSurface { padding-top:5px }
+  #quickCopyCompact { padding-block:3px }
+  .step-heading { margin-bottom:4px }
+  .image-action-row { margin:4px 0 }
+  .image-state-actions:has(.review-actions) { padding:5px 8px;gap:4px;margin-top:4px }
+  .image-state-actions:has(.review-actions)>span { flex-basis:100% }
+  .review-actions { margin-left:auto }
+  .layout .screenshot-area:has(.confirm-image) .screenshot-preview:not([data-zoomed=true]) {
+    width:min(100%,max(205px,calc((100dvh - 414px) * 16 / 9)))
+  }
+}
+@media (max-width:479px) and (max-height:539px) {
+  .mobile-actions { padding-block:3px max(3px,env(safe-area-inset-bottom)) }
+  #status { min-height:22px;padding-block:1px }
+  .editor-header:not(:has(#retrySave:not([hidden]))) { padding-block:1px;min-height:0 }
+  .header-actions #previewManual,.header-actions details>summary,.header-actions #save { height:44px }
+  #workSurface { padding-top:3px }
+  #quickCopyCompact,.step-heading { margin-bottom:2px }
+  .image-action-row { margin-block:2px }
+  .image-state-actions:has(.review-actions) { padding-block:2px;gap:2px;margin-top:2px }
+  .layout .screenshot-area:has(.confirm-image) .screenshot-preview:not([data-zoomed=true]) {
+    width:min(100%,max(176px,calc((100dvh - 381px) * 16 / 9)))
+  }
+}
+@media (min-width:416px) and (max-width:768px) and (max-height:600px) {
+  #workSurface:has(#resumeOutput[hidden]) #quickCopyCompact {
+    float:right;width:auto;display:grid;grid-template-columns:auto auto;gap:0 4px;padding:3px 8px;margin:0 0 4px 8px;font-size:13px
+  }
+  #quickCopyCompact .ui-icon { grid-area:1/1/3/2 }
+  #quickCopyCompact small { margin:auto }
+  #quickCopyCompact small strong { display:none }
+  #editWording .long-label,#editWording .ui-icon { display:none }
+  #editWording .short-label { display:inline }
+  .step-heading #editWording { padding:4px 8px;font-size:13px }
+}
+@media (min-width:416px) and (max-width:768px) and (max-height:600px), (min-width:769px) and (max-height:515px) {
+  .screenshot-area:has(>.screenshot-preview[data-zoomed=false]):has(.review-actions) {
+    display:grid;clear:both;gap:4px 8px;align-items:center;justify-content:center;
+    grid-template-columns:minmax(0,max(164px,calc((100dvh - 228px) * 16 / 9))) 52px clamp(204px,39%,300px);
+    grid-template-rows:1fr 1fr auto;
+    &>.image-action-row { display:contents }
+    & .image-status,& .inspect-image span { display:none }
+    & .image-edit-button,& .inspect-image {
+      grid-column:2;grid-row:1;align-self:end;flex-direction:column;gap:0;
+      padding:2px 0;font-size:0;border:1px solid #789099;background:white
+    }
+    & .inspect-image { grid-row:2;align-self:start }
+    & .image-edit-button::after { content:"編集";font-size:12px }
+    & .inspect-image::after { content:"拡大";font-size:12px }
+    & .image-action-row>button:enabled:hover { background:var(--soft);color:var(--teal-dark);border-color:currentColor }
+    & .zoom-controls { grid-area:3/1/4/-1;margin:10px auto 0 }
+    &>.image-state-actions {
+      grid-area:1/3/3/4;display:grid;justify-items:center;gap:6px;padding:7px;margin:0
+    }
+  }
+  .layout .screenshot-area:has(.review-actions) .screenshot-preview[data-zoomed=false] { grid-area:1/1/3/2;width:100% }
+  .review-actions { gap:4px;margin-inline:auto;justify-content:center }
+  .review-actions button { padding-inline:5px;font-size:13px;gap:3px }
+  .image-state-actions:has(.review-actions)>span { font-size:13px;line-height:1.5;min-width:0;text-align:center;text-wrap:balance;word-break:auto-phrase }
+}
+@media (min-width:416px) and (max-width:479px) and (max-height:600px) {
+  #workSurface:has(#resumeOutput[hidden]) #quickCopyCompact {
+    grid-template-columns:auto;padding-inline:4px;margin-left:4px
+  }
+  #quickCopyCompact .ui-icon { display:none }
+}
+@media (min-width:769px) and (max-height:340px) {
+  .editor-header { min-height:70px;padding-block:2px }
+  #workSurface { padding-top:2px }
+  #workSurface #quickCopy { padding-block:2px }
+  #workSurface>#recordingSuggestions:has(button:not([hidden])) { margin-bottom:4px }
+  .step-heading { margin-bottom:2px }
+  #status { min-height:22px;padding-block:1px }
+}
 #stepNavigation[inert] { background:var(--paper);color:var(--muted) }
 #stepNavigation[inert] button { cursor:default;pointer-events:none }
 @media (max-height:560px) {

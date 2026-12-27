@@ -136,7 +136,7 @@ export const SHARE_PRACTICE_JS = `
       targetIndex = Math.max(0, pending);
       if (pending >= 0) {
         next.setAttribute('data-skip', '');
-        if (number < steps.length) next.textContent = '飛ばして次へ';
+        next.textContent = number === steps.length ? '飛ばして結果へ' : '飛ばして次へ';
         next.setAttribute('aria-description', '押していない枠は結果画面から練習できます。');
       }
       const target = marks[targetIndex];

@@ -5,6 +5,7 @@ import { createReaderZoom, paintReaderImage } from "./reader-zoom.js";
 import { validPracticeRectangles } from "./reader-practice.js";
 import { icon } from "./editor-icons.js";
 import { createStepFinder } from "./step-finder.js";
+import { protectReviewInput } from "./review-input.js";
 import { createStepList } from "./step-list.js";
 import { addStep, deleteStep, moveStep, updateStepInstruction } from "./draft-model.js";
 import { createImageEditor } from "./image-editor.js";
@@ -37,6 +38,7 @@ const title = document.querySelector("#title");
 const description = document.querySelector("#description");
 const steps = document.querySelector("#steps");
 const detail = document.querySelector("#detail");
+protectReviewInput(detail);
 const status = document.querySelector("#status");
 const addStepButton = document.querySelector("#addStep");
 const outputGate = document.querySelector("#outputGate");
@@ -903,7 +905,7 @@ function renderScreenshot(step) {
   const actionRow = document.createElement("div"); actionRow.className = "image-action-row";
   const badge = document.createElement("span"); badge.className = "image-status"; badge.dataset.state = state === "protected" ? "review" : state; badge.textContent = imageLabel(step); actionRow.append(badge);
   if (visibleImage) {
-    const edit = button("画像を編集", () => openImageEditor(step), "image-edit-button quiet"); edit.prepend(icon("edit")); edit.dataset.editorTrigger = screenshot.id; edit.disabled = pendingImages.has(step.id); actionRow.append(edit);
+    const edit = button("画像を編集", () => openImageEditor(step), "image-edit-button quiet"); edit.setAttribute("aria-label", edit.textContent); edit.prepend(icon("edit")); edit.dataset.editorTrigger = screenshot.id; edit.disabled = pendingImages.has(step.id); actionRow.append(edit);
     const inspectLabel = validPracticeRectangles(screenshot.annotations).length ? "操作箇所を拡大" : "拡大して確認";
     const inspect = button("", () => {
       const current = draft.steps.find(item => item.id === selectedStepId);
@@ -930,6 +932,16 @@ function renderScreenshot(step) {
       preview.dataset.zoomed = String(previewZoom > 1);
       preview.style.setProperty("--preview-zoom", `${previewZoom * 100}%`);
       label.textContent = `${Math.round(previewZoom * 100)}%`;
+      // Moving between side-by-side review and a zoomed picture can place
+      // these controls above or below the visible part of the work surface.
+      const focused = zoom.querySelector(":focus");
+      if (focused) {
+        const bounds = workSurface.closest(".layout").getBoundingClientRect();
+        const control = focused.getBoundingClientRect();
+        if (control.top < bounds.top + 3 || control.bottom > bounds.bottom - 3) {
+          focused.scrollIntoView({ block: "end", inline: "nearest" });
+        }
+      }
       rememberView();
     };
     const minus = button("−", () => updateZoom(previewZoom - .25)); minus.setAttribute("aria-label", "表示を縮小");
@@ -954,7 +966,7 @@ function renderScreenshot(step) {
       confirm.dataset.confirmImage = "";
       confirm.disabled = true;
       const guidance = document.createElement("span");
-      guidance.textContent = keepOriginal ? "差し替え前の画像を表示中です。" : "公開できない情報が写っていないか確認してください。";
+      guidance.textContent = keepOriginal ? "差し替え前の画像を表示中です。" : "個人情報や機密情報がないか確認してください。";
       guidance.dataset.reviewGuidance = guidance.textContent;
       guidance.setAttribute("role", "status");
       const actions = document.createElement("div");
@@ -1111,7 +1123,7 @@ async function confirmImage(step, advance = false) {
   renderListOnly();
   if (restoreFocus) {
     if (saved && !resumeOutput.hidden && !resumeOutput.disabled) resumeOutput.focus();
-    else detail.querySelector(".next-review, .next-step:not(:disabled), textarea")?.focus();
+    else focusInEditor(detail.querySelector(".next-review") ?? detail.querySelector(".next-step:not(:disabled), textarea"));
   }
 }
 async function makeTextOnly(step) {

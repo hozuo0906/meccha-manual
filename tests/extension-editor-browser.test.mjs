@@ -802,26 +802,175 @@ test("editing from preview reveals the focused instruction in short workspaces",
   });
 });
 
+async function prepareShortReview(page, id) {
+  await page.evaluate(async (id) => {
+    const { draftStore } = await import("/storage/draft-store.js");
+    const draft = await draftStore.get(id);
+    draft.steps.forEach((step, i) => {
+      step.kind = i % 2 ? "navigation" : "click";
+      step.instruction = i % 2 ? "次のページへ移動する" : "【一覧を絞り込んで予約内容を確認】をクリック";
+      step.at = 1000 + i * 400;
+      step.imageState = { status: "protected", version: 1 };
+      step.privacyReview = { reviewRequired: true };
+      const shot = draft.screenshots[i];
+      shot.masks = [];
+      shot.privacyReview = { reviewRequired: true, reasonCodes: ["manual_image_review"] };
+      if (!i) shot.annotations = [{ id: "target", type: "rectangle", x: .1, y: .2, width: .15, height: .1, color: "#E20000", strokeWidth: 3 }];
+    });
+    await draftStore.put(draft);
+  }, id);
+  await page.reload();
+  await page.locator("#detail [data-confirm-next]:enabled").waitFor();
+}
+
+test("one pointer gesture cannot confirm a second picture or use a different control underneath", { timeout: 30_000 }, async () => {
+  await withLocalReader(3, async (page, id) => {
+    await prepareShortReview(page, id);
+    const press = (selector, time, clicks, x = 340) => page.locator(selector).evaluate((node, { time, clicks, x }) => {
+      node.focus();
+      const event = new PointerEvent("click", { bubbles: true, cancelable: true, detail: clicks,
+        pointerType: "touch", clientX: x, clientY: 185 });
+      // Keep the gesture interval deterministic even on a busy test machine.
+      Object.defineProperty(event, "timeStamp", { value: time });
+      return node.dispatchEvent(event);
+    }, { time, clicks, x });
+    const at = n => page.locator("#step-step-" + n + " canvas[data-preview-rendered=true]").waitFor();
+    const count = () => page.locator("#reviewProgress").evaluate(node => node.value);
+    await at(1);
+    assert.equal(await press("[data-confirm-next]", 1000, 1), true);
+    await at(2);
+    assert.equal(await press("[data-confirm-next]", 1450, 2), false, "the browser classified the second click");
+    assert.equal(await count(), 1);
+    assert.equal((await readScreenshot(page, id, "image-2")).privacyReview.reviewRequired, true);
+    assert.equal(await press("[data-confirm-next]", 1920, 1), true, "an independent press at the same point");
+    await at(3);
+    assert.equal(await press("[data-confirm-image]", 2100, 1, 344), false, "two nearby taps may each report a single click");
+    assert.equal(await count(), 2);
+    assert.equal((await readScreenshot(page, id, "image-3")).privacyReview.reviewRequired, true);
+    await page.locator("[data-confirm-image]").press("Enter");
+    await page.locator("#saveState[data-state=saved]").waitFor();
+    assert.equal(await count(), 3);
+    await page.keyboard.press("Control+z");
+    await at(3);
+    assert.equal(await press("[data-confirm-image]", 3100, 1), true);
+    await page.locator("[data-confirm-image]").waitFor({ state: "detached" });
+    const plus = '.zoom-controls [aria-label="表示を拡大"]';
+    assert.equal(await press(plus, 3300, 1), false);
+    assert.equal(await page.locator(".zoom-controls span").textContent(), "100%");
+    assert.equal(await press(plus, 3330, 1, 420), true);
+    assert.equal(await page.locator(".zoom-controls span").textContent(), "125%");
+  });
+});
+
+test("holding Enter across a review does not open tools, skip a step or edit text", { timeout: 25_000 }, async () => {
+  await withLocalReader(3, async (page, id) => {
+    await prepareShortReview(page, id);
+    await page.locator("[data-confirm-next]:enabled").focus();
+    await page.keyboard.down("Enter");
+    await page.locator("#step-step-2 .screenshot-canvas:focus").waitFor();
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    assert.equal(await page.locator("#imageEditorDialog[open]").count(), 0);
+    assert.equal(await page.locator(".screenshot-canvas:focus").count(), 1);
+    await page.keyboard.press("Enter");
+    await page.locator("#imageEditorDialog[open]").waitFor();
+    await page.locator("#imageEditorDialog [data-editor-cancel]").first().click();
+    await page.locator("#imageEditorDialog").waitFor({ state: "hidden" });
+    await page.locator("[data-confirm-image]").focus();
+    await page.keyboard.down("Enter");
+    await page.locator(".next-review:focus").waitFor();
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    assert.equal(await page.locator("#step-step-2 .next-review:focus").count(), 1);
+    await page.keyboard.press("Enter");
+    const end = page.locator("#step-step-3 [data-confirm-image]:enabled");
+    await end.waitFor();
+    const caption = page.locator("#step-step-3 textarea");
+    const original = await caption.inputValue();
+    await end.focus();
+    await page.keyboard.down("Enter");
+    await page.locator("#step-step-3 textarea:focus").waitFor();
+    await page.keyboard.down("Enter");
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    assert.equal(await caption.inputValue(), original);
+    assert.equal((await page.evaluate(async (id) =>
+      (await (await import("/storage/draft-store.js")).draftStore.get(id)).steps[2].instruction, id)), original);
+    await page.keyboard.press("Enter");
+    assert.notEqual(await caption.inputValue(), original, "a new key press can edit the caption normally");
+  });
+});
+
+test("short windows show the image, privacy guidance and both decisions before and after advancing", { timeout: 40_000 }, async () => {
+  await withLocalReader(15, async (page, id) => {
+    await prepareShortReview(page, id);
+    await page.locator('#step-step-1 canvas[data-preview-rendered=true]').waitFor();
+    const checkControls = async (width, height) => {
+      await page.setViewportSize({ width, height });
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      const missing = await page.evaluate(() => {
+        const issues = [];
+        for (const selector of ["#title", ".screenshot-canvas", ".image-edit-button", "[data-inspect-image]",
+          "[data-review-guidance]", "[data-confirm-image]", "[data-confirm-next]"]) {
+          const node = document.querySelector(selector);
+          const r = node.getBoundingClientRect();
+          if (node.disabled || r.width < 44 || (!node.hasAttribute("data-review-guidance") && r.height < 44) ||
+            ![r.top + 3, r.bottom - 3].every(y => node.contains(document.elementFromPoint(r.left + r.width / 2, y)))) {
+            issues.push(selector);
+          }
+        }
+        for (const selector of ["html", ".editor-header", ".layout", "#workSurface", ".screenshot-area", ".image-action-row", ".review-actions"]) {
+          const node = document.querySelector(selector);
+          if (node.scrollWidth > node.clientWidth + 1) issues.push(selector + " overflows");
+        }
+        return issues;
+      });
+      assert.deepEqual(missing, [], width + "×" + height);
+    };
+    assert.match(await page.locator("#quickCopy").textContent(), /要確認 15枚 → \d+枚/);
+    const sizes = [[320,480],[320,568],[360,640],[390,844],[440,320],[480,320],[640,360],[768,432],[769,432],[915,412],
+      [1024,540],[1366,330],[1366,768],[844,390]];
+    for (const size of sizes) {
+      await checkControls(...size);
+      if (size[0] === 320) assert.ok((await page.locator("#title").boundingBox()).width >= 290);
+    }
+    assert.equal(await page.getByRole("textbox", { name: "手順書のタイトル", exact: true }).count(), 1);
+    await page.locator(".title-entry").click({ position: { x: 12, y: 22 } });
+    assert.equal(await page.locator("#title:focus").count(), 1);
+    assert.ok((await page.locator(".zoom-controls > span").boundingBox()).width >= 44);
+    await page.locator("[data-confirm-next]").click();
+    await page.locator('#step-step-2 canvas[data-preview-rendered=true]').waitFor();
+    assert.equal(await page.locator(".screenshot-canvas:focus").count(), 1);
+    assert.equal(await page.locator("#reviewProgress").evaluate(node => node.value), 1);
+    await page.emulateMedia({ forcedColors: "active" });
+    for (const size of sizes) await checkControls(...size);
+    await page.setViewportSize({ width: 480, height: 320 });
+    const inspect = page.locator("[data-inspect-image]");
+    await inspect.focus();
+    await page.keyboard.down("Enter");
+    await page.locator("#dismissZoom:focus").waitFor();
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    assert.equal(await page.locator("#readerZoom[open]").count(), 1, "holding Enter keeps the zoom open");
+    await page.keyboard.down("Enter");
+    await page.locator("[data-inspect-image]:focus").waitFor();
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    assert.equal(await page.locator("#readerZoom[open]").count(), 0, "holding Enter on close does not reopen it");
+    for (const key of ["Tab", "Tab", "Enter", "Shift+Tab", "Enter"]) {
+      await page.keyboard.press(key);
+      assert.equal(await page.locator(".zoom-controls button:focus").evaluate(node => {
+        const r = node.getBoundingClientRect();
+        return [r.top + 2, r.bottom - 2].every(y => node.contains(document.elementFromPoint(r.x + 12, y)));
+      }), true, key + " keeps the zoom control visible");
+    }
+    assert.equal(await page.locator(".zoom-controls span").textContent(), "100%");
+  });
+});
+
 test("short step lists show the current row and keep the proposal, next review and history reachable", { timeout: 40_000 }, async () => {
   await withLocalReader(15, async (page, id) => {
-    await page.evaluate(async (id) => {
-      const { draftStore } = await import("/storage/draft-store.js");
-      const draft = await draftStore.get(id);
-      draft.steps.forEach((step, i) => {
-        step.kind = i % 2 ? "navigation" : "click";
-        step.instruction = i % 2 ? "次のページへ移動する" : "【一覧を絞り込んで予約内容を確認】をクリック";
-        step.at = 1000 + i * 400;
-        step.imageState = { status: "protected", version: 1 };
-        step.privacyReview = { reviewRequired: true };
-        const shot = draft.screenshots[i];
-        shot.masks = [];
-        shot.privacyReview = { reviewRequired: true };
-        if (!i) shot.annotations = [{ id: "target", type: "rectangle", x: .1, y: .2, width: .15, height: .1, color: "#E20000", strokeWidth: 3 }];
-      });
-      await draftStore.put(draft);
-    }, id);
-    await page.reload();
-    await page.locator("#quickCopy").waitFor();
+    await prepareShortReview(page, id);
     const hits = (node) => {
       const r = node.getBoundingClientRect();
       return r.height >= 44 && [r.top + 4, r.bottom - 4].every((y) =>
@@ -934,6 +1083,9 @@ test("review advances only after a confirmed image is saved and never approves t
     const advance = page.locator("[data-confirm-next]");
     await page.setViewportSize({ width: 1366, height: 330 });
     await page.locator('#step-step-1 canvas[data-preview-rendered="true"]').waitFor();
+    // Zoomed previews keep the full width so the user can pan the image.
+    await page.getByRole("button", { name: "表示を拡大", exact: true }).click();
+    await page.locator('.screenshot-preview[data-zoomed=true]').waitFor();
     await page.locator("#step-step-1 .image-file-actions summary").click();
     // The user has seen the image and scrolls down to its review controls.
     // Keep this one preview until the step or image changes.
@@ -1531,7 +1683,7 @@ test("preview practice follows the painted rectangles across sizes, keeps masks 
     await target.waitFor();
     assert.equal(await page.locator("#practiceProgress").evaluate(el => el.value), 1);
     assert.match(await target.getAttribute("aria-label"), /2.*2/, "switching to reading does not discard the first tap");
-    assert.equal(await page.locator("#readerNext").getAttribute("aria-label"), "結果を見る");
+    assert.equal(await page.locator("#readerNext").getAttribute("aria-label"), "飛ばして結果へ");
     await page.locator("#readerNext").click();
     await page.locator("#practiceDone").waitFor();
     assert.equal(await page.locator("#practiceDone > span").isVisible(), false);

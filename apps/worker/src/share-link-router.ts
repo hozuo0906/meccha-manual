@@ -219,6 +219,7 @@ button:disabled {opacity:.5;cursor:not-allowed}
 .reader-document-header:has(.reader-team-logo) .reader-print {grid-row:2}
 .reader-print-note,.reader-document-header .share-image-error {grid-column:1/-1;margin:0;font-size:13px;color:var(--muted)}
 .reader-document-header .share-image-error {color:#a5352d}
+.reader-find-image {grid-column:1/-1;justify-self:start;color:var(--teal)}
 .reader-navigation {
   position:sticky;top:var(--sticky-top);z-index:3;background:white;
   display:flex;gap:8px;align-items:center;padding:8px 0 12px;
@@ -374,7 +375,7 @@ button:disabled {opacity:.5;cursor:not-allowed}
 @media(prefers-reduced-motion:reduce) { .reader-meter::-webkit-progress-value {transition:none} }
 @media print {
   :root,body {background:white}
-  .share-brand,#share-message,#share-auth,.reader-toc,.reader-print,.reader-print-note,.reader-navigation,.reader-image-zoom,.reader-spots,.reader-image-dialog,.reader-access-retry,.share-image-empty {display:none!important}
+  .share-brand,#share-message,#share-auth,.reader-toc,.reader-print,.reader-print-note,.reader-find-image,.reader-navigation,.reader-image-zoom,.reader-spots,.reader-image-dialog,.reader-access-retry,.share-image-empty {display:none!important}
   .share-shell,.reader-document {margin:0;padding:0;max-width:none;background:white}
   .reader-document {border:0;border-top:4px solid var(--reader-accent,#08645f);border-radius:0;padding-top:12px;print-color-adjust:exact}
   .reader-layout,.reader-document-header {display:block}
@@ -448,8 +449,18 @@ const SHARE_JS = `(() => {
     content.dataset.printReady = String(!printButton.disabled);
     const note = content.querySelector('.reader-print-note');
     if (!note) return;
-    note.textContent = imageFailures ? '読み込めない画像があります。画像を確認してから印刷してください。'
-      : imagePending ? '印刷用の画像を読み込んでいます…' : '';
+    const actions = launch ? '練習と印刷' : '印刷';
+    const step = imageFailures && content.querySelector('.reader-image-frame img[data-failed="true"]')?.closest('.share-step');
+    const jump = content.querySelector('.reader-find-image');
+    jump.hidden = !step;
+    if (step) jump.textContent = '手順 ' + (Number(step.dataset.index) + 1) + ' の画像へ';
+    if (imageFailures) {
+      note.textContent = actions + 'は利用できません。' + (step
+        ? '手順 ' + (Number(step.dataset.index) + 1) + ' で「画像をもう一度読み込む」を押してください。'
+        : '元の共有リンクから開き直してください。');
+    } else {
+      note.textContent = imagePending ? actions + 'に使う画像を読み込んでいます…' : '';
+    }
     note.hidden = !printButton.disabled;
   }
   // All private assets use the same grant. A denied grant invalidates the entire
@@ -579,12 +590,14 @@ const SHARE_JS = `(() => {
         if (!checkAssetResponse(response, epoch)) return;
         const blob = await response.blob(); if (epoch !== renderEpoch) return;
         const url = URL.createObjectURL(blob); objectUrls.push(url); logo.src = url; await logo.decode(); if (epoch === renderEpoch) logo.hidden = false;
-      }).catch(() => { if (epoch !== renderEpoch) return; imageFailures++; const warning = document.createElement('p'); warning.className = 'share-image-error'; warning.textContent = 'チームのロゴを読み込めませんでした。手順書を開き直してください。'; documentHeader.append(warning); }).finally(() => { if (epoch === renderEpoch) { imagePending--; updatePrint(); } });
+      }).catch(() => { if (epoch !== renderEpoch) return; imageFailures++; const warning = document.createElement('p'); warning.className = 'share-image-error'; warning.textContent = 'チームのロゴを読み込めませんでした。'; documentHeader.append(warning); }).finally(() => { if (epoch === renderEpoch) { imagePending--; updatePrint(); } });
     }
     printButton = button('PDF / 印刷', 'reader-print'); printButton.disabled = true;
     printButton.addEventListener('click', () => { if (deadline <= Date.now()) { endAccess(true); return; } if (!content.hidden && !imagePending && !imageFailures) window.print(); });
     const actions = document.createElement('div'); actions.className = 'reader-actions'; actions.append(printButton);
-    const printNote = document.createElement('p'); printNote.className = 'reader-print-note'; printNote.setAttribute('role', 'status'); documentHeader.append(actions, printNote);
+    const printNote = document.createElement('p'); printNote.className = 'reader-print-note'; printNote.setAttribute('role', 'status'); const findImage = button('', 'reader-find-image');
+    findImage.hidden = true;
+    documentHeader.append(actions, printNote, findImage);
     if (data.description) { const description = document.createElement('p'); description.className = 'reader-description'; description.textContent = data.description; documentHeader.insertBefore(description, actions); }
     const dialog = document.createElement('dialog'); dialog.className = 'reader-image-dialog'; dialog.setAttribute('aria-labelledby', 'reader-zoom-title');
     const dialogTitle = document.createElement('h2'); dialogTitle.id = 'reader-zoom-title'; dialogTitle.textContent = '画像を拡大して確認';
@@ -705,6 +718,16 @@ const SHARE_JS = `(() => {
       }
       revealCurrentLink();
     };
+    findImage.addEventListener('click', () => {
+      if (epoch !== renderEpoch || content.hidden || dialog.open) return;
+      if (deadline <= Date.now()) { endAccess(true); return; }
+      const retry = documentBody.querySelector('.share-image-retry:not([hidden])');
+      if (!retry) return;
+      go(Number(retry.closest('.share-step').dataset.index));
+      retry.focus({ preventScroll: true });
+      retry.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+      targetY = scrollY;
+    });
     returnToStep.addEventListener('click', () => go(currentIndex, true));
     previous.addEventListener('click', () => {
       go(currentIndex - 1, currentIndex === 1);
@@ -754,12 +777,23 @@ const SHARE_JS = `(() => {
         zoom.addEventListener('click', () => openZoom(zoom, 'fit'));
         zoomForStep[index] = (trigger, active) => openZoom(trigger, 'context', spots?.forPractice(active));
         const load = async () => {
+          // Keep keyboard focus in this card while its retry button is hidden.
+          // A slow response must not pull the reader back from another step.
+          if (document.activeElement === retry) {
+            card.tabIndex = -1;
+            card.focus({ preventScroll: true });
+          }
           await loadImage(image, step.assetId, status, error, retry, zoom, step.annotations || []);
-          if (epoch !== renderEpoch || image.hidden || zoom.disabled || !step.annotations?.length) return;
+          if (epoch !== renderEpoch) return;
+          if (document.activeElement === card) (retry.hidden ? zoom : retry).focus();
+          if (image.hidden || zoom.disabled || !step.annotations?.length) return;
           const keepHeading = index < currentIndex && targetY !== null && Math.abs(scrollY - targetY) < 1;
           spots = addSpots(image, step.annotations, number, openZoom);
           if (spots && keepHeading) go(currentIndex);
         };
+        retry.addEventListener('keydown', event => {
+          if (event.repeat && event.key === 'Enter') event.preventDefault();
+        });
         retry.addEventListener('click', load);
         const imageState = document.createElement('div'); imageState.className = 'reader-image-state'; imageState.append(status, error, retry);
         card.append(imageState, frame, zoom); item.append(card); void load();

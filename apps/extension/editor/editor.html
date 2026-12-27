@@ -14,8 +14,10 @@
     <img class="brand-mark" src="../assets/meccha-manual-logo-mark.png" width="44" height="44" alt="めっちゃマニュアル">
     <div class="header-fields">
       <h1 id="editor-heading" class="sr-only" tabindex="-1">手順書を編集</h1>
-      <label class="sr-only" for="title">手順書のタイトル</label>
-      <input id="title" placeholder="手順書のタイトル" aria-description="64文字以内">
+      <label class="title-entry" for="title" data-icon="edit" title="タイトルを編集">
+        <span class="sr-only">手順書のタイトル</span>
+        <input id="title" placeholder="手順書のタイトル" aria-description="64文字以内">
+      </label>
       <div class="save-feedback">
         <span id="saveState" class="save-state" role="status" aria-live="polite" data-state="saved">端末に保存済み</span>
         <span id="cloudSaveState" aria-live="polite">クラウド未保存</span>

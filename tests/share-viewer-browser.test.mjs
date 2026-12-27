@@ -75,9 +75,9 @@ async function startViewerServer({ assetStatus = 200, assetStatuses = null, reso
   return { baseUrl: `http://127.0.0.1:${server.address().port}`, server, state };
 }
 
-async function launchPage() {
+async function launchPage({ hasTouch = false } = {}) {
   const channel = process.platform === "win32" ? "chrome" : "chromium";
-  const context = await chromium.launchPersistentContext("", { channel, headless: true, viewport: { width: 1280, height: 900 } });
+  const context = await chromium.launchPersistentContext("", { channel, headless: true, hasTouch, viewport: { width: 1280, height: 900 } });
   return { context, page: await context.newPage() };
 }
 
@@ -264,6 +264,7 @@ test("shared practice is optional, operates on painted pixels only and resets wi
     await next.click();
     assert.match(await exercise.innerText(), /本文のみで説明/);
     assert.equal(await exercise.locator(".practice-picture").isVisible(), false);
+    assert.equal(await next.innerText(), "結果を見る", "a text-only last step has no frame to skip");
     await next.click();
     assert.match(await exercise.innerText(), /まだ押していない/);
     assert.deepEqual(await exercise.evaluate(dialog => {
@@ -295,6 +296,49 @@ test("shared practice is optional, operates on painted pixels only and resets wi
     assert.match(await exercise.locator(".practice-count").innerText(), /0\s*\/\s*2/u);
   } finally { await context?.close(); server.closeAllConnections?.(); await new Promise((resolve) => server.close(resolve)); }
 });
+test("shared practice identifies the last skip until every frame in the last step is pressed", { timeout: 30_000 }, async () => {
+  const marks = [.05, .54].map((x, i) => ({
+    id: "mark-" + i, type: "rectangle", x, y: .3, width: .4, height: .1, color: "#a14eba", strokeWidth: 4
+  }));
+  const { baseUrl, server } = await startViewerServer({ multiImage: true, marks });
+  let context;
+  try {
+    const launched = await launchPage({ hasTouch: true }); context = launched.context; const page = launched.page;
+    await page.route(baseUrl + "/s/api/content", async route => {
+      const response = await route.fetch();
+      const payload = await response.json();
+      await route.fulfill({ response, json: { ...payload, steps: payload.steps.slice(0, 1) } });
+    });
+    await page.goto(`${baseUrl}/s/#token=${SHARE_TOKEN}`);
+    await page.locator("#share-passcode").fill("correct-passcode");
+    await page.locator("#share-submit").click();
+    await page.locator(".reader-practice").click();
+    const next = page.locator(".practice-next");
+    assert.equal(await next.innerText(), "飛ばして結果へ");
+    await page.locator(".reader-target").press("Enter");
+    for (const [width, height] of [[1366, 768], [844, 390], [480, 320], [390, 844], [320, 568]]) {
+      await page.setViewportSize({ width, height });
+      assert.equal(await next.innerText(), "飛ばして結果へ");
+      assert.ok(await next.evaluate(el => {
+        const r = el.getBoundingClientRect();
+        return r.width >= 44 && r.height >= 44 && r.right <= innerWidth && r.bottom <= innerHeight &&
+          el.parentElement.scrollWidth <= el.parentElement.clientWidth &&
+          el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+      }), "last skip remains accessible at " + width);
+    }
+    await next.tap();
+    assert.match(await page.locator(".practice-message").innerText(), /1 \/ 2/);
+    await page.locator(".practice-resume").press("Enter");
+    await page.locator(".practice-detail").tap();
+    assert.match(await page.locator(".practice-message").innerText(), /2 \/ 2/);
+    assert.ok(await page.locator(".practice-resume").isHidden());
+  } finally {
+    await context?.close();
+    server.closeAllConnections?.();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
 test("shared practice ignores a double tap on one detail and supports checking context during practice", { timeout: 25_000 }, async () => {
   const marks = [
     { id: "field", type: "rectangle", x: .05, y: .2, width: .14, height: .1, color: "#a14eba", strokeWidth: 4 },
@@ -603,6 +647,85 @@ test("share viewer keeps a failed image visible with a retry action when the app
   }
 });
 
+test("shared practice explains a pending image, the failing step and recovery without another grant", { timeout: 30_000 }, async () => {
+  const { baseUrl, server, state } = await startViewerServer({ multiImage: true });
+  const delayed = Promise.withResolvers();
+  let context;
+  try {
+    const launched = await launchPage(); context = launched.context; const page = launched.page;
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.route(baseUrl + "/s/api/assets/asset-2", async route => {
+      await delayed.promise;
+      await route.fulfill({ status: 503, json: { code: "ASSET_UNAVAILABLE" } });
+    }, { times: 1 });
+    await page.goto(`${baseUrl}/s/#token=${SHARE_TOKEN}`);
+    await page.locator("#share-passcode").fill("correct-passcode");
+    await page.locator("#share-submit").click();
+    const note = page.locator(".reader-print-note");
+    const launch = page.locator(".reader-practice");
+    await page.locator("#reader-step-1 img").waitFor();
+    assert.ok(await launch.isDisabled());
+    assert.match(await note.innerText(), /練習と印刷.*読み込んでいます/);
+    delayed.resolve();
+    const retry = page.locator("#reader-step-2 .share-image-retry");
+    await retry.waitFor();
+    assert.ok(await launch.isDisabled());
+    assert.ok(await page.locator(".reader-print").isDisabled());
+    assert.match(await note.innerText(), /練習と印刷.*手順 2 .*「画像をもう一度読み込む」/);
+    assert.ok(await note.evaluate(el => el.scrollWidth <= el.clientWidth));
+    const jump = page.getByRole("button", { name: "手順 2 の画像へ", exact: true });
+    assert.equal(await jump.count(), 1);
+    assert.ok((await jump.boundingBox()).height >= 44);
+    const attempts = state.assetAttempts;
+    await jump.press("Enter");
+    assert.equal(state.assetAttempts, attempts, "locating a missing picture must not fetch it");
+    assert.equal(await retry.evaluate(node => {
+      const r = node.getBoundingClientRect();
+      return node === document.activeElement && [r.top + 2, r.bottom - 2].every(y =>
+        node.contains(document.elementFromPoint(r.x + 10, y)));
+    }), true);
+    assert.equal(await page.locator("#reader-step-2[data-current=true]").count(), 1);
+    await retry.press("Enter");
+    await page.locator(".reader-practice:enabled").waitFor();
+    assert.ok(await jump.isHidden());
+    assert.equal(await page.locator("#reader-step-2 .reader-image-zoom:focus").count(), 1);
+    assert.ok(await page.locator(".reader-print").isEnabled());
+    assert.ok(await note.isHidden());
+    assert.equal(state.tokens.length, 1);
+    assert.deepEqual(state.assetGrants, [SHARE_GRANT, SHARE_GRANT]);
+  } finally {
+    delayed.resolve();
+    await context?.close();
+    server.closeAllConnections?.();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
+test("a missing share logo points to the original link without inventing a retryable step", { timeout: 30_000 }, async () => {
+  const { baseUrl, server } = await startViewerServer({ multiImage: true });
+  let context;
+  try {
+    const launched = await launchPage(); context = launched.context; const page = launched.page;
+    await page.route(baseUrl + "/s/api/logos/synthetic-logo", route => route.fulfill({ status: 404 }));
+    await page.goto(`${baseUrl}/s/#token=${SHARE_TOKEN}`);
+    await page.locator("#share-passcode").fill("correct-passcode");
+    await page.locator("#share-submit").click();
+    await page.locator(".reader-document-header .share-image-error").waitFor();
+    await page.locator("#reader-step-2 img").waitFor();
+    assert.ok(await page.locator(".reader-practice").isDisabled());
+    assert.ok(await page.locator(".reader-print").isDisabled());
+    assert.match(await page.locator(".reader-print-note").innerText(), /練習と印刷/);
+    assert.match(await page.locator(".reader-document-header").innerText(), /元の共有リンク/);
+    assert.doesNotMatch(await page.locator(".reader-print-note").innerText(), /画像をもう一度読み込む/);
+    assert.equal(await page.locator(".share-image-retry:visible").count(), 0);
+    assert.equal(await page.locator(".reader-find-image:visible").count(), 0);
+  } finally {
+    await context?.close();
+    server.closeAllConnections?.();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
 test("share viewer retries a failed image with the retained grant", { timeout: 30_000 }, async () => {
   const { baseUrl, server, state } = await startViewerServer({ assetStatuses: [500, 200] });
   let context;
@@ -617,6 +740,10 @@ test("share viewer retries a failed image with the retained grant", { timeout: 3
     await page.locator(".share-image-retry").waitFor();
     assert.equal(state.assetAttempts, 1);
     assert.equal(await page.locator(".reader-print").isDisabled(), true);
+    assert.equal(await page.locator(".reader-practice").count(), 0);
+    const warning = await page.locator(".reader-print-note").innerText();
+    assert.match(warning, /印刷.*手順 1 .*「画像をもう一度読み込む」/);
+    assert.doesNotMatch(warning, /練習/);
     await page.emulateMedia({media:"print"});
     assert.equal(await page.locator(".reader-layout").isHidden(), true, "画像の欠けた手順書は直接印刷でも出力しない");
     await page.emulateMedia({media:"screen"});

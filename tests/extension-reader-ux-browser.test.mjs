@@ -182,6 +182,9 @@ test("rehearsal distinguishes skipped frames, pressed steps and completion witho
     const next = page.locator("#readerNext");
     const target = page.locator(".reader-target");
     const progress = () => page.locator("#practiceProgress").evaluate(el => el.value);
+    const back = page.locator("#backToEdit");
+    assert.equal(await back.evaluate(el => getComputedStyle(el, "::after").content), '"編集へ"');
+    assert.equal(await toggle.innerText(), "閲覧に戻る");
     assert.match(await next.innerText(), /飛ばして次へ/);
     await next.tap();
     assert.equal(await next.innerText(), "次へ");
@@ -191,13 +194,26 @@ test("rehearsal distinguishes skipped frames, pressed steps and completion witho
     assert.equal(await page.locator("#readerPosition").innerText(), "手順 2 / 3");
     await next.click();
     await target.focus();
+    assert.equal(await next.innerText(), "飛ばして結果へ");
     await page.keyboard.down("Enter");
     await page.keyboard.down("Enter");
     await page.keyboard.up("Enter");
     assert.equal(await progress(), 1);
     assert.equal(await page.locator("#readerToc [data-practiced]").count(), 0);
-    assert.equal(await next.innerText(), "結果を見る");
-    await next.click();
+    assert.equal(await next.getAttribute("aria-label"), "飛ばして結果へ");
+    for (const [width, height] of [[320, 568], [390, 844], [480, 320], [844, 390], [1366, 768]]) {
+      await page.setViewportSize({ width, height });
+      await settle(page);
+      assert.equal(await next.innerText(), "飛ばして結果へ");
+      assert.ok(await next.evaluate(el => {
+        const r = el.getBoundingClientRect();
+        return r.width >= 44 && r.height >= 44 && r.right <= innerWidth && r.bottom <= innerHeight &&
+          el.parentElement.scrollWidth <= el.parentElement.clientWidth &&
+          el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+      }), "skip the last target without clipping the footer at " + width);
+    }
+    await page.setViewportSize({ width: 320, height: 680 });
+    await next.tap();
     assert.match(await page.locator("#practiceDone h3").innerText(), /3 か所/);
     await page.locator("#practiceResume").click();
     await page.emulateMedia({ forcedColors: "active", reducedMotion: "reduce" });
@@ -216,6 +232,11 @@ test("rehearsal distinguishes skipped frames, pressed steps and completion witho
     assert.equal(await progress(), 4);
     assert.equal(await page.locator("#practiceDone[data-complete]").isVisible(), true);
     assert.match(await page.locator("#practiceResult").innerText(), /実際の画面や手順書に変更はありません/);
+    await page.locator("#readerPicker").selectOption({ index: 1 });
+    await next.press("Enter");
+    await target.waitFor();
+    assert.equal(await next.innerText(), "結果を見る", "no pending target to skip on a completed step");
+    await next.press("Enter");
     await page.locator("#practiceReplay").click();
     assert.equal(await progress(), 0);
     assert.equal(await page.locator("#readerToc [data-practiced]").count(), 0);

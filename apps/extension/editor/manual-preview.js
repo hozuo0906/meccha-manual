@@ -108,8 +108,9 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
   const targetOrder = () => targets.length > 1 ? "（" + (targetIndex + 1) + " / " + targets.length + "）" : "";
   function showNextAction(last, pending) {
     const result = exercising && last;
-    next.lastChild.textContent = result ? "結果を見る" : pending ? "飛ばして次へ" : "次へ";
-    next.setAttribute("aria-label", result ? "結果を見る" : pending ? "飛ばして次へ" : "次の手順");
+    const label = pending ? (result ? "飛ばして結果へ" : "飛ばして次へ") : (result ? "結果を見る" : "次へ");
+    next.lastChild.textContent = label;
+    next.setAttribute("aria-label", pending || result ? label : "次の手順");
     next.toggleAttribute("data-skip", pending);
     if (pending) next.setAttribute("aria-description", "押していない枠は結果画面から練習できます。");
     else next.removeAttribute("aria-description");
