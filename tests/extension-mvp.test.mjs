@@ -7,6 +7,7 @@ import { nextRecoveryJournal } from "../apps/extension/background/recovery-journ
 import { recoverWindowSession } from "../apps/extension/background/session-recovery.js";
 import { isSensitiveInput, normalizeCaptureEvent, safeControlName, safeTargetLabel, selectionInstruction } from "../apps/extension/capture/privacy.js";
 import { addMask, addStep, deleteStep, moveStep, removeMask, updateStepInstruction } from "../apps/extension/editor/draft-model.js";
+import { proposeInstruction, proposedSteps, selectionField } from "../apps/extension/editor/step-cleanup.js";
 import { VIEWPORTS, targetOuterBounds } from "../apps/extension/responsive/viewports.js";
 import { applyResponsiveViewport, originalWindowSnapshot, restoreOriginalWindow } from "../apps/extension/responsive/window-lifecycle.js";
 
@@ -390,6 +391,66 @@ test("persisted instructions distinguish caption provenance from semantic fallba
   assert.match(source, /const semanticLabels = new Set\(/);
   assert.match(source, /semanticLabels\.has\(event\.label\)/);
   assert.match(source, /event\.labelSource === "caption"/);
+});
+
+test("recorded fallback actions use only known templates and retain the omitted direction in either style", () => {
+  const link = { kind: "click", instruction: "リンクを操作する", target: { value: "値は使わない" } };
+  assert.equal(proposeInstruction(link, { scroll: "下" }), "対象のリンクを開きます。\n見つからない場合は下にスクロールしてください。");
+  assert.equal(proposeInstruction(link, { scroll: "下", polite: false }), "リンクを操作する\n見つからない場合は下にスクロールする");
+  assert.equal(proposeInstruction(link, { scroll: "不明" }), "対象のリンクを開きます。");
+  for (const label of ["ボタン", "メニュー", "入力欄", "選択欄", "ファイル選択", "保護された入力欄", "操作対象"]) {
+    const step = { kind: "click", instruction: label + "を操作する" };
+    assert.match(proposeInstruction(step), /ます。$/u);
+    assert.equal(proposeInstruction(step, { polite: false }), step.instruction);
+  }
+  const click = { kind: "click", instruction: "【登録】をクリック" };
+  const navigation = { kind: "navigation", instruction: "次のページへ移動する" };
+  assert.equal(proposeInstruction(navigation, { previous: click }), "「登録」をクリックした後の画面を確認します。");
+  assert.equal(proposeInstruction(navigation), "切り替わった画面を確認します。");
+  assert.equal(proposeInstruction({ ...navigation, instruction: "「登録完了」を確認します。" }), undefined);
+  for (const instruction of ["リンクを操作する ", "独自リンクを操作する", "リンクを操作する\n追記", "【登録】をクリック\n社内用"]) {
+    assert.equal(proposeInstruction({ kind: "click", instruction }, { scroll: "下" }), undefined);
+  }
+});
+
+test("only author-supplied option names complete selection templates, even on an already shortened draft", () => {
+  const step = { kind: "input", instruction: selectionInstruction("state"), value: "推測しない", label: "推測しない" };
+  const note = "\n見つからない場合は右にスクロールしてください。";
+  const copy = { ...step, instruction: proposeInstruction(step, { scroll: "右" }) };
+  assert.equal(copy.instruction, "「状態」で項目を選びます。" + note);
+  assert.equal(selectionField(copy), "「状態」");
+  assert.equal(proposeInstruction(copy, { optionName: " 仮予約 ", scroll: "下" }), "「状態」で「仮予約」を選びます。" + note);
+  assert.equal(proposeInstruction(copy, { optionName: "　 " }), copy.instruction);
+  const generic = { ...step, instruction: "選択欄で該当する項目を選びます。\n見つからない場合は上にスクロールする" };
+  assert.equal(selectionField(generic), "選択欄");
+  assert.equal(proposeInstruction(generic, { optionName: "確定", polite: false }), "選択欄で「確定」を選ぶ\n見つからない場合は上にスクロールする");
+  for (const instruction of [
+    "「状態」で「確認中」を選びます。", "「独自」で項目を選びます。", "保護された入力欄に入力する",
+    step.instruction + "\n担当者へ連絡", copy.instruction + "\n補足", copy.instruction + " ", step.instruction + "\n"
+  ]) {
+    const custom = { ...step, instruction };
+    assert.equal(selectionField(custom), undefined);
+    assert.equal(proposeInstruction(custom, { optionName: "確定", scroll: "左" }), undefined);
+  }
+  assert.equal(selectionField({ ...step, kind: "click" }), undefined);
+});
+
+test("shortening keeps reviewed or edited scroll screens and scrolls before non-template instructions", () => {
+  const scroll = { id: "s", at: 10, kind: "scroll", instruction: "画面を下へスクロールする", screenshotId: "s1", imageState: { version: 1 } };
+  const link = { id: "l", at: 20, kind: "click", instruction: "リンクを操作する", screenshotId: "s2" };
+  const omitted = (next = link, screen = {}, status = "protected", prev = scroll) =>
+    [...proposedSteps([prev, next], (step) => step === prev ? screen : {}, (step) => step === prev ? status : "ready")];
+  assert.deepEqual(omitted(), ["s"]);
+  assert.deepEqual(omitted(link, {}, "ready"), []);
+  assert.deepEqual(omitted(link, {}, "protected", { ...scroll, imageState: { version: 2 } }), []);
+  for (const screen of [{ masks: [{}] }, { annotations: [{}] }, { privacyReview: { replacementCount: 1 } }, { privacyReview: { protectedRegionCount: 1 } }]) {
+    assert.deepEqual(omitted(link, screen), []);
+  }
+  assert.deepEqual(omitted({ ...link, instruction: "リンクを操作する\n担当者の追記" }), []);
+  assert.deepEqual(omitted({ ...link, kind: "input", instruction: "「独自の欄」で項目を選びます。" }), []);
+  assert.deepEqual(omitted({ ...link, kind: "input", instruction: "「状態」で項目を選びます。\n見つからない場合は上にスクロールしてください。" }), []);
+  assert.deepEqual(omitted({ ...link, kind: "input", instruction: selectionInstruction("status") }), ["s"]);
+  assert.deepEqual(proposedSteps([scroll], () => ({}), () => "protected"), new Set());
 });
 
 test("draft model can add, edit, delete, reorder steps and manage normalized masks", () => {

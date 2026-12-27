@@ -320,6 +320,16 @@ test("guided copy previews the shorter manual and only rewrites selected templat
       assert.equal(await entry.evaluate(hittable), true, size + " offers a shorter draft before image review");
       assert.match(await entry.textContent(), /元の9手順は残ります/);
       await entry.press("Enter");
+      if (width === 640) {
+        await page.evaluate(() => new Promise((resolve) => {
+          document.querySelector("#copyDialog").addEventListener("close", () => resolve(), { once: true });
+          document.querySelector("#cancelCopy").click();
+          document.querySelector("#quickCopyCompact").click();
+        }));
+        assert.equal(await page.locator("#copyChoices li").count(), 9);
+        assert.equal(await page.locator("#copyChoices li:visible").count(), 7);
+        assert.equal(await page.locator("#copyName:focus").count(), 1);
+      }
       await page.locator("#copyMore").waitFor();
       assert.equal(await page.locator("#copyCount").textContent(), "9件中7件を残す");
       assert.match(await page.locator("#copyHint").textContent(), /途中の画面1件とスクロール1件/);
@@ -481,7 +491,8 @@ test("guided copy uses only author-entered option names for known selection inst
     assert.equal(copy.steps[0].instruction, "「状態」で「仮予約」を選びます。\n見つからない場合は下にスクロールしてください。");
     assert.equal(copy.steps[1].instruction, "「ステータス」で「確定」を選びます。");
     assert.equal(copy.steps[7].instruction, "選択欄で「例<青>」を選びます。");
-    assert.deepEqual(copy.steps.slice(8).map((step) => step.instruction), original.steps.slice(10).map((step) => step.instruction));
+    assert.equal(copy.steps[8].instruction, "画面を上にスクロールします。", "keep the scroll step when the next instruction is not a recorder template");
+    assert.deepEqual(copy.steps.slice(9).map((step) => step.instruction), original.steps.slice(10).map((step) => step.instruction));
     assert.doesNotMatch(JSON.stringify(copy), /取り消す例|かりよやく/);
     await click("#closeCopy");
     await click("#quickCopyCompact");
