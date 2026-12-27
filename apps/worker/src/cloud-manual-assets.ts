@@ -104,8 +104,22 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
 .cloud-empty-library ol {display:grid;gap:8px;padding-left:24px;margin:0 0 22px}
 .cloud-empty-library li::marker {color:var(--manual-teal);font-weight:700}
 .cloud-empty-library p {margin:0 0 18px}
-.cloud-sample-actions {display:flex;align-items:center;gap:8px 24px;flex-wrap:wrap;margin-top:24px;padding-top:16px;border-top:1px solid var(--manual-line)}
-.cloud-sample-actions a {display:flex;align-items:center;min-height:44px;font-size:14px;font-weight:650}
+.cloud-empty-guide {display:grid;grid-template-columns:minmax(0,1fr) minmax(288px,38%);gap:32px;align-items:center}
+.cloud-empty-guide ol {list-style:none;counter-reset:guide;padding:0;gap:14px}
+.cloud-empty-guide li {display:grid;grid-template-columns:28px 1fr;gap:10px;counter-increment:guide}
+.cloud-empty-guide li::before {
+  content:counter(guide);display:grid;place-content:center;height:28px;border-radius:50%;
+  background:var(--manual-mint);color:var(--manual-teal);font-size:14px;font-weight:700;
+}
+.cloud-sample-actions {padding:20px;border-radius:12px;background:#f1f8fa;color:var(--manual-ink)}
+.cloud-sample-actions h3 {font-size:17px;margin:0 0 10px}
+.cloud-sample-actions p {margin:0;color:var(--manual-muted);font-size:14px;line-height:1.6}
+.cloud-sample-actions a {display:inline-flex;gap:6px;align-items:center;min-height:44px;font-size:14px;font-weight:650}
+.cloud-sample-actions .sample-import-help {margin:8px 0 10px;padding-top:14px;border-top:1px solid var(--manual-line)}
+.cloud-sample-actions button.manual-sample-import {max-width:100%;text-wrap:balance;justify-content:center;padding:8px 10px;text-align:center;background:#fff;border-color:var(--manual-teal)}
+@media(max-width:890px) {
+  .cloud-empty-guide {grid-template-columns:minmax(0,1fr);gap:24px}
+}
 .is-editing .manual-library {
   position:fixed;top:72px;left:16px;z-index:10;padding:16px;box-sizing:border-box;
   width:min(440px,calc(100vw - 32px));max-height:calc(100dvh - 88px);overflow:auto;overscroll-behavior:contain;
@@ -138,7 +152,13 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
   .cloud-list-button>.manual-icon {grid-row:1/3;grid-column:3}
   .cloud-empty-library {font-size:14px;padding:20px}
   .cloud-empty-library h3 {font-size:18px}
-  .cloud-sample-actions {gap:4px;margin-top:16px;padding-top:10px}
+  .cloud-empty-guide {gap:18px;padding:16px;line-height:1.7}
+  .cloud-empty-guide ol {gap:10px;margin-bottom:16px}
+  .cloud-empty-guide li {grid-template-columns:24px minmax(0,1fr);gap:8px}
+  .cloud-empty-guide li::before {height:24px;font-size:13px}
+  .cloud-sample-actions {padding:14px}
+  .cloud-sample-actions h3 {font-size:16px;margin-bottom:4px}
+  .cloud-sample-actions button.manual-sample-import {width:100%}
   .is-editing .manual-library {top:62px;left:8px;width:calc(100vw - 16px);padding:12px;max-height:calc(100dvh - 70px)}
 }
 @media(max-width:420px) {
@@ -281,11 +301,26 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
 .manual-context-tools .cloud-history button {padding:8px 4px;justify-content:center;gap:6px}
 .manual-context-tools .cloud-note {font-size:13px;line-height:1.65;margin:6px 8px 10px}
 .manual-context-tools>.cloud-note {margin:0 0 12px;padding:10px 12px;background:#eaf8fb;border-radius:8px;color:#254b56}
+.manual-context-tools button[data-manual-print]:has(.manual-print-state:not([hidden])) {
+  gap:6px;padding-inline:6px;color:var(--manual-ink);background:transparent;
+}
+.manual-print-state {padding:2px 6px;font-size:12px;white-space:nowrap;border-radius:5px;color:#774700;background:#fff3d9}
+.manual-context-tools [data-save-for-print],.manual-print-confirmed {width:100%;margin:0 0 8px}
+.manual-context-tools [data-save-for-print]:focus {outline:3px solid #1376c9;outline-offset:2px}
+.manual-print-confirmed {display:grid;place-items:center;min-height:44px;color:var(--manual-teal);font-size:14px;font-weight:650}
+.manual-context-tools [data-manual-print]:has(+ .manual-print-confirmed:not([hidden])) {
+  color:var(--manual-teal);background:var(--manual-mint);border-color:var(--manual-teal)
+}
+.manual-context-tools[data-panel-open=true]:has(.manual-print-confirmed:not([hidden])) {animation:none}
 .cloud-office-export {display:flex;flex-direction:column-reverse}
 .office-panel-result {display:none}
 .manual-context-tools[data-panel-open=true] .office-panel-result:not(:empty) {
   display:block;margin:8px 0 0;padding:8px 10px;font-size:13px;line-height:1.6;border-radius:8px;
   overflow-wrap:anywhere;background:#eaf8fb;color:#254b56
+}
+/* Keep save errors next to Save, so a second tap in the sheet cannot hit an Office action. */
+.manual-context-tools[data-panel-open=true] .office-panel-result[data-save-feedback]:not(:empty) {
+  order:1;margin:0 0 8px
 }
 .manual-context-tools .office-panel-result[data-kind=success]:not(:empty) {color:#086045;background:#e9f8f0}
 .manual-context-tools .office-panel-result[data-kind=error]:not(:empty),
@@ -397,7 +432,7 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
   .manual-mobile-actions button.secondary,.manual-mobile-actions button.primary {padding:8px 4px;gap:6px;font-size:14px}
   .manual-editor[data-read-only=true] .manual-mobile-actions {grid-template-columns:1fr 1fr}
   .manual-mobile-actions:has(.manual-mobile-output) {grid-template-columns:repeat(4,minmax(0,1fr))}
-  .manual-context-tools[data-output-only=true]>:not(.manual-tools-heading,[data-manual-print],.cloud-office-export) {display:none}
+  .manual-context-tools[data-output-only=true]>:not(.manual-tools-heading,[data-manual-print],[data-save-for-print],.manual-print-confirmed,.cloud-office-export) {display:none}
   .manual-context-tools[data-output-only=true] .cloud-note {font-size:14px}
   .manual-editor:has(.image-editor-dialog[open]) .manual-mobile-actions {display:none}
   .manual-share-drawer {padding:18px}
@@ -421,6 +456,8 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
   .manual-description summary span {display:none}
 }
 @media(max-width:365px) {
+  .cloud-sample-actions button.manual-sample-import {padding-inline:4px;line-break:strict}
+  .cloud-sample-actions button.manual-sample-import .manual-icon {display:none}
   .cloud-step-actions .manual-icon,.manual-mobile-actions .manual-icon {display:none}
   .manual-toolbar .manual-description {font-size:13px}
   .manual-description summary {min-width:44px;text-align:center;padding:0}
@@ -454,7 +491,7 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
 @keyframes manual-drawer {from{transform:translateX(18px);opacity:.85}}
 @media(forced-colors:active) {
   .manual-step-nav li button[aria-current=step],.cloud-list-button[aria-current=true] {border:2px solid Highlight;border-inline-start-width:5px}
-  .manual-step-nav [aria-current=step] .manual-step-number,.manual-list-current,.manual-toolbar .cloud-save-state {border:1px solid currentColor}
+  .manual-step-nav [aria-current=step] .manual-step-number,.manual-list-current,.manual-toolbar .cloud-save-state,.manual-print-state,.cloud-empty-guide li::before {border:1px solid currentColor}
   .manual-step-progress {forced-color-adjust:none;background:Canvas}
   .manual-step-progress>span {background:Highlight}
   :focus-visible {outline:3px solid Highlight}
@@ -684,18 +721,29 @@ export const CLOUD_MANUAL_JS = `(() => {
         empty.append(make("p", "一致する手順書がありません。検索する言葉を変えてください。"), clear);
         list.append(empty); return;
       }
-      const empty = make("section", "", "cloud-empty-library");
-      empty.append(make("h3", "最初の手順書をつくりましょう"));
+      const empty = make("section", "", "cloud-empty-library cloud-empty-guide");
+      const create = make("div");
+      create.append(make("h3", "最初の手順書をつくりましょう"));
       const guide = make("ol");
-      for (const text of ["手順を残したい画面をブラウザーで開きます。", "拡張機能の「めっちゃマニュアル」で記録を始め、いつも通りに操作します。", "記録を終了し、画像と説明を確認して「クラウドに保存」を選びます。"]) {
+      for (const text of ["記録したいページを開きます。", "拡張機能「めっちゃマニュアル」で記録を始め、いつも通りに操作します。", "記録を終了し、画像と説明を確認して「クラウドに保存」を選びます。"]) {
         guide.append(make("li", text));
       }
       const refresh = action("保存後に一覧を更新", "refresh", "primary");
       refresh.addEventListener("click", () => loadManuals());
+      create.append(guide, refresh);
+      const learn = make("section", "", "cloud-sample-actions");
+      const previewHint = make("p", "お試しの編集は保存されません。");
+      previewHint.id = "sample-preview-help";
       const sample = make("a", "サンプルを見る"); sample.href = "/manuals/sample";
-      const learn = make("div", "", "cloud-sample-actions"); learn.append(sample);
-      if (mode.canWrite) learn.append(sampleImportButton());
-      empty.append(guide, refresh, learn); list.append(empty); return;
+      sample.append(icon("right")); sample.setAttribute("aria-describedby", previewHint.id);
+      learn.append(make("h3", "備品貸出のサンプル"), previewHint, sample);
+      if (mode.canWrite) {
+        const importHint = make("p", "一覧に保存して編集を続けられます。", "sample-import-help");
+        importHint.id = "sample-import-help";
+        const take = sampleImportButton(); take.setAttribute("aria-describedby", importHint.id);
+        learn.append(importHint, take);
+      }
+      empty.append(create, learn); list.append(empty); return;
     }
     const currentId = root.classList.contains("is-editing") ? detailData?.manual?.id : selected?.id;
     for (const manual of visible) {
@@ -809,6 +857,18 @@ export const CLOUD_MANUAL_JS = `(() => {
     if (archive) archive.disabled = !canEdit || saveInFlight;
     for (const trigger of detail.querySelectorAll(".manual-share,.manual-mobile-actions .primary")) {
       trigger.disabled = !canEdit || !mode.canWrite || saveInFlight || Boolean(activeCloudImageEditor);
+    }
+    const saveForPrint = detail.querySelector("[data-save-for-print]");
+    if (saveForPrint) {
+      const print = detail.querySelector("[data-manual-print]");
+      const flag = print.querySelector(".manual-print-state");
+      flag.hidden = saveForPrint.hidden = !dirty;
+      saveForPrint.disabled = !canEdit || saveInFlight;
+      const label = saveInFlight ? "保存中" : "要保存";
+      if (flag.textContent !== label) flag.textContent = label;
+      if (dirty || saveInFlight) detail.querySelector(".manual-print-confirmed").hidden = true;
+      if (dirty) print.setAttribute("aria-description", "変更をクラウドに保存してから、PDF・印刷を開いてください。");
+      else print.removeAttribute("aria-description");
     }
     if (!saveState || !canEdit) return;
     const state = sampleDetail ? "sample" : saveInFlight ? "saving" : dirty ? "dirty" : "saved";
@@ -1104,7 +1164,7 @@ export const CLOUD_MANUAL_JS = `(() => {
     title.addEventListener("focus", () => { title.__before = title.value; });
     title.addEventListener("input", () => { if (!canEdit) return; if (title.__before !== undefined) { const current = editorState.title; editorState.title = title.__before; checkpointEditor(); editorState.title = current; title.__before = undefined; } editorState.title = title.value; markChanged(); });
     saveState = make("span", !canEdit ? "閲覧専用" : dirty ? "クラウドに未保存" : "クラウドに保存済み", "cloud-save-state"); saveState.dataset.state = dirty ? "dirty" : "saved"; saveState.setAttribute("role", "status"); saveState.setAttribute("aria-live", "polite");
-    const save = make("button", "変更を保存", "primary"); save.type = "button"; save.dataset.manualSave="true"; const requestSave = () => { if (!mode.canWrite) { setMessage("保存するにはアカウント登録／ログインが必要です。サンプルの編集内容は保存・引き継ぎされません。", "warning"); return; } saveManual(data.manual.id,save); }; save.addEventListener("click",requestSave); save.disabled = !canEdit || saveInFlight;
+    const save = make("button", "変更を保存", "primary"); save.type = "button"; save.dataset.manualSave="true"; const requestSave = () => { if (!mode.canWrite) { setMessage("保存するにはアカウント登録／ログインが必要です。サンプルの編集内容は保存・引き継ぎされません。", "warning"); return; } return saveManual(data.manual.id,save); }; save.addEventListener("click",requestSave); save.disabled = !canEdit || saveInFlight;
     const share = action("共有", "share", "secondary manual-share"); share.type = "button"; share.setAttribute("aria-expanded", String(shareOpen));
     if (sampleDetail) {
       saveState.textContent = "サンプル・保存されません";
@@ -1141,6 +1201,7 @@ export const CLOUD_MANUAL_JS = `(() => {
     const closePanels = () => {
       if (nav.dataset.panelOpen && stepSearch.value) { stepSearch.value = ""; filterSteps(); }
       officeResult.textContent = "";
+      printConfirmation.hidden = true;
       delete tools.dataset.outputOnly;
       for (const panel of [nav, tools]) delete panel.dataset.panelOpen;
       for (const section of [toolbar, nav, canvas, tools, mobileActions]) section.inert = false;
@@ -1228,17 +1289,39 @@ export const CLOUD_MANUAL_JS = `(() => {
     const imageButtons = make("div", "", "cloud-image-tools");
     const branding=action("チームの見た目","settings");branding.type="button";branding.addEventListener("click",()=>{closePanels();openBrandingSettings(branding);});
     const print = action("PDF・印刷プレビュー", "print"); print.dataset.manualPrint = "";
+    const printConfirmation = make("p", "✓ クラウドに保存しました", "manual-print-confirmed");
+    printConfirmation.hidden = true;
+    printConfirmation.setAttribute("aria-hidden", "true");
+    // Holding Enter through a focus change is not a new save or preview request.
+    tools.addEventListener("keydown", event => {
+      if (event.repeat && event.key === "Enter" && event.target.matches("[data-manual-print],[data-save-for-print],.manual-panel-close")) event.preventDefault();
+    });
     print.addEventListener("click", () => {
+      if (saveInFlight) return;
+      const pendingSave = tools.querySelector("[data-save-for-print]");
+      if (dirty && pendingSave && !pendingSave.hidden) {
+        // In the docked sidebar a new page banner would move the controls under the pointer.
+        if (panelTrigger && !message.matches(".error,.warning")) setMessage("変更を保存してから、PDF・印刷を開いてください。", "warning");
+        pendingSave.focus({ preventScroll: true });
+        pendingSave.scrollIntoView({ block: "nearest" });
+        return;
+      }
       const trigger = panelTrigger || print;
       closePanels(); openPrintPreview(trigger);
     });
     const office = make("section", "", "cloud-office-export");
-    if (canEdit && mode.canOutput) office.append(make("p", "PDF・印刷は保存後に使えます。Word・PowerPointは編集中の内容を書き出します。", "cloud-note"));
+    if (canEdit && mode.canOutput) office.append(make("p", "PDF・印刷は保存後に使えます。Word・PowerPointには未保存の変更も反映されます。", "cloud-note"));
     // Keep the output menu open for successive downloads. The existing
     // page-level live region remains the single spoken announcement.
     const officeResult = make("p", "", "office-panel-result");
     officeResult.setAttribute("aria-hidden", "true");
     office.prepend(officeResult);
+    const reflectOutput = (control, trigger) => {
+      if (!control.isConnected || panelTrigger !== trigger || !tools.dataset.panelOpen) return;
+      officeResult.toggleAttribute("data-save-feedback", control.hasAttribute("data-save-for-print"));
+      officeResult.dataset.kind = [...message.classList].find(name => name !== "cloud-message") || "";
+      officeResult.textContent = message.textContent;
+    };
     const officeActions = make("div", "", "cloud-office-export-actions");
     const wordExport = action("Wordで書き出す", "download");
     const powerpointExport = action("PowerPointで書き出す", "download");
@@ -1250,14 +1333,9 @@ export const CLOUD_MANUAL_JS = `(() => {
         const hadFocus = document.activeElement === control;
         const result = exportOffice(format, control);
         if (!trigger) { await result; return; }
-        const reflect = () => {
-          if (!control.isConnected || panelTrigger !== trigger || !tools.dataset.panelOpen) return;
-          officeResult.dataset.kind = [...message.classList].find(name => name !== "cloud-message") || "";
-          officeResult.textContent = message.textContent;
-        };
-        reflect();
+        reflectOutput(control, trigger);
         await result;
-        reflect();
+        reflectOutput(control, trigger);
         if (hadFocus && control.isConnected && panelTrigger === trigger && document.activeElement === document.body) {
           control.focus({ preventScroll: true });
         }
@@ -1270,6 +1348,39 @@ export const CLOUD_MANUAL_JS = `(() => {
     if (canEdit) tools.append(make("h2", "画像を調整"), imageButtons);
     if (canEdit && !sampleDetail) tools.append(historyHeading, history);
     tools.append(make("h2", "手順書の出力"), print, office);
+    if (canEdit && mode.canWrite && mode.canOutput) {
+      const flag = make("span", "", "manual-print-state"); flag.setAttribute("aria-hidden", "true");
+      print.append(flag);
+      const saveForPrint = make("button", "変更をクラウドに保存", "primary");
+      saveForPrint.type = "button"; saveForPrint.dataset.saveForPrint = "";
+      saveForPrint.setAttribute("aria-description", "保存後にPDF・印刷プレビューのボタンに戻ります。");
+      saveForPrint.addEventListener("click", async () => {
+        if (!dirty || save.disabled || saveForPrint.disabled || !saveForPrint.isConnected) return;
+        const trigger = panelTrigger, scrollTop = tools.scrollTop;
+        const result = requestSave();
+        if (trigger && saveInFlight) closeTools.focus({preventScroll:true});
+        officeResult.textContent = "";
+        const saved = await result;
+        if (trigger !== panelTrigger) return;
+        if (!saved) {
+          reflectOutput(saveForPrint, trigger);
+          if (trigger && saveForPrint.isConnected) officeResult.scrollIntoView({block:"nearest"});
+          return;
+        }
+        // The normal save rebuilds the editor. Offer PDF only after the server
+        // snapshot matches, and leave opening the preview to a separate action.
+        if (dirty || detail.inert || shareOpen || detailData?.manual?.id !== data.manual.id || detailData.permissions?.canEdit === false) return;
+        const target = detail.querySelector("[data-manual-print]");
+        const confirmation = detail.querySelector(".manual-print-confirmed");
+        if (!target || target.disabled || !confirmation) return;
+        if (innerWidth <= 1100) detail.querySelector(innerWidth <= 760 ? ".manual-mobile-output" : ".manual-tools-toggle")?.click();
+        // Keep Word and PowerPoint out of the previous save button's hit area.
+        confirmation.hidden = false;
+        target.closest(".manual-context-tools").scrollTop = scrollTop;
+        target.focus({preventScroll:true}); target.scrollIntoView({block:"nearest"});
+      });
+      print.after(printConfirmation, saveForPrint);
+    }
     if (canEdit) tools.append(make("h2", "管理"), branding);
     if (!sampleDetail) tools.append(reload);
     if (canEdit && mode.canWrite) {
@@ -1425,7 +1536,7 @@ export const CLOUD_MANUAL_JS = `(() => {
     const toolsTitle = make("strong", toolsLabel);
     toolsHeading.append(toolsTitle, closeTools);
     tools.prepend(toolsHeading);
-    const toolsToggle=make("button",sampleDetail?"操作案内":canEdit?"画像・編集":"出力","secondary manual-tools-toggle");toolsToggle.type="button";toolsToggle.addEventListener("click",()=>openPanel(tools,toolsToggle));toolbar.insertBefore(toolsToggle,save);
+    const toolsToggle=make("button",toolsLabel,"secondary manual-tools-toggle");toolsToggle.type="button";toolsToggle.addEventListener("click",()=>openPanel(tools,toolsToggle));toolbar.insertBefore(toolsToggle,save);
     const mobileActions=make("div","","manual-mobile-actions");const mobileSteps=action("手順","list"),mobileTools=action(sampleDetail?"操作案内":canEdit?"編集":"出力",canEdit?"edit":"download"),mobileShare=action("共有","share","primary");
     for(const control of [mobileSteps,mobileTools,mobileShare])control.type="button";
     mobileSteps.addEventListener("click",()=>openPanel(nav,mobileSteps));mobileTools.addEventListener("click",()=>openPanel(tools,mobileTools));
@@ -1579,6 +1690,7 @@ export const CLOUD_MANUAL_JS = `(() => {
           setMessage("保存結果と最新内容を確認できませんでした。入力内容を保持しています。", "warning");
         } else if (refreshed === true) {
           syncManualListTitle(manualId, snapshot.title.trim(), result?.updatedAt);
+          return Boolean(result?.updatedAt);
         }
       } else {
         const reconciled = await reconcileSavedDraft(manualId, snapshot);
@@ -1594,7 +1706,7 @@ export const CLOUD_MANUAL_JS = `(() => {
         clearProtectedEditor();
         setMessage("認証または権限を確認できません。画面を更新してください。", "error");
       } else {
-        setMessage(error.status === 409 ? "別の編集結果があります。入力内容を保持したまま、最新の内容を確認してください。" : error.message, "error");
+        setMessage(error.status === 409 ? "別の編集結果があります。入力内容はこのタブに残っています。別のタブで一覧から同じ手順書を開き、最新の内容と見比べてください。" : error.message, "error");
       }
     } finally {
       saveInFlight = false;

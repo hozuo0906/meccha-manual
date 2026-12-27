@@ -48,7 +48,7 @@ test("20-step cloud editing preserves step 17 through reorder, undo, save and ke
       await active().getByRole("textbox",{name:/の説明/}).fill("17番の説明を修正しました");
       await active().getByRole("button",{name:"上へ",exact:true}).click();assert.equal(await active().getAttribute("data-step-key"),"step-17");
       await active().getByRole("button",{name:"この手順を削除"}).click();assert.notEqual(await active().getAttribute("data-step-key"),"step-17");
-      if(width<=1100)await page.getByRole("button",{name:width<=760?"編集":"画像・編集",exact:true}).click();
+      if(width<=1100)await page.getByRole("button",{name:width<=760?"編集":"編集と出力",exact:true}).click();
       await page.getByRole("button",{name:"取り消す",exact:true}).click();assert.equal(await active().getAttribute("data-step-key"),"step-17");assert.equal(await page.locator(".manual-step-nav li").count(),20);
       await page.getByRole("button",{name:"変更を保存",exact:true}).click();await page.waitForFunction(()=>document.querySelector(".cloud-save-state")?.textContent==="クラウドに保存済み");
       assert.equal(await active().getAttribute("data-step-key"),"step-17");assert.equal(await active().getByRole("textbox",{name:/の説明/}).inputValue(),"17番の説明を修正しました");
@@ -587,15 +587,15 @@ test("manual library order, local step search and narrow panels retain unsaved w
     await button("出力").click();
     await page.setViewportSize({width:820,height:620});
     await page.locator(".manual-context-tools").waitFor({state:"hidden"});
-    assert.equal(await button("画像・編集").evaluate(node => node === document.activeElement),true);
+    assert.equal(await button("編集と出力").evaluate(node => node === document.activeElement),true);
     await page.setViewportSize({width:390,height:844});
     await button("出力").click();
     await button("PDF・印刷プレビュー").click();
     assert.match(await page.locator("#cloud-message").textContent(),/変更を保存してから/);
     assert.equal(await page.locator(".manual-print-preview").count(),0);
-    assert.equal(await button("出力").evaluate(node => node === document.activeElement),true);
+    assert.equal(await button("変更をクラウドに保存").evaluate(node => node === document.activeElement),true);
+    assert.equal(await page.locator(".manual-context-tools[data-output-only=true]").isVisible(), true);
     assert.equal(requests.length, requestCount, "検索と表示順の変更は読み込み済みの手順だけを使う");
-    await button("出力").click();
     await button("Wordで書き出す").click();
     await page.locator("#cloud-message").filter({hasText:"ログイン中のアカウントが変わったため"}).waitFor();
     assert.deepEqual(requests.slice(requestCount), ["GET /manuals"], "別の保存先では出力前の確認で停止する");
@@ -612,6 +612,194 @@ test("manual library order, local step search and narrow panels retain unsaved w
     assert.equal(await button("手順書をアーカイブ").count(), 0);
     assert.equal(await button("PowerPointで書き出す").isDisabled(), true);
     assert.equal(requests.slice(requestCount).some(url => url.includes("/api/") || url.includes("/assets/editor-tools.js")), false);
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});
+
+test("saving for PDF is explicit, returns to the confirmed manual and never starts output", {timeout:90_000}, async () => {
+  const origin = "https://manual.test", workspaceId = "office-preview";
+  const list = "/api/workspaces/" + workspaceId + "/manuals", path = list + "/guide";
+  const manual = {id:"guide", title:"備品の貸出を申請する", workspaceId, currentDraftRevisionId:"revision"};
+  const draft = {id:"revision", title:manual.title, description:"", updatedAt:"v1", contentVersion:"a".repeat(32), state:"draft"};
+  const steps = [1,2].map(position => ({id:"step-" + position, position, title:"確認 " + position, instruction:"確認します。", type:"action"}));
+  const browser = await chromium.launch({channel:"chromium",headless:true});
+  try {
+    const page = await browser.newPage({locale:"ja-JP", reducedMotion:"reduce"});
+    page.setDefaultTimeout(7000);
+    const errors = [], writes = [];
+    let canEdit = true, failure = 0, hold = null, wrongVersion = false;
+    page.on("pageerror", error => errors.push(error.message));
+    page.on("download", () => errors.push("unexpected download"));
+    await page.addInitScript(() => { window.prints = 0; window.print = () => window.prints++; });
+    await page.route("**/*", async route => {
+      const request = route.request(), url = new URL(request.url());
+      if (url.origin !== origin) { errors.push("unexpected origin"); return route.abort(); }
+      if (request.method() !== "GET") {
+        if (request.method() !== "PATCH" || url.pathname !== path + "/draft") {
+          errors.push("unexpected write"); return route.abort();
+        }
+        const body = request.postDataJSON();
+        writes.push(body);
+        if (hold) { hold.reached.resolve(); await hold.release.promise; }
+        if (failure) return route.fulfill({status:failure, json:{}});
+        steps[1].instruction = body.steps[1].instruction;
+        draft.updatedAt = "v" + (writes.length + 1);
+        return route.fulfill({json:{updatedAt:draft.updatedAt}});
+      }
+      if (url.pathname === "/manuals") return route.fulfill({contentType:"text/html",body:renderCloudManualsPage({workspaceId})});
+      if (url.pathname === "/assets/cloud-manual.css") return route.fulfill({contentType:"text/css",body:CLOUD_MANUAL_CSS});
+      if (url.pathname === "/assets/cloud-manual.js") return route.fulfill({contentType:"application/javascript",body:CLOUD_MANUAL_JS});
+      if (url.pathname === "/assets/editor-tools.js") return route.fulfill({contentType:"application/javascript",body:EDITOR_TOOLS_JS});
+      if (url.pathname === list) return route.fulfill({json:{manuals:[manual]}});
+      if (url.pathname === path) return route.fulfill({json:{manual, draft:wrongVersion ? {...draft, updatedAt:"another-version"} : draft, steps, permissions:{canEdit}}});
+      if (url.pathname === path + "/share-links") return route.fulfill({json:{share:null}});
+      return route.fulfill({status:404,body:""});
+    });
+    const button = name => page.getByRole("button", {name, exact:true});
+    const print = button("PDF・印刷プレビュー"), save = button("変更をクラウドに保存");
+    const instruction = page.getByLabel("手順 2の説明", {exact:true});
+    const focused = item => item.evaluate(node => node === document.activeElement);
+    const status = page.locator(".cloud-save-state");
+    const openOutput = async width => {
+      if (width <= 1100) await button(width <= 760 || !canEdit ? "出力" : "編集と出力").click();
+    };
+    await page.setViewportSize({width:1366,height:760});
+    await page.goto(origin + "/manuals");
+    await button(manual.title).click();
+    await button("次の手順").click();
+    assert.equal(await page.locator("[data-save-for-print]").isVisible(), false);
+    for (const [width,height] of [[1366,760],[1024,768],[761,560],[844,390],[390,844],[320,568],[683,450]]) {
+      const count = writes.length, version = draft.updatedAt;
+      await page.setViewportSize({width,height});
+      await page.emulateMedia({forcedColors:width === 320 ? "active" : "none"});
+      await instruction.fill("変更した内容 " + width);
+      await openOutput(width);
+      assert.match(await print.innerText(), /要保存/);
+      assert.match(await print.getAttribute("aria-description"), /変更をクラウドに保存/);
+      assert.equal(await save.isVisible(), true);
+      assert.ok(await save.evaluate(node => {
+        const rect = node.getBoundingClientRect();
+        return rect.height >= 44 && rect.width >= 44 && node.scrollWidth <= node.clientWidth + 1;
+      }));
+      assert.equal(writes.length, count, "opening output is not a save request");
+      await print.focus();
+      await page.keyboard.down("Enter");
+      await page.keyboard.down("Enter");
+      await page.keyboard.up("Enter");
+      assert.equal(await focused(save), true, "an unsaved PDF action focuses the explicit save at " + width);
+      assert.ok(await save.evaluate(node => {
+        const r = node.getBoundingClientRect();
+        return node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+      }), "save is reachable without a second trip through the output panel at " + width);
+      assert.equal(writes.length, count, "a held Enter on PDF must not save changes");
+      assert.equal(await page.locator(".manual-print-preview").count(), 0);
+      if (width === 390) {
+        failure = 409;
+        const failedSaveBox = await save.boundingBox();
+        await save.click();
+        const conflict = page.locator(".office-panel-result").filter({hasText:"別の編集結果"});
+        await conflict.waitFor();
+        assert.match(await conflict.innerText(), /このタブ.*別のタブ.*同じ手順書/);
+        assert.equal(await page.locator("#cloud-message").textContent(), await conflict.textContent());
+        assert.ok(await conflict.evaluate((node, box) => [0.25, 0.75].every(offset =>
+          node.contains(document.elementFromPoint(box.x + box.width * offset, box.y + box.height / 2))), failedSaveBox),
+        "conflict guidance occupies the old save target instead of putting an Office export under a second tap");
+        await print.click();
+        assert.equal(await focused(save), true);
+        assert.equal(await conflict.isVisible(), true);
+        assert.equal(await page.locator("#cloud-message").textContent(), await conflict.textContent());
+        assert.equal(writes.length, count + 1, "a conflict cannot trigger a second write through the PDF action");
+        assert.equal(writes.at(-1).expectedUpdatedAt, version, "keep the original concurrency check");
+        assert.equal(await status.getAttribute("data-state"), "dirty");
+        assert.equal(await page.locator(".cloud-step textarea").inputValue(), "変更した内容 390");
+        assert.equal(await save.isEnabled(), true);
+        assert.equal(await page.locator(".manual-print-preview").count(), 0);
+        failure = 0;
+      }
+      await save.scrollIntoViewIfNeeded();
+      const saveBox = await save.boundingBox();
+      hold = {reached:Promise.withResolvers(), release:Promise.withResolvers()};
+      try {
+        const before = writes.length;
+        await save.press("Enter");
+        await hold.reached.promise;
+        assert.equal(await status.getAttribute("data-state"), "saving");
+        assert.equal(await save.isDisabled(), true);
+        if (width === 390) {
+          await print.click();
+          assert.equal(await save.isVisible(), true, "PDF does not dismiss output during an explicit save");
+          assert.equal(await page.locator(".manual-print-preview").count(), 0);
+        }
+        await save.dispatchEvent("click");
+        assert.equal(writes.length, before + 1);
+        assert.equal(writes.at(-1).expectedUpdatedAt, version);
+        assert.equal(writes.at(-1).steps[1].instruction, "変更した内容 " + width);
+      } finally { hold.release.resolve(); hold = null; }
+      await page.locator('.cloud-save-state[data-state=saved]').waitFor();
+      assert.equal(writes.length, count + (width === 390 ? 2 : 1));
+      assert.equal(await focused(print), true, "successful save returns to the PDF action at " + width);
+      assert.equal(await print.evaluate(node => {
+        const rect = node.getBoundingClientRect();
+        return node.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+      }), true, "the focused PDF button is not obscured by the sticky toolbar");
+      assert.doesNotMatch(await print.innerText(), /要保存/);
+      assert.equal(await save.count(), 0);
+      const confirmed = page.locator(".manual-print-confirmed");
+      assert.equal(await confirmed.isVisible(), true);
+      if (width >= 1024) assert.equal(await confirmed.evaluate((node, box) =>
+        node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)), saveBox),
+      true, "a second click at the same position does not trigger an Office download");
+      assert.equal(await page.locator(".cloud-step").getAttribute("data-step-key"), "step-2");
+      assert.equal(await page.locator(".manual-print-preview").count(), 0);
+      assert.equal(await page.evaluate(() => window.prints), 0);
+      if (width === 683) {
+        await print.press("Enter");
+        await page.locator('.manual-print-preview[data-print-ready="true"]').waitFor();
+        assert.match(await page.locator(".manual-print-document").innerText(), /変更した内容 683/);
+        assert.equal(await page.evaluate(() => window.prints), 0);
+        await page.keyboard.press("Escape");
+      } else if (width <= 1100) await page.keyboard.press("Escape");
+    }
+    await page.setViewportSize({width:390,height:844});
+    await instruction.fill("閉じてからも手順を維持");
+    await openOutput(390);
+    hold = {reached:Promise.withResolvers(), release:Promise.withResolvers()};
+    try {
+      await save.click();
+      await hold.reached.promise;
+      await page.keyboard.press("Escape");
+      await page.locator(".manual-context-tools").waitFor({state:"hidden"});
+    } finally { hold.release.resolve(); hold = null; }
+    await page.locator('.cloud-save-state[data-state=saved]').waitFor();
+    assert.equal(await page.locator(".manual-context-tools").isVisible(), false, "no late reopen after dismissal");
+    assert.equal(await instruction.inputValue(), "閉じてからも手順を維持");
+    await instruction.fill("保存した版が確認できない場合も残す");
+    await openOutput(390);
+    wrongVersion = true;
+    await save.click();
+    const unconfirmed = page.locator(".office-panel-result").filter({hasText:"保存結果と最新内容を確認できません"});
+    await unconfirmed.waitFor();
+    const attempts = writes.length;
+    await print.click();
+    assert.equal(await focused(save), true);
+    assert.equal(await page.locator("#cloud-message").textContent(), await unconfirmed.textContent());
+    assert.equal(writes.length, attempts, "PDF does not retry an unconfirmed save");
+    assert.equal(await status.getAttribute("data-state"), "dirty");
+    assert.equal(await page.locator(".manual-print-confirmed").isVisible(), false);
+    assert.equal(await page.locator(".cloud-step textarea").inputValue(), "保存した版が確認できない場合も残す");
+    assert.equal(await page.locator(".manual-print-preview").count(), 0);
+    wrongVersion = false;
+    failure = 403;
+    await save.click();
+    await page.locator("#cloud-message").filter({hasText:"認証または権限を確認できません"}).waitFor();
+    assert.equal(await page.locator(".manual-editor,.manual-print-preview").count(), 0);
+    failure = 0;
+    canEdit = false;
+    await page.reload();
+    await button(manual.title).click();
+    await openOutput(390);
+    assert.equal(await print.isEnabled(), true);
+    assert.equal(await page.locator("[data-save-for-print]").count(), 0);
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 });

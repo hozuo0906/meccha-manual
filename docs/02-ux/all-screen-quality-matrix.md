@@ -6,16 +6,16 @@ Status: Accepted
 
 | 画面 | 失敗・復帰を含む確認 | 対応試験 |
 |---|---|---|
-| 記録と下書き | 0件、4件以上、変換途中、検索0件、過去手順を読んでいる間の新着、画像読込失敗の保持 | extension-sidepanel-browser、extension-recording-quality-browser |
-| 拡張編集 | 全角入力、複数語、空の検索結果、200手順、画像変更直後の文と順序、キーボードの戻り先、動き軽減・強制配色 | extension-editor-browser |
-| Web 一覧・編集 | 更新順とタイトル順、絞り込み、手順切替、未保存の入力、狭い幅の操作、読み取り専用とサンプルの出力制限 | cloud-manual-uiux-browser、sample-manual-import-browser、manual-sample-browser |
-| 読者 | 同一手順の複数の枠、長い説明、未完了の再開、回転と拡大、共有の拒否 | extension-reader-ux-browser、share-viewer-browser |
+| 記録と下書き | 0件、4件以上、変換途中、検索0件、過去手順を読んでいる間の新着、画像読込失敗の保持、終了時の下書き ID 照合、別の下書きの開き直しと消失 | extension-sidepanel-browser、extension-recording-quality-browser、extension-release-blockers |
+| 拡張編集 | 全角入力、複数語、空の検索結果、200手順、画像変更直後の文と順序、高さの低い画面での画像と確認欄、二重押下とキー長押し、拡大の戻り先、動き軽減・強制配色 | extension-editor-browser |
+| Web 一覧・編集 | 更新順とタイトル順、絞り込み、手順切替、未保存の入力、未保存から PDF への復帰、競合と失敗、狭い幅の操作、読み取り専用とサンプルの出力制限 | cloud-manual-uiux-browser、sample-manual-import-browser、manual-sample-browser |
+| 読者 | 同一手順の複数の枠、長い説明、最後の未操作表示、再開、回転と拡大、失敗した画像への移動と再読込、共有の拒否 | extension-reader-ux-browser、share-viewer-browser |
 
 [実施範囲と未確認事項](../09-delivery/business-editing-2026-12-27.md)。合成データの結果と、実利用者・実端末での受入を分ける。
 
 ## 段階D: 登録後サンプル投入の追加証跡
 
-DEC-115のcloud一覧0件／常設panel、編集詳細と「サンプル」badge、通常アーカイブを対象にする。`tests/sample-manual-import-browser.test.mjs`で1366×900／1024×900／390×900を確認し、本文なし明示POST、二重送信拒否、失敗後再試行、未保存変更保持（POST・一覧／詳細／共有情報GET待機中、focus・元選択を含む）、アーカイブ取消と再投入、横overflowなし、pageerrorなしを検証する。編集toolsのtoggleはcloudの幅分岐（760px以下「編集」、1100px以下「画像・編集」）を使う。閲覧専用サンプルの「操作案内」と区別する。`tests/sample-manual-import-ui.test.mjs`で遅延中の遷移・認証失敗・再読込失敗も確認する。実ユーザー／remote環境・人のscreen reader検証は別ゲート。
+DEC-115のcloud一覧0件／常設panel、編集詳細と「サンプル」badge、通常アーカイブを対象にする。`tests/sample-manual-import-browser.test.mjs`で1366×900／1024×900／390×900を確認し、本文なし明示POST、二重送信拒否、失敗後再試行、未保存変更保持（POST・一覧／詳細／共有情報GET待機中、focus・元選択を含む）、アーカイブ取消と再投入、横overflowなし、pageerrorなしを検証する。編集toolsのtoggleはcloudの幅分岐（760px以下「編集」、761～1100px「編集と出力」）を使う。閲覧専用サンプルの「操作案内」と区別する。`tests/sample-manual-import-ui.test.mjs`で遅延中の遷移・認証失敗・再読込失敗も確認する。実ユーザー／remote環境・人のscreen reader検証は別ゲート。
 
 Date: 2026-11-08
 

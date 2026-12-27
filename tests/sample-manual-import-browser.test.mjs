@@ -65,6 +65,14 @@ test("explicit sample import opens editable fixture, prevents double submit, ret
       await page.getByRole("link", { name: "サンプルを見る", exact: true }).waitFor();
       assert.equal(posts, 0, "loading and empty state never import automatically");
       assert.equal(await page.getByRole("button", { name: label, exact: true }).count(), 2, "empty state and permanent panel both offer the explicit action");
+      for (const region of ["[data-sample-import-entry]", ".cloud-empty-library"]) {
+        const entry = page.locator(region).getByRole("button", { name: label, exact: true });
+        assert.equal(await entry.isVisible(), true);
+        assert.ok(await entry.evaluate(node => {
+          const box = node.getBoundingClientRect();
+          return box.width >= 44 && box.height >= 44 && box.right <= innerWidth && node.scrollWidth <= node.clientWidth + 1;
+        }));
+      }
       fail = true;
       await page.getByRole("button", { name: label, exact: true }).last().click();
       await page.locator("#cloud-message").filter({ hasText: "同じボタンから再試行してください" }).waitFor();
@@ -110,7 +118,7 @@ test("explicit sample import opens editable fixture, prevents double submit, ret
       await page.locator("#cloud-message").filter({ hasText: "編集中の変更や処理を完了" }).waitFor();
       assert.equal(posts, 4, "unsaved edits block another import before API calls");
       const showTools = async () => {
-        if (width <= 1100 && !await page.locator(".manual-context-tools[data-panel-open=true]").count()) await page.getByRole("button", { name: width <= 760 ? "編集" : "画像・編集", exact: true }).filter({ visible: true }).click();
+        if (width <= 1100 && !await page.locator(".manual-context-tools[data-panel-open=true]").count()) await page.getByRole("button", { name: width <= 760 ? "編集" : "編集と出力", exact: true }).filter({ visible: true }).click();
       };
       await showTools();
       page.once("dialog", dialog => dialog.accept());

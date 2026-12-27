@@ -45,7 +45,7 @@ test('shared cloud image tools preserve rectangles, safe uploads, branding and p
       const page=await browser.newPage({viewport:{width,height},locale:'ja-JP'});const errors=[];page.on('pageerror',e=>errors.push(e.message));await page.addInitScript(()=>{window.__cspViolations=[];addEventListener('securitypolicyviolation',event=>window.__cspViolations.push(event.violatedDirective+':'+event.blockedURI));});
       await page.goto(origin+'/manuals');await page.getByRole('button',{name:'顧客情報を更新する',exact:true}).waitFor();await page.screenshot({path:'.artifacts/uiux-20261001/screens/list-'+width+'.png',fullPage:true});await page.getByRole('button',{name:'顧客情報を更新する',exact:true}).click();
       if(width<=760)await page.locator('.manual-mobile-actions').getByRole('button',{name:'手順',exact:true}).click();await page.locator('.manual-step-nav [data-step-key="step-17"]').click();
-      const openTools=async()=>{if(width<=1100)await page.getByRole('button',{name:width<=760?'編集':'画像・編集',exact:true}).click();};
+      const openTools=async()=>{if(width<=1100)await page.getByRole('button',{name:width<=760?'編集':'編集と出力',exact:true}).click();};
       await openTools();
       await page.getByRole('button',{name:'黒塗り',exact:true}).click();
       const directMask=page.locator('#imageEditorDialog [data-editor-tool="mask"]');
