@@ -27,7 +27,8 @@ function fixture(pathname) {
     input{display:block;width:420px;height:42px;margin-top:8px;font:20px Arial;color:#172b4d;-webkit-text-fill-color:rgb(208,0,127);background:#fff}
     .marker{position:fixed;width:54px;height:54px}.one{left:0;top:0;background:rgb(220,30,60)}.two{right:0;top:0;background:rgb(230,190,20)}.three{left:0;bottom:0;background:rgb(20,180,170)}.four{right:0;bottom:0;background:rgb(30,90,220)}
   </style><div class="marker one"></div><div class="marker two"></div><div class="marker three"></div><div class="marker four"></div>
-  <main><h1>合成の操作画面</h1><label for="secret">入力欄</label><input id="secret" value="Synthetic Input Value"><button id="record">記録 ${pathname === "/next" ? "次" : "前"}</button></main>`;
+  <main><h1>合成の操作画面</h1><label for="secret">入力欄</label><input id="secret" value="Synthetic Input Value"><button id="record">記録 ${pathname === "/next" ? "次" : "前"}</button>
+  <select id="category"><option>未選択</option><option value="private-choice">Synthetic Selected Value</option></select></main>`;
 }
 
 async function liveSession(worker) {
@@ -128,6 +129,23 @@ test("native recording keeps raw pixels, excludes input values, rejects inactive
   await until(() => liveSession(worker), (value) => value?.events.some((event) => event.kind === "input"), "input event was not recorded");
   const inputState = await liveSession(worker);
   assert.doesNotMatch(JSON.stringify(inputState.events), /Synthetic Input Value/, "input values must never enter recorded events");
+  const choice = page.locator("#category");
+  const expected = await choice.evaluate((node) => {
+    const r = node.getBoundingClientRect();
+    return [r.left / innerWidth, r.top / innerHeight, r.width / innerWidth, r.height / innerHeight];
+  });
+  await choice.press("ArrowDown");
+  const selectionState = await until(() => liveSession(worker), (value) => {
+    const event = value?.events.find((entry) => entry.kind === "input" && entry.label === "選択欄");
+    return event && value.stepImageRefs.some((entry) => entry.eventId === event.eventId && TERMINAL.has(entry.status));
+  }, "selection did not settle");
+  const choices = selectionState.events.filter((event) => event.label === "選択欄");
+  assert.equal(choices.length, 1);
+  assert.doesNotMatch(JSON.stringify(selectionState), /Synthetic Selected Value|private-choice/);
+  const selectedImage = (await liveImages(worker, session.id)).find((entry) => entry.eventId === choices[0].eventId);
+  assert.equal(selectedImage.status, "protected");
+  const [box] = selectedImage.annotations;
+  assert.deepEqual([box.x, box.y, box.width, box.height], expected, "the recorder marks the field without collecting the selected option");
 
   // The VM recovery suite exercises runtime.reload and session restoration;
   // this browser sequence keeps the native pixels path focused on tab and
@@ -142,12 +160,19 @@ test("native recording keeps raw pixels, excludes input values, rejects inactive
   assert.equal(afterReject.stepImageRefs.find((entry) => entry.eventId === "inactive-target:1")?.reason, "tab_not_visible");
   await page.bringToFront();
   await page.goto(`${base}/next`);
-  await until(() => liveSession(worker), (value) => value?.phase === "recording", "recording did not recover after navigation");
+  const afterNavigation = await until(() => liveSession(worker), (value) => {
+    const navigation = value?.events.find((event) => event.kind === "navigation");
+    return value?.phase === "recording" && navigation && value.stepImageRefs.some((ref) => ref.eventId === navigation.eventId && TERMINAL.has(ref.status));
+  }, "recording did not recover after navigation");
+  const baseline = new Set(afterNavigation.events.map((event) => event.eventId));
 
   for (let index = 0; index < OPERATIONS; index += 1) {
     await delay(650);
     await page.locator("#record").click();
-    await until(() => liveSession(worker), (value) => value?.events.some((event) => event.kind === "click" && event.at >= 0) && value.stepImageRefs.filter((entry) => TERMINAL.has(entry.status)).length >= index + 2, `operation ${index + 1} did not settle`, 20_000);
+    await until(() => liveSession(worker), (value) => {
+      const event = value?.events.filter((entry) => entry.kind === "click" && !baseline.has(entry.eventId))[index];
+      return event && value.stepImageRefs.some((entry) => entry.eventId === event.eventId && TERMINAL.has(entry.status));
+    }, `operation ${index + 1} did not settle`, 20_000);
   }
   const final = await liveSession(worker);
   assert.equal(final.phase, "recording");
@@ -180,6 +205,8 @@ test("native recording keeps raw pixels, excludes input values, rejects inactive
   assert.ok(finished.value.reviewImageCount >= OPERATIONS, "finish must retain protected image review count");
   const draft = await savedDraft(worker, finished.value.draftId);
   assert.ok(draft, "finish must persist a local draft");
+  assert.equal(draft.steps.filter((step) => step.instruction === "選択欄から項目を選ぶ").length, 1);
+  assert.doesNotMatch(JSON.stringify(draft.steps), /Synthetic Selected Value|private-choice|recorderDocumentId|frameToken/);
   const persistedProtected = draft.steps.filter((step) => step.imageState?.status === "protected");
   assert.ok(persistedProtected.length >= OPERATIONS, "finished draft must retain protected image states");
   assert.ok(persistedProtected.every((step) => step.privacyReview?.reviewRequired === true && step.privacyReview.reasonCodes?.includes("manual_image_review")), "finished draft must retain explicit manual image review metadata");

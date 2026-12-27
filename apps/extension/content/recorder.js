@@ -245,19 +245,19 @@
     };
   };
   const captureEvent = (kind, target, extra = {}) => ({ kind, target: describe(target), at: Date.now(), ...(kind === "click" ? { clickTarget: clickTargetRect(target) } : {}), ...extra });
-  const sendEvent = (event) => chrome.runtime.sendMessage({ type: "capture:event", event })
+  const sendEvent = (event, frameToken) => chrome.runtime.sendMessage({ type: "capture:event", event, ...(frameToken ? { frameToken } : {}) })
     .then((response) => Boolean(response?.ok && response?.value?.accepted !== false), () => false);
 
   const trackedActions = new Map();
   const failedActionIds = new Set();
   const actionGenerations = new Map();
-  const trackAction = (event, onAccepted) => {
+  const trackAction = (event, onAccepted, frameToken) => {
     const generation = (actionGenerations.get(event.eventId) || 0) + 1;
     actionGenerations.set(event.eventId, generation);
     trackedActions.set(event.eventId, event);
     let sendPromise;
     try {
-      sendPromise = sendEvent(event);
+      sendPromise = sendEvent(event, frameToken);
     } catch {
       failedActionIds.add(event.eventId);
       return Promise.resolve(false);
@@ -300,6 +300,10 @@
       pendingInput.at = Date.now();
     }
     // Start persistence while the document is alive, not for the first time at pagehide.
+    if (event.target?.tagName === "SELECT") {
+      const rect = clickTargetRect(event.target);
+      latestClick = rect ? { target: event.target, eventId: pendingInput.eventId, rect } : null;
+    }
     checkpoint(pendingInput, captureEvent("input", pendingInput.target, { eventId: pendingInput.eventId, at: pendingInput.at }));
   };
   const commitInput = (event) => {
@@ -315,6 +319,15 @@
   }
   let pendingScroll;
   let scrollTimer;
+  let lastRouteChange;
+  let lastScrollIntent;
+  const scrollIntent = (event) => {
+    if (!event.isTrusted) return;
+    if (event.type === "keydown" && !["PageUp", "PageDown", "ArrowUp", "ArrowDown", "Home", "End", " "].includes(event.key)) return;
+    if (event.type === "pointerdown" && event.clientX < document.documentElement.clientWidth && event.clientY < document.documentElement.clientHeight) return;
+    lastScrollIntent = Date.now();
+  };
+  const intentEvents = ["wheel", "touchmove", "keydown", "pointerdown"];
   let scrollFlush = Promise.resolve(true);
   const scrollTarget = (event) => event.target instanceof Element ? event.target : document;
   const scrollPosition = (target) => target === document
@@ -343,6 +356,14 @@
     if (pendingScroll && pendingScroll.target !== target) void flushScroll();
     const position = scrollPosition(target);
     const knownPosition = scrollPositions.get(target);
+    // Many routers restore the top of a page as part of navigation. This is
+    // not a second user operation. Preserve a deliberate wheel, touch or key.
+    if (target === document && !pendingScroll && position.y === 0 &&
+        position.x === knownPosition?.x && Date.now() - lastRouteChange < 300 &&
+        !(Date.now() - lastScrollIntent < 350)) {
+      scrollPositions.set(target, position);
+      return;
+    }
     if (!knownPosition && pendingScroll?.target !== target) {
       scrollPositions.set(target, position);
       return;
@@ -365,13 +386,159 @@
   const checkpoint = (pending, event) => {
     trackAction(event, () => { pending.acknowledged = true; });
   };
-  const trackAndSend = (kind, target, extra = {}) => {
+  const trackAndSend = (kind, target, extra = {}, frameToken) => {
     const event = captureEvent(kind, target, { eventId: nextEventId(), ...extra });
-    trackAction(event);
+    trackAction(event, undefined, frameToken);
     return event;
   };
 
   const flushBeforeAction = () => Promise.all([flushInput(), flushScroll()]);
+  // Keep only a one-use ticket in this isolated world. A link can remove its
+  // own button before the worker receives the click. Preparing the stable
+  // scene avoids intercepting navigation or replaying a site's user actions.
+  function prepareClickScene() {
+    if (globalThis.top !== globalThis || typeof MutationObserver !== "function" ||
+        typeof crypto.randomUUID !== "function" || typeof document.visibilityState !== "string") return null;
+    let revision = 0;
+    let ticket;
+    let timer;
+    let disposed = false;
+    let requestedUntil = 0;
+    const invalidate = () => {
+      revision += 1;
+      ticket = null;
+      clearTimeout(timer);
+    };
+    const visible = () => !disposed && document.visibilityState === "visible";
+    const valid = () => ticket && ticket.expires > Date.now();
+    const controls = "a,button,[type=submit],[role=button],[role=link],[role=menuitem]";
+    // CSS layout, media and child documents can change without a mutation.
+    // Keep a bounded geometry index inside the isolated world, not in storage.
+    const hasMovingContent = () => {
+      const surfaces = document.querySelectorAll("canvas,video,iframe,frame,object,embed,svg animate,svg animateMotion,svg animateTransform");
+      if (surfaces.length > 100) return true;
+      for (const surface of surfaces) {
+        if (clickTargetRect(surface.closest("svg") || surface)) return true;
+      }
+      const paintOnly = /^(?:color|background-color|border-(?:(?:top|right|bottom|left)-)?color|box-shadow)$/;
+      return document.getAnimations?.().some((animation) =>
+        animation.playState === "running" && !paintOnly.test(animation.transitionProperty)
+      );
+    };
+    // Sites can clear a control without firing input/change. Never retain
+    // field values or hashes. Non-default free text cannot be compared safely.
+    const stableControls = (previous) => {
+      const fields = document.querySelectorAll("input:not([type=hidden]),textarea,select");
+      if (fields.length > 200) return null;
+      const states = new WeakMap();
+      let count = 0;
+      for (const field of fields) {
+        if (!clickTargetRect(field)) continue;
+        if (field.matches("input[type=password],input[type=file],:autofill") ||
+            ["autocomplete", "name", "id", "aria-label", "placeholder"].some((name) => semanticKind(field.getAttribute(name)) === "secret")) return null;
+        let state;
+        if (field.tagName === "SELECT") {
+          if (field.multiple) return null;
+          state = field.selectedIndex;
+        } else if (field.type === "checkbox" || field.type === "radio") {
+          state = field.checked;
+        } else {
+          if (field.value !== "" && field.value !== field.defaultValue) return null;
+          state = field.value === "";
+        }
+        if (previous && previous.states.get(field) !== state) return null;
+        states.set(field, state);
+        count += 1;
+      }
+      return !previous || previous.count === count ? { states, count } : null;
+    };
+    const capturePositions = () => {
+      if (hasMovingContent()) return null;
+      const positions = new WeakMap();
+      const matches = document.querySelectorAll(controls);
+      let count = 0;
+      for (let index = 0; index < Math.min(matches.length, 400); index += 1) {
+        const target = matches[index];
+        const rect = clickTargetRect(target);
+        if (!rect || !target.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))) continue;
+        if (target.checkVisibility && !target.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
+        positions.set(target, rect);
+        count += 1;
+      }
+      return count ? positions : null;
+    };
+    const samePosition = (target) => {
+      const before = ticket?.positions.get(target);
+      if (!before || !target?.isConnected) return false;
+      const current = clickTargetRect(target);
+      return current && Object.keys(before).every((key) => before[key] === current[key]);
+    };
+    const schedule = (wait = 180) => {
+      clearTimeout(timer);
+      if (!visible() || valid() || Date.now() > requestedUntil) return;
+      timer = setTimeout(async () => {
+        if (!visible() || valid() || Date.now() > requestedUntil) return;
+        const version = revision;
+        const token = crypto.randomUUID();
+        try {
+          const positions = capturePositions();
+          if (!positions) return;
+          const fields = stableControls();
+          if (!fields) return;
+          const response = await chrome.runtime.sendMessage({ type: "capture:prepare-click", token });
+          if (version !== revision || !visible()) return;
+          if (response?.ok && response.value?.ready) {
+            ticket = { token, expires: Date.now() + 7500, positions, fields };
+          } else if (response?.value?.retryAfter > 0) {
+            schedule(Math.min(650, response.value.retryAfter + 20));
+          }
+        } catch { /* The original event path remains available. */ }
+      }, wait);
+    };
+    const request = () => {
+      requestedUntil = Date.now() + 2800;
+      schedule();
+    };
+    const changed = () => { invalidate(); request(); };
+    const interest = (event) => {
+      const target = event.isTrusted && event.target?.closest?.(controls);
+      if (!target) return;
+      if (valid() && !samePosition(target)) invalidate();
+      if (!valid()) request();
+    };
+    const observer = new MutationObserver(() => {
+      // DOM changes invalidate the previous scene, but never start an
+      // indefinite series of captures on pages with animations or clocks.
+      invalidate();
+      schedule();
+    });
+    observer.observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
+    const changes = ["input","change","scroll","resize","visibilitychange","pagehide","pageshow","popstate","hashchange",HISTORY_EVENT];
+    for (const name of changes) addEventListener(name, changed, true);
+    addEventListener("pointerover", interest, true);
+    request();
+    return {
+      take(event, target) {
+        try {
+          const usable = event.isTrusted && visible() && valid() && !observer.takeRecords().length
+            && samePosition(target) && !hasMovingContent() && stableControls(ticket.fields);
+          return usable ? ticket.token : undefined;
+        } catch {
+          return undefined;
+        } finally {
+          changed();
+        }
+      },
+      dispose() {
+        disposed = true;
+        invalidate();
+        observer.disconnect();
+        for (const name of changes) removeEventListener(name, changed, true);
+        removeEventListener("pointerover", interest, true);
+      }
+    };
+  }
+  const clickScene = prepareClickScene();
   let latestClick = null;
   const clickTargetRect = (target) => {
     if (globalThis.top !== globalThis || typeof target?.getBoundingClientRect !== "function") return undefined;
@@ -391,8 +558,12 @@
     const target = event.target instanceof Element
       ? event.target.closest("button,a,input,select,textarea,[role=button],[role=link],[role=menuitem]") || event.target
       : event.target;
+    // Opening a native list and choosing an option is one operation. Its
+    // input event records keyboard selections as well as pointer selections.
+    if (target?.tagName === "SELECT") return;
     void flushBeforeAction();
-    const recorded = trackAndSend("click", target);
+    scrollPositions.set(document, scrollPosition(document));
+    const recorded = trackAndSend("click", target, {}, clickScene?.take(event, target));
     latestClick = recorded.clickTarget ? { target, eventId: recorded.eventId, rect: recorded.clickTarget } : null;
   };
 
@@ -408,6 +579,7 @@
     trackAction(event);
   };
   const recordSameDocumentNavigation = () => {
+    lastRouteChange = Date.now();
     void flushBeforeAction();
     if (!pendingNavigation) pendingNavigation = captureEvent("navigation", document.documentElement, { eventId: nextEventId() });
     clearTimeout(navigationTimer);
@@ -453,11 +625,13 @@
     return uniqueEvents.sort((left, right) => (Number(left.at) || 0) - (Number(right.at) || 0));
   };
   const removeRecordingListeners = ({ keepBeforeUnload = false } = {}) => {
+    clickScene?.dispose();
     latestClick = null;
     removeEventListener("click", click, true);
     removeEventListener("input", queueInput, true);
     removeEventListener("change", commitInput, true);
     removeEventListener("scroll", scroll, true);
+    for (const name of intentEvents) removeEventListener(name, scrollIntent, true);
     removeEventListener("pagehide", pagehide, true);
     if (!keepBeforeUnload) removeEventListener("beforeunload", beforeunload, true);
     removeEventListener("popstate", historyNavigation, true);
@@ -471,6 +645,7 @@
   addEventListener("input", queueInput, true);
   addEventListener("change", commitInput, true);
   addEventListener("scroll", scroll, true);
+  for (const name of intentEvents) addEventListener(name, scrollIntent, { capture: true, passive: true });
   addEventListener("pagehide", pagehide, true);
   addEventListener("beforeunload", beforeunload, true);
   addEventListener("popstate", historyNavigation, true);

@@ -9,8 +9,8 @@ test("sidepanel is the action surface and keeps recording controls explicit", as
   const source = await readFile(new URL("../apps/extension/sidepanel/sidepanel.js", import.meta.url), "utf8");
   const css = await readFile(new URL("../apps/extension/sidepanel/sidepanel.css", import.meta.url), "utf8");
   const popupHtml = await readFile(new URL("../apps/extension/popup/popup.html", import.meta.url), "utf8");
-  const privacyNote = "画像は加工せず端末へ保持します。入力値そのものは操作文へ保存しません。記録後に画像を確認し、必要な置換・黒塗りを画像編集で適用してください。";
-  assert.equal(manifest.version, "0.1.9");
+  const privacyNote = "画像は未加工のまま端末に保存します。入力内容は手順文に含めません。記録後に画像を確認し、必要な箇所を置換・黒塗りしてください。";
+  assert.equal(manifest.version, "0.2.0");
   assert.equal(manifest.permissions.includes("sidePanel"), true);
   assert.equal(manifest.action.default_popup, undefined);
   assert.equal(manifest.action.default_icon["128"], "assets/meccha-manual-logo-mark.png");
@@ -76,13 +76,14 @@ test("sidepanel distinguishes completed, pending, missing, protected and intenti
   const events = statuses.map((status) => ({ eventId: status }));
   const refs = statuses.map((status) => ({ eventId: status, status, reason: status === "protected" ? "unsupported_iframe" : null, version: 1 }));
   const images = [{ eventId: "ready", id: "ready-image", status: "ready", dataUrl: "data:image/jpeg;base64,AA" }, { eventId: "protected", id: "protected-image", status: "protected", reason: "unsupported_iframe", dataUrl: "data:image/jpeg;base64,AA" }];
-  assert.equal(view.summary(events, images, refs), "画像 完了 1/7・準備中 2・取得できず 2・要確認 1・説明のみ 1");
+  assert.equal(view.summary(events, images, refs), "画像あり 2/7・準備中 2・取得できず 2・要確認 1・説明のみ 1");
   assert.equal(view.label(events[5], images, refs), "保護した領域の確認が必要です");
   assert.equal(view.label(events[6], images, refs), "説明のみの手順");
   const rawImage = { eventId: "raw", id: "raw-image", status: "protected", dataUrl: "data:image/jpeg;base64,AA", privacyReview: { reviewRequired: true, reasonCodes: ["manual_image_review"] } };
   const rawEvent = { eventId: "raw" };
   const rawRef = { eventId: "raw", status: "protected", reason: null, version: 1 };
   assert.equal(view.label(rawEvent, [rawImage], [rawRef]), "画像の確認が必要です");
+  assert.equal(view.summary([rawEvent], [rawImage], [rawRef]), "画像あり 1/1・要確認 1");
   assert.match(view.review(rawImage, rawRef), /画像を表示しています/);
   assert.match(view.reason("unsupported_iframe"), /埋め込み領域/);
   assert.match(view.reason("screen_changed"), /過去の画面/);
@@ -94,7 +95,7 @@ test("sidepanel displays failed saved-image decoding separately and does not cla
   const image = { eventId: "one", id: "broken-image", status: "ready", dataUrl: "data:image/jpeg;base64,AA" };
   view.failedDisplayImages.add("broken-image");
   assert.equal(view.label(event, [image], []), "保存済みの画像を読み込めませんでした");
-  assert.match(view.summary([event], [image], []), /完了 0\/1.*表示できず 1/);
+  assert.match(view.summary([event], [image], []), /画像あり 0\/1.*表示できず 1/);
   view.failedDisplayImages.delete("broken-image");
   assert.equal(view.label(event, [image], []), "保存済み");
 });

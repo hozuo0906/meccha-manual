@@ -95,12 +95,29 @@ async function harness({ screenshotFails = false, draftPutFails = false, initial
       localRemoveFailure = localValue;
     }, dropSession: () => { session = null; }, viewportApplied: () => viewportApplied,
     finishQueued: async () => new Promise((resolve) => onMessage({ type: "capture:finish" }, {}, resolve)),
+    cancelQueued: (sessionId) => new Promise((resolve) => onMessage({ type: "capture:cancel", sessionId }, {}, resolve)),
     navigate: async (status = "complete") => { onUpdated(1, { status }); await context.settle(); },
     event: async (event) => new Promise((resolve) => onMessage({ type: "capture:event", event }, { tab: { id: 1 } }, async (response) => { await context.settle(); resolve(response); })),
     close: async (isWindowClosing = true) => { session.mode = "tabletPortrait"; onRemoved(1, { isWindowClosing }); await context.settle(); },
     setTargetActive: (value) => { targetActive = value; }, seedCaptureTargetWindow: () => context.seedCaptureTargetWindow(),
     activateOtherTab: async () => { targetActive = false; onActivated?.({ tabId: 2, windowId: 2 }); await context.settle(); } };
 }
+
+test("an old discard confirmation cannot stop or clear a different capture", async () => {
+  const capture = await harness({ localFails: false });
+  capture.seedLiveImages([{ sessionId: "capture-1", eventId: "operation-1", status: "protected" }]);
+  for (const staleId of ["previous-capture", "", null]) {
+    assert.equal((await capture.cancelQueued(staleId)).ok, false);
+    assert.equal(capture.session().phase, "recording");
+    assert.equal(capture.recorderStopCalls(), 0);
+    assert.equal(capture.liveImages().length, 1);
+  }
+  const current = await capture.cancelQueued("capture-1");
+  assert.equal(current.ok, true);
+  assert.equal(current.value.cancelled, true);
+  assert.equal(capture.liveImages().length, 0);
+  assert.equal(capture.session(), null);
+});
 
 test("local journal failure does not discard the first drained batch when session storage works", async () => {
   const capture = await harness();

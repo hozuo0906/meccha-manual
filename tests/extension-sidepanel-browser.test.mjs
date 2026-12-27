@@ -65,7 +65,10 @@ test("real MV3 action opens sidepanel and records separate step images", { timeo
     context = await chromium.launchPersistentContext(userDataDir, {
       channel: "chromium",
       headless: true,
-      args: ["--enable-unsafe-extension-debugging", `--disable-extensions-except=${extensionRoot}`, `--load-extension=${extensionRoot}`]
+      // captureVisibleTab returns the physical tab area *after* the side panel
+      // opens. A Playwright-emulated viewport would clip and offset the target.
+      viewport: null,
+      args: ["--window-size=1480,960", "--enable-unsafe-extension-debugging", `--disable-extensions-except=${extensionRoot}`, `--load-extension=${extensionRoot}`]
     });
     const worker = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker", { timeout: 15_000 });
     const extensionId = new URL(worker.url()).hostname;
@@ -174,6 +177,31 @@ test("real MV3 action opens sidepanel and records separate step images", { timeo
     assert.equal(await target.locator("#do").textContent(), "参照", "the captured pixels retain the visible caption target");
     assert.notEqual(stateAfterFirstClick, stateAfterSecondClick, "synthetic workflow should visibly change between events");
     await expectNativeImages();
+    const targetGeometry = await target.locator("#do").evaluate((button) => {
+      const rect = button.getBoundingClientRect();
+      return {
+        x: (rect.left + rect.width / 2) / innerWidth, y: (rect.top + rect.height / 2) / innerHeight,
+        width: innerWidth * devicePixelRatio, height: innerHeight * devicePixelRatio
+      };
+    });
+    const previewGeometry = await evaluateNative(`(() => {
+      const image = document.querySelector(".is-current .step-frame img");
+      const marker = document.querySelector(".is-current .click-target")?.getBoundingClientRect();
+      if (!image || !marker) return null;
+      const rect = image.getBoundingClientRect();
+      return {
+        x: (marker.left + marker.width / 2 - rect.left) / rect.width,
+        y: (marker.top + marker.height / 2 - rect.top) / rect.height,
+        width: image.naturalWidth, height: image.naturalHeight
+      };
+    })()`);
+    assert.ok(previewGeometry, "the verified click rectangle should appear on the native panel");
+    for (const axis of ["width", "height"]) {
+      assert.ok(Math.abs(previewGeometry[axis] - targetGeometry[axis]) <= 2, "native screenshot matches target " + axis);
+    }
+    for (const axis of ["x", "y"]) {
+      assert.ok(Math.abs(previewGeometry[axis] - targetGeometry[axis]) < .005, "marker center matches target " + axis);
+    }
     const progressState = await waitForNativeValue(
       "(() => { const progress = document.querySelector('#liveProgress'); const live = document.querySelector('#liveSection'); return { active: progress && !progress.hidden, progressBeforeLive: progress && live && progress.compareDocumentPosition(live) & Node.DOCUMENT_POSITION_FOLLOWING ? true : false, current: document.querySelector('#liveCurrentStep')?.textContent, status: document.querySelector('#liveCurrentStatus')?.textContent }; })()",
       (value) => value?.active === true && value.progressBeforeLive === true && value.current?.startsWith("手順 2") && value.status?.includes("保存済み")
@@ -243,11 +271,15 @@ test("real MV3 action opens sidepanel and records separate step images", { timeo
     for (const index of [0, 1]) {
       const stepButton = stepButtons.nth(index);
       const instruction = await stepButton.locator(".step-name").textContent();
-      const articleId = await stepButton.getAttribute("aria-controls");
-      assert.ok(articleId, "TOC button should identify its step article");
+      assert.equal(await stepButton.getAttribute("aria-controls"), "workSurface", "the TOC controls the single editor surface");
+      const stepId = await stepButton.getAttribute("data-step-id");
+      assert.ok(stepId, "each TOC entry must identify the stored step");
+      const articleId = `step-${stepId}`;
       await stepButton.click();
-      const article = editorPage.locator(`[id="${articleId}"]`);
+      const article = editorPage.locator(`#workSurface [id="${articleId}"]`);
       await article.scrollIntoViewIfNeeded();
+      assert.equal(await article.getAttribute("data-step-id"), stepId, "the article must correspond to the selected step");
+      assert.equal(await stepButton.getAttribute("aria-current"), "step");
       const detailInstruction = article.locator("textarea");
       await detailInstruction.waitFor();
       assert.equal(await detailInstruction.inputValue(), instruction, "editor detail should match the selected step text");
@@ -263,7 +295,6 @@ test("real MV3 action opens sidepanel and records separate step images", { timeo
       assert.ok(imageState.width > 0 && imageState.height > 0, "selected step canvas should have rendered dimensions");
       imageSources.push(imageState.dataUrl);
       imagePixels.push(imageState.pixelHash);
-      const stepId = articleId.replace(/^step-/, "");
       const beforeDraft = await readStoredDraft();
       const beforeStep = beforeDraft?.steps?.find((step) => step.id === stepId);
       const beforeImage = beforeDraft?.screenshots?.find((screenshot) => screenshot.id === beforeStep?.screenshotId);

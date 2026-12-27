@@ -463,7 +463,7 @@ test("PC mode restoration is a no-op so user window changes are not undone", asy
 test("recorder drains pending click/navigation operations and coalesces duplicate same-document navigation", async () => {
   const source = await readFile(new URL("../apps/extension/content/recorder.js", import.meta.url), "utf8");
   assert.match(source, /const trackedActions = new Map\(\)/);
-  assert.match(source, /trackAndSend\("click", target\)/);
+  assert.match(source, /trackAndSend\("click", target, \{\}, clickScene\?\.take\(event, target\)\)/);
   assert.match(source, /let pendingNavigation/);
   assert.match(source, /navigationTimer = setTimeout\(flushNavigation, 40\)/);
   assert.match(source, /pendingEvents\.push\(\.\.\.trackedActions\.values\(\)\)/);

@@ -23,6 +23,15 @@ const captureTargetWindows = new Map();
 const MIN_STEP_SCREENSHOT_INTERVAL_MS = 500;
 const captureLiveStore = importedCaptureLiveStore;
 const MAX_CAPTURE_STEPS = 200;
+const PREPARED_CLICK_TTL_MS = 8_000;
+let preparedClick = null;
+let preparedExpiry;
+let recorderDocument = null;
+
+function dropPreparedClick() {
+  clearTimeout(preparedExpiry);
+  preparedClick = null;
+}
 
 function clearNavigationFallback(sessionId) {
   if (!sessionId || navigationFallback?.sessionId === sessionId) navigationFallback = null;
@@ -39,15 +48,6 @@ function clearReinjectionFailureMarker(sessionId) {
 
 function rememberCaptureTargetWindow(session) {
   if (Number.isInteger(session?.tabId) && Number.isInteger(session?.windowId)) captureTargetWindows.set(session.tabId, session.windowId);
-}
-
-async function restoreCaptureTargetWindow(tabId) {
-  const known = captureTargetWindows.get(tabId);
-  if (Number.isInteger(known)) return known;
-  const session = await getSession();
-  if (session?.tabId !== tabId || !Number.isInteger(session.windowId)) return undefined;
-  captureTargetWindows.set(tabId, session.windowId);
-  return session.windowId;
 }
 
 function serializeSessionOperation(task) {
@@ -112,6 +112,15 @@ async function finalizeCancelledSession(session) {
 
 async function getSession() {
   let session = (await chrome.storage.session.get(SESSION_KEY))[SESSION_KEY] ?? null;
+  // A MV3 worker can be unloaded mid-recording. Keep only the active top
+  // document identity in session storage, never in the journal or draft.
+  if (session?.recorderDocumentId) {
+    const { recorderDocumentId, ...capture } = session;
+    if (!recorderDocument && session.phase === "recording" && typeof recorderDocumentId === "string") {
+      recorderDocument = { tabId: session.tabId, documentId: recorderDocumentId };
+    }
+    session = capture;
+  }
   const recovery = await readRecoveryJournal();
   if (!session && recovery?.phase === "cancel_failed" && typeof recovery.sessionId === "string" && recovery.sessionId) {
     return {
@@ -149,12 +158,21 @@ async function getSession() {
 }
 
 async function setSession(session) {
+  if (session?.phase !== "recording") {
+    dropPreparedClick();
+    recorderDocument = null;
+  }
   if (session) {
-    await chrome.storage.session.set({ [SESSION_KEY]: session });
+    const stored = recorderDocument?.tabId === session.tabId && recorderDocument
+      ? { ...session, recorderDocumentId: recorderDocument.documentId } : session;
+    await chrome.storage.session.set({ [SESSION_KEY]: stored });
     clearNavigationFallback(session.id);
     if (session.phase !== "reinjection_failed") clearReinjectionFailureMarker(session.id);
   } else {
     await chrome.storage.session.remove(SESSION_KEY);
+    captureTargetWindows.clear();
+    captureEventGenerations.clear();
+    captureEventIds.clear();
     clearNavigationFallback();
     clearReinjectionFailureMarker(reinjectionFailureSessionId);
   }
@@ -168,10 +186,31 @@ async function measureViewport(tabId) {
 async function injectRecorder(tabId) {
   const target = { tabId, allFrames: true };
   await chrome.scripting.executeScript({ target, world: "MAIN", files: ["content/history-bridge.js"] });
-  return chrome.scripting.executeScript({ target, files: ["content/recorder.js"] });
+  const frames = await chrome.scripting.executeScript({ target, files: ["content/recorder.js"] });
+  const documentId = frames?.find((frame) => frame.frameId === 0)?.documentId;
+  recorderDocument = documentId ? { tabId, documentId } : null;
+}
+
+// Chromium also dispatches tabs.onUpdated for pushState, replaceState and
+// fragment changes. The isolated recorder already reports those, including
+// back/forward. A hard reload has a different documentId, even at the same URL.
+async function inspectRecorderDocument(tabId) {
+  if (recorderDocument?.tabId !== tabId) return {};
+  try {
+    const [top] = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: () => typeof globalThis.__mecchaManualRecorder === "function"
+    });
+    if (top?.frameId !== 0 || !top.documentId) return {};
+    return { documentId: top.documentId, installed: top.documentId === recorderDocument.documentId && top.result === true };
+  } catch {
+    return {};
+  }
 }
 
 async function stopRecorder(tabId, command = "drain") {
+  dropPreparedClick();
+  recorderDocument = null;
   const execute = () => chrome.scripting.executeScript({
     target: { tabId, allFrames: true },
     func: (recorderCommand) => {
@@ -333,11 +372,13 @@ async function assertCaptureTarget(session, expectedIdentity = null) {
 }
 
 async function currentClickTarget(session, event) {
-  if (event?.kind !== "click" || event.clickTarget?.topFrame !== true) return null;
+  const selection = event?.kind === "input" && event.label === "選択欄";
+  if (!selection && (event?.kind !== "click" || event.clickTarget?.topFrame !== true)) return null;
   try {
     const [result] = await chrome.scripting.executeScript({ target: { tabId: session.tabId },
       func: (eventId) => globalThis.__mecchaManualRecorder?.("click-target", eventId), args: [event.eventId] });
     const current = result?.result;
+    if (selection) return normalizeCaptureEvent({ kind: "click", clickTarget: current }).clickTarget || null;
     const keys = ["x", "y", "width", "height", "viewportWidth", "viewportHeight", "devicePixelRatio", "scrollX", "scrollY", "topFrame"];
     return current && keys.every((key) => current[key] === event.clickTarget[key]) ? current : null;
   } catch { return null; }
@@ -396,15 +437,74 @@ async function takeScreenshot(session, assertCurrent = () => undefined, event) {
   assertCaptureCurrent();
   await assertCaptureTarget(session, initialIdentity);
   assertCaptureCurrent();
-  if (clickTarget && await currentClickTarget(session, event)) {
-    const annotation = {
-      id: crypto.randomUUID(), type: "rectangle", x: clickTarget.x / clickTarget.viewportWidth,
-      y: clickTarget.y / clickTarget.viewportHeight, width: clickTarget.width / clickTarget.viewportWidth,
-      height: clickTarget.height / clickTarget.viewportHeight, color: "#dc2626", strokeWidth: 3
-    };
-    return { dataUrl, annotations: [annotation] };
-  }
+  if (clickTarget && await currentClickTarget(session, event)) return markClick(dataUrl, clickTarget);
   return dataUrl;
+}
+
+function markClick(dataUrl, target) {
+  const annotation = {
+    id: crypto.randomUUID(), type: "rectangle", x: target.x / target.viewportWidth,
+    y: target.y / target.viewportHeight, width: target.width / target.viewportWidth,
+    height: target.height / target.viewportHeight, color: "#dc2626", strokeWidth: 3
+  };
+  return { dataUrl, annotations: [annotation] };
+}
+
+// One ephemeral, uncommitted frame, scoped to the current recording, top
+// document and viewport. Never persist it or send image bytes to a page.
+async function prepareClick(message, sender) {
+  if (sender.frameId !== 0 || !sender.documentId || !sender.tab?.active ||
+      typeof message.token !== "string" || !/^[0-9a-f-]{36}$/.test(message.token)) return { ready: false };
+  const session = await getSession();
+  if (session?.phase !== "recording" || session.tabId !== sender.tab.id ||
+      session.windowId !== sender.tab.windowId || session.events.length >= MAX_CAPTURE_STEPS ||
+      session.stepImageRefs?.filter((r) => r.status === "protected" || r.status === "ready").length >= CLOUD_CLAIM_MAX_ASSETS) return { ready: false };
+  const timing = (await chrome.storage.session.get(SCREENSHOT_TIMING_KEY))[SCREENSHOT_TIMING_KEY];
+  const last = Math.max(lastStepScreenshotAt, Number(timing?.completedAt) || 0);
+  const retryAfter = MIN_STEP_SCREENSHOT_INTERVAL_MS - (Date.now() - last);
+  // Never make a real user action wait in line for a speculative image.
+  if (timing?.pending) return { ready: false };
+  if (retryAfter > 0) return { ready: false, retryAfter };
+  const generation = captureEventGenerations.get(session.tabId) || nextCaptureEventGeneration(session.tabId);
+  const assertCurrent = () => assertCaptureGeneration(session.tabId, generation);
+  const viewport = async () => {
+    const [frame] = await chrome.scripting.executeScript({
+      target: { tabId: session.tabId, documentIds: [sender.documentId] },
+      func: () => {
+        if (globalThis.top !== globalThis || document.visibilityState !== "visible" ||
+            typeof globalThis.__mecchaManualRecorder !== "function") return null;
+        return { viewportWidth: innerWidth, viewportHeight: innerHeight, devicePixelRatio, scrollX, scrollY };
+      }
+    });
+    return frame?.documentId === sender.documentId && frame.frameId === 0 ? frame.result : null;
+  };
+  try {
+    const before = await viewport();
+    if (!before) return { ready: false };
+    assertCurrent();
+    const dataUrl = await takeScreenshot(session, assertCurrent);
+    const after = await viewport();
+    assertCurrent();
+    if (!after || Object.keys(before).some((k) => before[k] !== after[k])) return { ready: false };
+    dropPreparedClick();
+    preparedClick = { sessionId: session.id, tabId: session.tabId, windowId: session.windowId,
+      documentId: sender.documentId, token: message.token, viewport: after, dataUrl,
+      expires: Date.now() + PREPARED_CLICK_TTL_MS };
+    preparedExpiry = setTimeout(dropPreparedClick, PREPARED_CLICK_TTL_MS);
+    return { ready: true };
+  } catch { return { ready: false }; }
+}
+
+function consumePreparedClick(message, sender) {
+  const frame = preparedClick;
+  if (!frame || frame.tabId !== sender.tab?.id) return null;
+  dropPreparedClick();
+  if (frame.token !== message.frameToken || frame.expires <= Date.now() || sender.frameId !== 0 ||
+      frame.documentId !== sender.documentId || frame.windowId !== sender.tab.windowId || !sender.tab.active ||
+      message.event?.kind !== "click") return null;
+  const target = normalizeCaptureEvent(message.event).clickTarget;
+  if (!target || Object.keys(frame.viewport).some((key) => target[key] !== frame.viewport[key])) return null;
+  return { sessionId: frame.sessionId, image: markClick(frame.dataUrl, target) };
 }
 
 function instructionFor(event) {
@@ -415,7 +515,7 @@ function instructionFor(event) {
     return `画面を${label}へスクロールする`;
   }
   if (event.kind === "navigation") return "次のページへ移動する";
-  if (event.kind === "input") return `${semanticLabel}に入力する`;
+  if (event.kind === "input") return semanticLabel === "選択欄" ? "選択欄から項目を選ぶ" : `${semanticLabel}に入力する`;
   if (event.kind === "click" && event.label && (event.labelSource === "caption" || !semanticLabels.has(event.label))) return `【${event.label}】をクリック`;
   return `${semanticLabel}を操作する`;
 }
@@ -523,9 +623,14 @@ async function finishCapture() {
   return { draftId, restorePending: !restored, imageCount, missingImageCount, reviewImageCount };
 }
 
-async function cancelCapture() {
+async function cancelCapture(expectedSessionId) {
   const session = await getSession();
   if (!session) return { cancelled: true, restorePending: false };
+  // A confirmation can outlive its recording, e.g. in a second window.
+  // Compare while holding the session queue, before any destructive action.
+  if (expectedSessionId !== undefined && expectedSessionId !== session.id) {
+    throw new Error("記録が切り替わりました。現在の記録は破棄していません。");
+  }
   const cancelSession = { ...session, finishFailed: false, failureCategory: "cancel" };
   await retainCancelFailure({ ...cancelSession, restorePending: session.mode !== "pc" || Boolean(session.restorePending) });
   if (Number.isInteger(session.tabId)) await stopRecorder(session.tabId);
@@ -639,7 +744,9 @@ function nextCaptureEventGeneration(tabId, eventId, reason = "screen_changed") {
     if (ids.size > MAX_CAPTURE_STEPS) ids.delete(ids.values().next().value);
     captureEventIds.set(tabId, ids);
   }
-  const next = { generation: (captureEventGenerations.get(tabId)?.generation || 0) + 1, reason };
+  const previous = captureEventGenerations.get(tabId);
+  const generation = (previous?.generation || 0) + 1;
+  const next = { generation, reason, lastAction: reason === "navigation_changed" ? previous?.lastAction : generation };
   captureEventGenerations.set(tabId, next);
   return next;
 }
@@ -825,7 +932,7 @@ async function recordStepImage(session, eventId, eventGeneration = captureEventG
   return persistStepImageState(pendingSession, eventId, { ...state, attempts, version }, image);
 }
 
-async function recordEventWithImage(session, event, eventGeneration = captureEventGenerations.get(session.tabId)) {
+async function recordEventWithImage(session, event, eventGeneration = captureEventGenerations.get(session.tabId), prepared = null) {
   const merged = mergeCaptureEvents(session, [event]);
   if (merged === session) return session;
   const readyImages = await readyImageCount(session);
@@ -839,6 +946,11 @@ async function recordEventWithImage(session, event, eventGeneration = captureEve
   const normalized = next.events.find((candidate) => candidate.eventId === event.eventId)
     || next.events.find((candidate) => candidate.at === event.at);
   if (!normalized) return next;
+  if (prepared?.sessionId === session.id && normalized.kind === "click" && normalized.eventId) {
+    return persistStepImageState(next, normalized.eventId,
+      { status: "protected", reason: null, attempts: 1, version: 1 },
+      { id: crypto.randomUUID(), ...prepared.image, privacyReview: manualImageReview() });
+  }
   return recordStepImage(next, normalized.eventId || `event:${normalized.at}`, eventGeneration);
 }
 
@@ -866,6 +978,7 @@ async function resumeCapture(tabId) {
     await setSession(resumedSession);
     await stopRecorder(tabId, "release");
     await injectRecorder(tabId);
+    if (recorderDocument) await setSession(resumedSession);
     await clearRecoveryJournal(session.id).catch(() => undefined);
     reinjectionFailureSessionId = null;
     return { resumed: true };
@@ -1168,18 +1281,20 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message?.type === "capture:start" && fromExtensionPage) return serializeSessionOperation(() => startCapture(message.tabId, message.mode));
     if (message?.type === "capture:finish" && fromExtensionPage) return serializeSessionOperation(() => finishCapture());
     if (message?.type === "capture:pause" && fromExtensionPage) return serializeSessionOperation(() => pauseCapture());
-    if (message?.type === "capture:cancel" && fromExtensionPage) return serializeSessionOperation(() => cancelCapture());
+    if (message?.type === "capture:cancel" && fromExtensionPage) return serializeSessionOperation(() => cancelCapture(message.sessionId));
     if (message?.type === "capture:restore" && fromExtensionPage) return serializeSessionOperation(() => retryRestore());
     if (message?.type === "capture:resume" && fromExtensionPage) return serializeSessionOperation(() => resumeCapture(message.tabId));
     if (message?.type === "capture:close-panel" && fromExtensionPage) return closeCaptureSidePanel(message.windowId);
     if (message?.type === "editor:ready" && fromExtensionPage) return { ready: message.ready === true };
     if (message?.type === "capture:status") return captureStatus();
+    if (message?.type === "capture:prepare-click") return serializeSessionOperation(() => prepareClick(message, sender));
     if (message?.type === "capture:event") {
+      const prepared = consumePreparedClick(message, sender);
       const eventGeneration = Number.isInteger(sender.tab?.id) ? nextCaptureEventGeneration(sender.tab.id, message.event?.eventId) : undefined;
       return serializeSessionOperation(async () => {
         const session = await getSession();
         if (session?.phase !== "recording" || sender.tab?.id !== session.tabId) return { accepted: false };
-        const recorded = await recordEventWithImage(session, message.event, eventGeneration);
+        const recorded = await recordEventWithImage(session, message.event, eventGeneration, prepared);
         return recorded.captureLimitReached
           ? { accepted: false, error: "CAPTURE_LIMIT_REACHED" }
           : { accepted: true };
@@ -1197,29 +1312,39 @@ chrome.runtime.onMessageExternal?.addListener((message, sender, sendResponse) =>
 });
 
 chrome.tabs.onActivated?.addListener((activeInfo) => {
+  if (preparedClick?.windowId === activeInfo.windowId && preparedClick.tabId !== activeInfo.tabId) dropPreparedClick();
   // A same-window tab switch changes the scene. Activations in another window
   // do not affect captureVisibleTab for the persisted target window.
-  for (const tabId of captureEventGenerations.keys()) {
-    const targetWindowId = captureTargetWindows.get(tabId);
-    const handleActivation = (restoredWindowId) => {
-      if (!Number.isInteger(restoredWindowId)) return;
-      if (activeInfo?.windowId !== restoredWindowId) {
-        return;
-      }
-      if (tabId !== activeInfo?.tabId) nextCaptureEventGeneration(tabId, undefined, "screen_changed");
-    };
-    if (Number.isInteger(targetWindowId)) handleActivation(targetWindowId);
-    else void restoreCaptureTargetWindow(tabId).then(handleActivation).catch(() => undefined);
+  const invalidateTarget = (tabId, windowId) => {
+    if (activeInfo?.windowId === windowId && tabId !== activeInfo?.tabId && captureEventGenerations.has(tabId)) {
+      nextCaptureEventGeneration(tabId, undefined, "screen_changed");
+    }
+  };
+  if (captureTargetWindows.size) {
+    for (const [tabId, windowId] of captureTargetWindows) invalidateTarget(tabId, windowId);
+  } else if (captureEventGenerations.size) {
+    void getSession().then((session) => {
+      if (session) invalidateTarget(session.tabId, session.windowId);
+    }).catch(() => undefined);
   }
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
-  if (changeInfo.status === "loading" || changeInfo.status === "complete" || changeInfo.url) nextCaptureEventGeneration(tabId, undefined, "navigation_changed");
+  if (captureTargetWindows.size && !captureTargetWindows.has(tabId)) return;
+  if (changeInfo.status !== "complete" && !captureTargetWindows.has(tabId) && !captureEventGenerations.has(tabId)) return;
+  if (preparedClick?.tabId === tabId && (changeInfo.status === "loading" || changeInfo.url)) dropPreparedClick();
+  if (changeInfo.status === "loading" || changeInfo.url ||
+      (changeInfo.status === "complete" && recorderDocument?.tabId !== tabId)) {
+    nextCaptureEventGeneration(tabId, undefined, "navigation_changed");
+  }
   if (changeInfo.status !== "complete") return;
   const eventGeneration = captureEventGenerations.get(tabId);
   serializeSessionOperation(async () => {
     const session = await getSession();
-    if (session?.phase !== "recording" || session.tabId !== tabId) return;
+    if (session?.phase !== "recording" || session.tabId !== tabId) {
+      if (captureEventGenerations.get(tabId) === eventGeneration) captureEventGenerations.delete(tabId);
+      return;
+    }
     if (session.events.length >= MAX_CAPTURE_STEPS) {
       await markCaptureLimit(session, "steps");
       return;
@@ -1241,17 +1366,20 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
       await markCaptureLimit(session, "images");
       return;
     }
-    const navigationEvent = { kind: "navigation", at: Date.now(), eventId: `navigation:${crypto.randomUUID()}` };
-    const withNavigation = mergeCaptureEvents(session, [navigationEvent]);
-    try {
-      await setSession(withNavigation);
-    } catch {
-      const events = navigationFallbackEvents(session.id, navigationEvent);
+    const { installed, documentId } = await inspectRecorderDocument(tabId);
+    const navigationEvent = installed ? null : { kind: "navigation", at: Date.now(), eventId: `navigation:${crypto.randomUUID()}` };
+    const withNavigation = installed ? session : mergeCaptureEvents(session, [navigationEvent]);
+    if (!installed) {
       try {
-        await persistRecoveryJournal(session.id, events);
-        clearNavigationFallback(session.id);
+        await setSession(withNavigation);
       } catch {
-        navigationFallback = { sessionId: session.id, events };
+        const events = navigationFallbackEvents(session.id, navigationEvent);
+        try {
+          await persistRecoveryJournal(session.id, events);
+          clearNavigationFallback(session.id);
+        } catch {
+          navigationFallback = { sessionId: session.id, events };
+        }
       }
     }
     try {
@@ -1272,7 +1400,14 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
       return;
     }
     try {
-      await recordStepImage(withNavigation, navigationEvent.eventId, eventGeneration);
+      if (!navigationEvent) return;
+      // During initial hydration Chromium can report a second loading/complete
+      // pair for the very same document. Only adopt that generation when both
+      // probes agree and there was no intervening action or tab switch.
+      const current = captureEventGenerations.get(tabId);
+      const samePageLoad = documentId && recorderDocument?.documentId === documentId &&
+        current?.reason === "navigation_changed" && current.lastAction === eventGeneration?.lastAction;
+      await recordStepImage(withNavigation, navigationEvent.eventId, samePageLoad ? current : eventGeneration);
     } catch {
       await persistRecoveryJournal(session.id, navigationFallbackEvents(session.id, navigationEvent), "recording").catch(() => undefined);
     }
@@ -1280,8 +1415,10 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
 });
 
 chrome.tabs.onRemoved.addListener((tabId, removeInfo) => {
-  nextCaptureEventGeneration(tabId, undefined, "navigation_changed");
+  if (preparedClick?.tabId === tabId) dropPreparedClick();
+  captureEventGenerations.delete(tabId);
   captureEventIds.delete(tabId);
+  if (captureTargetWindows.size && !captureTargetWindows.has(tabId)) return;
   captureTargetWindows.delete(tabId);
   serializeSessionOperation(async () => {
     const session = await getSession();

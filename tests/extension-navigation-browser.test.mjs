@@ -1,0 +1,454 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { chromium } from "./support/test-browser.mjs";
+
+const extensionRoot = fileURLToPath(new URL("../apps/extension/", import.meta.url));
+const canary = "synthetic-navigation-private";
+const syntheticFields = { field: "INPUT_SYNTHETIC_CANARY", password: "PASSWORD_SYNTHETIC_CANARY" };
+const colors = {
+  list: [39, 74, 180], detail: [184, 47, 91], saved: [13, 160, 103], reloaded: [248, 167, 12],
+  changed: [108, 36, 176], confirm: [10, 137, 177], pressed: [234, 82, 22], idle: [91, 136, 38],
+  expired: [119, 56, 49], switch: [23, 64, 88], returned: [150, 100, 220], end: [86, 86, 86],
+  other: [255, 0, 255], hover: [196, 67, 6], afterHover: [57, 33, 123],
+  canvas: [176, 53, 138], canvasChanged: [12, 156, 128], afterCanvas: [127, 72, 23],
+  iframe: [46, 50, 89], iframeChanged: [218, 134, 19], afterIframe: [49, 125, 64],
+  field: [39, 74, 180], fieldChanged: [119, 56, 49], afterField: [74, 161, 218],
+  password: [197, 86, 31], passwordChanged: [56, 104, 188], afterPassword: [115, 47, 171]
+};
+const dynamicScenes = [
+  ["canvas", "afterCanvas"], ["iframe", "afterIframe"],
+  ["field", "afterField"], ["password", "afterPassword"]
+];
+
+// The marker changes immediately when the destination is shown. A screenshot
+// of the new scene cannot pass as evidence of a click on the previous one.
+function fixture(stage) {
+  return `<!doctype html><html lang="ja"><meta charset="utf-8"><title>合成予約画面</title>
+    <link rel="icon" href="data:,"><style>
+      body { margin:0; height:3500px; scroll-behavior:auto }
+      #marker, #dynamic { position:fixed; left:0; top:0; width:64px; height:64px; border:0 }
+      input#dynamic { box-sizing:border-box; padding:32px 0 0; font-size:10px }
+      ${Object.keys(syntheticFields).map((key) => `
+        body[data-stage=${key}] #dynamic { background:rgb(${colors[key]}) }
+        body[data-stage=${key}] #dynamic:placeholder-shown { background:rgb(${colors[key + "Changed"]}) }`).join("")}
+      button { position:fixed; left:100px; top:96px; width:238px; height:72px;
+        background:#172944; color:white; border:none; padding:0 }
+      #save { left:200px; top:240px; width:194px }
+      body[data-stage=changed] #go { left:160px; top:202px; height:58px }
+      body[data-stage=hover] #go:hover { transform:translateX(-80px) }
+      body[data-stage=detail] #go, body:not([data-stage=detail]) #save { display:none }
+    </style>
+    <body><div id="marker"></div>
+    <button id="go">次へ</button>
+    <form action="/saved" method="get"><input type="hidden" name="probe" value="${canary}">
+      <button id="save" type="submit">更新する</button>
+    </form>
+    <script>
+      const palette = ${JSON.stringify(colors)};
+      const fields = ${JSON.stringify(syntheticFields)};
+      const color = name => "rgb(" + palette[name].join(",") + ")";
+      const style = document.styleSheets[0];
+      const marker = style.cssRules[style.insertRule("#marker {}")].style;
+      window.paint = name => { marker.backgroundColor = color(name); };
+      window.show = name => { document.body.dataset.stage = name; paint(name); };
+      window.addDynamic = async kind => {
+        const layer = document.createElement(fields[kind] ? "input" : kind);
+        layer.id = "dynamic";
+        layer.width = layer.height = 64;
+        document.body.dataset.stage = kind;
+        if (kind === "canvas") {
+          document.body.append(layer);
+          const ctx = layer.getContext("2d");
+          window.repaint = name => { ctx.fillStyle = color(name); ctx.fillRect(0, 0, 64, 64); };
+        } else if (kind === "iframe") {
+          const ready = new Promise(resolve => { layer.onload = resolve; });
+          layer.srcdoc = "<!doctype html><body style='margin:0'></body>";
+          document.body.append(layer);
+          await ready;
+          window.repaint = name => { layer.contentDocument.body.style.backgroundColor = color(name); };
+        } else {
+          layer.type = kind === "password" ? "password" : "text";
+          layer.placeholder = " ";
+          layer.defaultValue = fields[kind];
+          document.body.append(layer);
+          // A programmatic clear emits no input/change event or attribute mutation.
+          window.repaint = name => { layer.value = name === kind ? fields[kind] : ""; };
+        }
+        repaint(kind);
+      };
+      show(${JSON.stringify(stage)});
+      const go = document.querySelector("#go");
+      go.onpointerdown = () => {
+        if (document.body.dataset.stage === "confirm") show("pressed");
+      };
+      go.onclick = () => {
+        const destination = { list:"detail", changed:"confirm", pressed:"idle", idle:"switch", switch:"end",
+          hover:"afterHover", ...${JSON.stringify(Object.fromEntries(dynamicScenes))} }[document.body.dataset.stage];
+        if (!destination) return;
+        history.pushState({}, "", "/" + destination + "?probe=${canary}");
+        history.replaceState({ready:true}, "", location.href);
+        document.querySelector("#dynamic")?.remove();
+        show(destination);
+        scrollTo(0, 0);
+      };
+    </script></body></html>`;
+}
+
+async function until(read, check, reason) {
+  const end = Date.now() + 12_000;
+  do {
+    const value = await read();
+    if (check(value)) return value;
+    await delay(50);
+  } while (Date.now() < end);
+  throw new Error(reason);
+}
+
+// Exercise activeTab via the real MV3 action and the native side panel.
+// No recorder, capture API, browser clock or storage method is replaced.
+async function openPanel(context, worker, url) {
+  const id = new URL(worker.url()).hostname;
+  const cdp = await context.browser().newBrowserCDPSession();
+  const find = async (type, url) => (await cdp.send("Target.getTargets", { filter: [{ type }] }))
+    .targetInfos.find((entry) => entry.type === type && entry.url === url);
+  const tab = await until(() => find("tab", url), Boolean, "Synthetic tab missing");
+  await until(() => worker.evaluate(() => chrome.action.onClicked.hasListeners()), Boolean, "MV3 action missing");
+  await cdp.send("Extensions.triggerAction", { id, targetId: tab.targetId });
+  const panel = await until(() => find("page", `chrome-extension://${id}/sidepanel/sidepanel.html`), Boolean, "Native panel missing");
+  const { sessionId } = await cdp.send("Target.attachToTarget", { targetId: panel.targetId, flatten: false });
+  let seq = 0;
+  const evaluate = (expression) => new Promise((resolve, reject) => {
+    const id = ++seq;
+    const cleanup = () => { clearTimeout(timer); cdp.off("Target.receivedMessageFromTarget", receive); };
+    const receive = (event) => {
+      if (event.sessionId !== sessionId) return;
+      const reply = JSON.parse(event.message);
+      if (reply.id !== id) return;
+      cleanup();
+      if (reply.error || reply.result?.exceptionDetails) reject(new Error("Panel evaluation failed"));
+      else resolve(reply.result.result.value);
+    };
+    const timer = setTimeout(() => { cleanup(); reject(new Error("Panel timed out")); }, 5_000);
+    cdp.on("Target.receivedMessageFromTarget", receive);
+    cdp.send("Target.sendMessageToTarget", { sessionId,
+      message: JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, returnByValue: true } })
+    }).catch((error) => { cleanup(); reject(error); });
+  });
+  return async (button) => {
+    await until(() => evaluate(`!!document.querySelector("#${button}:not([disabled])")?.getClientRects().length`),
+      Boolean, "Recording control unavailable");
+    await evaluate(`document.querySelector("#${button}").click(); true`);
+  };
+}
+
+// Decode only the committed images in the extension context. No screenshots
+// or content from the fixture are written to the test logs or artifact files.
+async function readDraft(editor) {
+  return editor.evaluate(async () => {
+    const { draftStore } = await import("../storage/draft-store.js");
+    const draft = await draftStore.get(location.hash.slice(1));
+    const images = [];
+    for (const image of draft.screenshots) {
+      const bitmap = await createImageBitmap(await (await fetch(image.dataUrl)).blob());
+      const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d", { willReadFrequently: true });
+      ctx.drawImage(bitmap, 0, 0);
+      const offset = Math.round(24 * devicePixelRatio);
+      const marker = [...ctx.getImageData(offset, offset, 1, 1).data].slice(0, 3);
+      const rect = image.annotations?.find((annotation) => annotation.type === "rectangle");
+      const control = rect && [...ctx.getImageData(Math.round((rect.x + rect.width * 0.1) * bitmap.width),
+        Math.round((rect.y + rect.height * 0.5) * bitmap.height), 1, 1).data].slice(0, 3);
+      images.push({ id: image.id, marker, control, annotations: image.annotations || [] });
+      bitmap.close();
+    }
+    return { images, steps: draft.steps };
+  });
+}
+
+function checkColor(image, name) {
+  assert.ok(image, `Missing ${name} image`);
+  assert.ok(image.marker.every((value, i) => Math.abs(value - colors[name][i]) < 14),
+    `Expected ${name} pixels, received ${image.marker.join(",")}`);
+}
+
+async function verifyDynamicScenes(t, { target, live, ready, record, click }) {
+  // No top-level DOM mutation or user input event explains these changes.
+  // Check the live marker before and after the isolated repaint or clear.
+  for (const [kind, destination] of dynamicScenes) {
+    await target.mouse.move(430, 420);
+    const beforeLayer = (await live()).lastShot;
+    await target.evaluate((kind) => window.addDynamic(kind), kind);
+    await target.mouse.move(219, 132);
+    if (kind === "field") {
+      // Exercise invalidation of a real, settled frame with a default field
+      // value. A blanket rejection of the whole fixture cannot pass this.
+      await ready(beforeLayer);
+    } else {
+      await delay(1100);
+      const afterLayer = (await live()).lastShot;
+      await t.test("no speculative capture with a visible " + kind, () => assert.equal(afterLayer, beforeLayer));
+    }
+    const source = kind + "Changed";
+    const actual = await target.evaluate(async (name) => {
+      const layer = document.querySelector("#dynamic");
+      const sample = () => {
+        if (layer.tagName === "CANVAS") return [...layer.getContext("2d").getImageData(24, 24, 1, 1).data].slice(0, 3);
+        const node = layer.contentDocument?.body || layer;
+        return node.ownerDocument.defaultView.getComputedStyle(node).backgroundColor.match(/\d+/g).map(Number);
+      };
+      const before = sample();
+      window.repaint(name);
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return [before, sample()];
+    }, source);
+    // Brave can vary a channel by one when reading a page canvas.
+    for (const [i, expected] of [kind, source].entries()) {
+      assert.ok(actual[i].length === 3 && actual[i].every((value, index) => Math.abs(value - colors[expected][index]) <= 1),
+        "The live marker must match the fixture state " + expected);
+    }
+    await record(kind + " update", ["click", "navigation"], click, destination, source, true);
+  }
+}
+
+// Stop only the worker belonging to the isolated test extension, then let
+// the next real navigation wake it. Its existing document and recorder survive.
+async function restartDuringNavigation(context, worker, target) {
+  const cdp = await context.browser().newBrowserCDPSession();
+  const oldOrigin = await worker.evaluate(() => performance.timeOrigin);
+  const { targetInfos } = await cdp.send("Target.getTargets", { filter: [{ type: "service_worker" }] });
+  const own = targetInfos.find((entry) => entry.type === "service_worker" && entry.url === worker.url());
+  assert.ok(own, "Recording worker missing");
+  const { success } = await cdp.send("Target.closeTarget", { targetId: own.targetId });
+  assert.equal(success, true);
+  await cdp.detach();
+  await delay(450);
+  await target.evaluate(() => history.pushState({}, "", "/after-restart"));
+  return until(async () => {
+    const next = context.serviceWorkers().find((candidate) => candidate.url() === worker.url());
+    if (!next) return null;
+    const origin = await next.evaluate(() => performance.timeOrigin).catch(() => null);
+    return origin && origin !== oldOrigin ? next : null;
+  }, Boolean, "The recording worker did not restart");
+}
+
+async function verifyDraft(t, { images, steps, events, segments, origin, documentIds }) {
+  const metadata = JSON.stringify([events, steps]);
+  assert.equal(metadata.includes(canary) || metadata.includes(origin), false, "URL leaked into step metadata");
+  assert.ok(Object.values(syntheticFields).every((text) => !metadata.includes(text)), "Input values leaked into step metadata");
+  assert.ok(documentIds.every((id) => !metadata.includes(id)), "Document identity leaked into step metadata");
+  assert.deepEqual(steps.map((s) => s.eventId), events.map((e) => e.eventId));
+  assert.equal(new Set(steps.map((s) => s.eventId)).size, steps.length);
+  assert.equal(images.length, steps.filter((s) => s.screenshotId).length, "Unused pre-click images were committed");
+  const byId = new Map(images.map((image) => [image.id, image]));
+  const imageFor = (step) => byId.get(step.screenshotId);
+  assert.ok(steps.every((step) => !step.screenshotId || imageFor(step)), "Step points to a missing image");
+  assert.equal(steps.length, segments.reduce((sum, s) => sum + s.end - s.start, 0), "Unexpected events between actions");
+  for (const segment of segments) {
+    const group = steps.slice(segment.start, segment.end);
+    await t.test(segment.name + " — events", () => {
+      assert.deepEqual(group.map((s) => s.kind), segment.kinds);
+      if (group[0].kind === "scroll") assert.equal(group[0].direction, "down");
+      if (group[1]?.kind === "scroll") assert.equal(group[1].direction, "up");
+    });
+    await t.test(segment.name + " — result", () => {
+      const result = group.find((s) => s.kind === segment.kinds.at(-1) && s.screenshotId);
+      checkColor(result && imageFor(result), segment.stage);
+    });
+    if (!segment.source) continue;
+    await t.test(segment.name + " — source", () => {
+      assert.equal(group[0].kind, "click");
+      const image = imageFor(group[0]);
+      if (segment.optional && !image) {
+        assert.equal(group[0].imageState.status, "unavailable");
+        return; // Rejecting an unverifiable frame is safer than guessing.
+      }
+      checkColor(image, segment.source);
+      assert.equal(image.annotations.length, 1);
+      assert.equal(image.annotations[0].type, "rectangle");
+      assert.ok(image.control?.every((value, i) => Math.abs(value - [23, 41, 68][i]) < 14),
+        "The rectangle must contain the clicked control in the actual image");
+      for (const [axis, expected] of Object.entries(segment.geometry)) {
+        assert.ok(Math.abs(image.annotations[0][axis] - expected) < 0.002, `Incorrect pre-click frame ${axis}`);
+      }
+    });
+  }
+}
+
+test("real MV3 keeps the pre-click scene and exactly one result per navigation", { timeout: 150_000 }, async (t) => {
+  let loads = 0;
+  const server = createServer((request, response) => {
+    const path = request.url.split("?")[0];
+    const stage = path === "/saved" ? (++loads === 1 ? "saved" : "reloaded") : path === "/other" ? "other" : "list";
+    response.writeHead(200, { "Content-Type": "text/html;charset=utf-8", "Cache-Control": "no-store" });
+    response.end(fixture(stage));
+  });
+  const profile = await mkdtemp(join(tmpdir(), "meccha-nav-"));
+  let context;
+  try {
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    context = await chromium.launchPersistentContext(profile, {
+      channel: "chromium", headless: true, viewport: null,
+      args: ["--window-size=1366,1000", "--enable-unsafe-extension-debugging",
+        `--disable-extensions-except=${extensionRoot}`, `--load-extension=${extensionRoot}`]
+    });
+    await context.route(/^https?:/, (route) => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+    const isRecorder = (w) => w.url().endsWith("/background/service-worker.js");
+    let worker = context.serviceWorkers().find(isRecorder) ||
+      await context.waitForEvent("serviceworker", { predicate: isRecorder, timeout: 15_000 });
+    const target = await context.newPage();
+    await target.goto(`${origin}/list?probe=${canary}`);
+    await target.bringToFront();
+    const panel = await openPanel(context, worker, target.url());
+    const live = () => worker.evaluate(async () => {
+      const { activeCaptureSession: session, captureScreenshotAt } =
+        await chrome.storage.session.get(["activeCaptureSession", "captureScreenshotAt"]);
+      if (!session) return null;
+      return { phase: session.phase, tabId: session.tabId, events: session.events,
+        pending: Boolean(captureScreenshotAt?.pending) || session.events.some((event) => {
+          const ref = session.stepImageRefs?.find((candidate) => candidate.eventId === event.eventId);
+          return !ref || ["queued", "capturing"].includes(ref.status);
+        }),
+        lastShot: captureScreenshotAt?.completedAt || 0 };
+    });
+    await panel("start");
+    const initial = await until(live, (state) => state?.phase === "recording", "Recording missing");
+    const documentId = () => until(() => worker.evaluate(async (tabId) => {
+      const [frame] = await chrome.scripting.executeScript({ target: { tabId },
+        func: () => typeof globalThis.__mecchaManualRecorder === "function" });
+      return frame?.result && frame.documentId;
+    }, initial.tabId), Boolean, "No top-frame recorder");
+    const first = await documentId();
+    const ready = async (lastShot) => {
+      await until(live, (state) => state?.lastShot > lastShot && !state.pending, "No new frame for the changed scene");
+      await delay(150); // Allow the post-capture viewport check to complete.
+    };
+    await ready(0);
+    assert.equal((await live()).events.length, 0, "Preparation must not create a step");
+    const segments = [];
+    const record = async (name, kinds, act, stage, source, optional = false) => {
+      const start = (await live()).events.length;
+      const geometry = source && await target.locator("button:visible").evaluate((button) => {
+        const { left, top, width, height } = button.getBoundingClientRect();
+        return { x: left / innerWidth, y: top / innerHeight, width: width / innerWidth, height: height / innerHeight };
+      });
+      await act();
+      await target.locator(`body[data-stage="${stage}"]`).waitFor({ state: "attached", timeout: 5_000 });
+      // Wait through the real 40ms history / 250ms scroll timers and the
+      // 500ms screenshot budget. A delayed write restarts the quiet period.
+      let previous, quietSince;
+      const state = await until(live, (value) => {
+        const key = [value?.events.length, value?.pending, value?.lastShot].join("/");
+        if (key !== previous) { previous = key; quietSince = Date.now(); }
+        return value?.events.length > start && !value.pending && Date.now() - quietSince >= 800;
+      }, "Action or image did not settle for " + name);
+      assert.equal(state.phase, "recording");
+      segments.push({ name, kinds, start, end: state.events.length, geometry, source, stage, optional });
+    };
+    const click = () => target.locator("button:visible").click();
+    const scrollDown = async () => {
+      await target.mouse.wheel(0, 320);
+      await target.waitForFunction(() => scrollY >= 200);
+    };
+    await record("explicit wheel scroll", ["scroll"], scrollDown, "list");
+    await record("SPA push + replace + automatic return to top", ["click", "navigation"], click, "detail", "list");
+    assert.equal(await target.evaluate(() => scrollY), 0);
+    assert.equal(await documentId(), first);
+    await record("form submission into a new document", ["click", "navigation"], click, "saved", "detail");
+    const second = await documentId();
+    assert.notEqual(second, first);
+    const beforeReload = target.url();
+    await record("reload at the same URL", ["navigation"], () => target.reload(), "reloaded");
+    assert.equal(target.url(), beforeReload);
+    assert.notEqual(await documentId(), second);
+
+    // A settled DOM change must cause a fresh preparation, not reuse of the
+    // previous color. A mutation on pointerdown must invalidate even sooner.
+    const previous = (await live()).lastShot;
+    await target.evaluate(() => window.show("changed"));
+    await ready(previous);
+    await record("fresh pre-click pixels after mutation", ["click", "navigation"], click, "confirm", "changed");
+    await record("mutation between pointerdown and click", ["click", "navigation"], click, "idle", "pressed", true);
+
+    // Updating the div through CSSOM produces no MutationObserver record.
+    // Keep the pointer still so pointerover cannot renew the idle frame.
+    const beforeIdle = (await live()).lastShot;
+    await target.evaluate(() => window.show("idle"));
+    await ready(beforeIdle);
+    const idleShot = (await live()).lastShot;
+    await target.evaluate(() => window.paint("expired"));
+    await delay(8250);
+    assert.equal((await live()).lastShot, idleShot, "An idle page must not continuously refresh pre-click images");
+    await record("expired pre-click image", ["click", "navigation"], click, "switch", "expired", true);
+
+    const other = await context.newPage();
+    await other.goto(origin + "/other");
+    await other.bringToFront();
+    const active = () => worker.evaluate(async (id) => (await chrome.tabs.get(id)).active, initial.tabId);
+    await until(active, (value) => value === false, "Original tab must be inactive");
+    const inactive = await live();
+    await other.locator("#go").click();
+    await target.evaluate(() => window.paint("returned"));
+    await delay(650);
+    assert.equal((await live()).events.length, inactive.events.length, "A click in the other tab was recorded");
+    await target.bringToFront();
+    await until(active, Boolean, "Original tab did not reactivate");
+    await record("no image from another tab or a previous activation", ["click", "navigation"], click, "end", "returned", true);
+
+    const lastDocument = await documentId();
+    await record("hash change without a click", ["navigation"],
+      () => target.evaluate(() => { location.hash = "preview"; }), "end");
+    assert.equal(new URL(target.url()).hash, "#preview");
+    await record("back with popstate and hashchange", ["navigation"], () => target.goBack(), "end");
+    assert.equal(new URL(target.url()).hash, "");
+    assert.equal(await documentId(), lastDocument);
+    await record("scroll down before independent navigation", ["scroll"], scrollDown, "end");
+    await record("deliberate return to top immediately after history change", ["navigation", "scroll"], async () => {
+      await target.evaluate(() => history.pushState({}, "", "/manual-scroll"));
+      await delay(70);
+      await target.mouse.wheel(0, -600);
+      await target.waitForFunction(() => scrollY === 0);
+    }, "end");
+
+    // The same button moves with CSS alone. The actual hit point remains
+    // inside it, but its new left edge was empty in the prepared image.
+    await target.mouse.move(430, 420);
+    const preHover = (await live()).lastShot;
+    await target.evaluate(() => window.show("hover"));
+    await ready(preHover);
+    assert.equal((await target.locator("#go").boundingBox()).x, 100);
+    await target.mouse.move(219, 132);
+    await target.waitForFunction(() => document.querySelector("#go").getBoundingClientRect().left === 20);
+    await record("CSS-only hover movement", ["click", "navigation"],
+      () => target.mouse.click(219, 132), "afterHover", "hover", true);
+
+    await verifyDynamicScenes(t, { target, live, ready, record, click });
+    await record("same-document navigation after worker restart", ["navigation"], async () => {
+      worker = await restartDuringNavigation(context, worker, target);
+    }, "afterPassword");
+    assert.equal(await documentId(), lastDocument);
+
+    const final = await live();
+    const leakedInput = await worker.evaluate(async (canaries) => {
+      const state = JSON.stringify([await chrome.storage.session.get("activeCaptureSession"),
+        await chrome.storage.local.get("captureRecoveryJournal")]);
+      return canaries.some((text) => state.includes(text));
+    }, Object.values(syntheticFields));
+    assert.equal(leakedInput, false, "A field value entered session or recovery metadata");
+    const editorOpened = context.waitForEvent("page", { timeout: 15_000 });
+    await panel("finish");
+    const editor = await editorOpened;
+    await editor.waitForSelector("#steps li", { timeout: 10_000 });
+    const { images, steps } = await readDraft(editor);
+    await verifyDraft(t, { images, steps, events: final.events, segments, origin, documentIds: [first, second, lastDocument] });
+  } finally {
+    await context?.close();
+    await new Promise((resolve) => server.close(resolve));
+    await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});

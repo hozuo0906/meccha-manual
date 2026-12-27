@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { readFile, mkdir, writeFile } from "node:fs/promises";
-import { resolve, extname } from "node:path";
+import { resolve, extname, sep } from "node:path";
 import test from "node:test";
 import { chromium } from "./support/test-browser.mjs";
 
@@ -20,7 +20,8 @@ window.fixture = {
      stepImageRefs: Array.from({length:count}, (_,i) => ({eventId:'event-'+i, status:'ready', version:1}))};
    this.images = this.state.events.map(event=>({sessionId:'synthetic-session',eventId:event.eventId,id:'image-'+event.eventId,version:1,status:'ready',dataUrl:image}));
  },
- draftStore: {list: async()=>{if(fixture.draftsFailure) throw Error('SYNTHETIC_LIST_FAILURE');return fixture.drafts;}},
+ draftReads: 0,
+ draftStore: {list: async()=>{fixture.draftReads++;if(fixture.draftsFailure) throw Error('SYNTHETIC_LIST_FAILURE');return fixture.drafts;}},
  imageStore: {list: async()=>{if(fixture.imagesFailure) throw Error('SYNTHETIC_IMAGE_FAILURE');return fixture.images;}}
 };
 window.chrome = {
@@ -39,10 +40,18 @@ window.chrome = {
        if(message.type==='capture:finish') fixture.state.phase='finish_failed';
        return {ok:false,error:'SYNTHETIC_DENIAL'};
      }
-     if(message.type==='capture:start') fixture.setState('recording');
+     if(message.type==='capture:start') {
+       fixture.setState('recording');
+       fixture.state.mode=message.mode;
+       return {ok:true,value:{sessionId:fixture.state.sessionId}};
+     }
      if(message.type==='capture:pause') fixture.state.phase='paused';
      if(message.type==='capture:resume') fixture.state.phase='recording';
-     if(message.type==='capture:cancel') fixture.state={};
+     if(message.type==='capture:cancel') {
+       fixture.cancelSession=message.sessionId;
+       if (message.sessionId!==fixture.state.sessionId) return {ok:false,error:"SYNTHETIC_SESSION_CHANGED"};
+       fixture.state={};
+     }
      if(message.type==='capture:restore') fixture.state={};
      if(message.type==='capture:finish') {
        fixture.drafts=[{id:'synthetic-draft',title:'申請内容を確認する手順書',steps:fixture.state.events||[],screenshots:[{id:'image',dataUrl:image}]}];
@@ -63,6 +72,17 @@ window.chrome = {
 };
 const scenario = new URLSearchParams(location.search).get('scenario');
 if (scenario === 'recording') fixture.setState('recording',18);
+if (scenario === 'review') {
+  fixture.setState('recording',2);
+  fixture.state.events[0].label='申請一覧';
+  fixture.state.events[1].label='確認';
+  for (const ref of fixture.state.stepImageRefs) ref.status='protected';
+  for (const entry of fixture.images) {
+    entry.status='protected';
+    entry.privacyReview={reviewRequired:true,reasonCodes:['manual_image_review']};
+    entry.annotations=[{type:'rectangle',x:420/640,y:242/360,width:160/640,height:46/360}];
+  }
+}
 if (scenario === 'paused') fixture.setState('paused',3);
 if (scenario === 'restore') fixture.state = {phase:'restore_pending',restorePending:true};
 if (scenario === 'cancel_failed') fixture.state = {phase:'cancel_failed'};
@@ -80,7 +100,7 @@ async function withBrowser(run) {
         return;
       }
       const file = resolve(root, `.${path}`);
-      if (!file.startsWith(`${root}/`)) { response.writeHead(404).end(); return; }
+      if (!file.startsWith(root + sep)) { response.writeHead(404).end(); return; }
       let bytes = await readFile(file);
       response.setHeader("Content-Type", ({".html":"text/html; charset=utf-8",".js":"text/javascript",".css":"text/css",".png":"image/png"})[extname(file)] || "application/octet-stream");
       if (file.endsWith(".html")) bytes = bytes.toString().replace('<script type="module"', `<script>${fixture}</script><script type="module"`);
@@ -129,14 +149,12 @@ for (const surface of ["popup", "sidepanel"]) {
     await page.screenshot({path:resolve(evidence,`${surface}-starting.png`)});
     await page.waitForFunction(()=>fixture.state.phase==='recording' && !document.querySelector('#finish').disabled);
     assert.equal(await page.evaluate(()=>fixture.messages.filter(value=>value==='capture:start').length),1);
-    if(surface==='sidepanel') {
-      assert.equal(await page.locator('#liveImageSummary').isVisible(),false, 'empty live counters stay hidden');
-      await page.locator('#pause').click();
-      await page.waitForFunction(()=>fixture.state.phase==='paused' && !document.querySelector('#resume').disabled);
-      assert.match(await page.locator('#introTitle').textContent(),/一時停止/);
-      await page.locator('#resume').click();
-      await page.waitForFunction(()=>fixture.state.phase==='recording' && !document.querySelector('#pause').disabled);
-    }
+    if(surface==='sidepanel') assert.equal(await page.locator('#liveImageSummary').isVisible(),false, 'empty live counters stay hidden');
+    await page.locator('#pause').click();
+    await page.waitForFunction(()=>fixture.state.phase==='paused' && !document.querySelector('#resume').disabled);
+    assert.match(await page.locator(surface==='sidepanel'?'#introTitle':'#recordingState').textContent(),/一時停止/);
+    await page.locator('#resume').click();
+    await page.waitForFunction(()=>fixture.state.phase==='recording' && !document.querySelector('#pause').disabled);
     await page.evaluate(()=>{fixture.delay=0;fixture.failure='capture:finish';});
     await page.locator('#finish').click();
     await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('確認できません'));
@@ -163,6 +181,7 @@ for (const surface of ["popup", "sidepanel"]) {
       await page.setViewportSize({width,height:720});
       await page.goto(`${url}?scenario=drafts`);
       await page.waitForFunction(()=>!document.querySelector('#draftSection').hidden);
+      assert.equal(await page.locator("#draftSection img").count(), 0, "a list cannot expose the source pixels of a redacted draft");
       assert.doesNotMatch(await page.locator('#status').textContent(),/状態を確認しています/);
       await checkLayout(page);
       await page.screenshot({path:resolve(evidence,`${surface}-${width}-long-draft.png`)});
@@ -189,6 +208,104 @@ for (const surface of ["popup", "sidepanel"]) {
     await page.close();
   }));
 }
+
+for (const surface of ["popup", "sidepanel"]) {
+  test(`${surface} confirms discard, binds it to one session and preserves responsive controls`, { timeout: 30_000 }, async () => withBrowser(async (browser, base) => {
+    const page = await browser.newPage({ viewport: { width: 280, height: 560 }, reducedMotion: "reduce" });
+    await page.goto(`${base}/${surface}/${surface}.html`);
+    await page.waitForFunction(() => !document.querySelector("#start").disabled);
+    const modes = await page.locator("#mode option").evaluateAll((options) => options.map((option) => option.value));
+    assert.deepEqual(modes, ["pc", "smartphonePortrait", "smartphoneLandscape", "tabletPortrait", "tabletLandscape"]);
+    for (const mode of modes) {
+      await page.selectOption("#mode", mode);
+      assert.equal(await page.locator("#modeNote").isVisible(), mode !== "pc");
+      assert.equal(await page.locator(".mode-picker .icon:visible").count(), 1);
+      assert.ok(await page.locator("#start").evaluate((button) => button.getBoundingClientRect().bottom <= innerHeight));
+      await checkLayout(page);
+    }
+    await page.screenshot({ path: resolve(evidence, surface + "-tablet-mode.png") });
+    await page.locator("#start").click();
+    await page.locator("#pause").waitFor();
+    assert.equal(await page.evaluate(() => fixture.state.mode), "tabletLandscape");
+    assert.equal(await page.locator("#mode").isVisible(), false);
+    assert.equal(await page.locator("#modeBadge").innerText(), "タブレット（横）");
+    await page.screenshot({ path: resolve(evidence, surface + "-awaiting-steps.png") });
+    await page.locator("#cancel").focus();
+    await page.keyboard.press("Enter");
+    await page.locator("#discardDialog").waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement.value), "keep");
+    await checkLayout(page);
+    await page.screenshot({ path: resolve(evidence, surface + "-discard-confirm.png") });
+    await page.keyboard.press("Escape");
+    await page.locator("#discardDialog").waitFor({ state: "hidden" });
+    assert.equal(await page.evaluate(() => fixture.messages.includes("capture:cancel")), false);
+    assert.equal(await page.evaluate(() => document.activeElement.id), "cancel");
+    await page.locator("#cancel").click();
+    await page.locator("#discardDialog [value=discard]").click();
+    await page.waitForFunction(() => !document.querySelector("#start").disabled && !document.querySelector("#start").hidden);
+    assert.equal(await page.evaluate(() => fixture.cancelSession), "synthetic-session");
+    assert.equal(await page.evaluate(() => fixture.messages.filter((m) => m === "capture:cancel").length), 1);
+    await page.goto(`${base}/${surface}/${surface}.html?scenario=recording`);
+    await page.locator("#cancel").click();
+    await page.evaluate(() => { fixture.state.sessionId = "new-session"; });
+    if (surface === "sidepanel") {
+      await page.locator("#discardDialog").waitFor({ state: "hidden" });
+      assert.equal(await page.evaluate(() => fixture.messages.includes("capture:cancel")), false);
+    } else {
+      await page.locator("#discardDialog [value=discard]").click();
+      await page.waitForFunction(() => fixture.cancelSession && !document.querySelector("#cancel").disabled);
+      assert.equal(await page.evaluate(() => fixture.cancelSession), "synthetic-session");
+    }
+    assert.equal(await page.evaluate(() => fixture.state.sessionId), "new-session");
+    await page.close();
+  }));
+}
+
+test("sidepanel distinguishes saved raw images from reviewed images and aligns the recorded click", { timeout: 30_000 }, async () => withBrowser(async (browser, base) => {
+  const page = await browser.newPage({ viewport: { width: 360, height: 720 }, reducedMotion: "reduce" });
+  await page.goto(base + "/sidepanel/sidepanel.html?scenario=review");
+  await page.waitForFunction(() => document.querySelector(".is-current img")?.naturalWidth > 0);
+  assert.match(await page.locator("#liveCurrentStatus").textContent(), /保存済み.*要確認/);
+  assert.equal(await page.locator("#liveImageSummary").textContent(), "画像あり 2/2・要確認 2");
+  assert.doesNotMatch(await page.locator("body").innerText(), /保護した領域|安全な画像/);
+  assert.equal(await page.evaluate(() => document.getAnimations().length), 0, "motion preferences apply to state and step transitions");
+  const firstImage = await page.locator(".step-card img").first().elementHandle();
+  for (const [width, height] of [[360,720],[280,560],[320,480]]) {
+    await page.setViewportSize({ width, height });
+    await page.waitForFunction(() => {
+      const list = document.querySelector("#liveSection");
+      return list.scrollHeight - list.scrollTop - list.clientHeight < 2;
+    });
+    await checkLayout(page);
+    const bounds = await page.locator(".is-current").evaluate((step) => {
+      const image = step.querySelector("img").getBoundingClientRect();
+      const marker = step.querySelector(".click-target").getBoundingClientRect();
+      const scroller = document.querySelector("#liveSection").getBoundingClientRect();
+      return {
+        left: (marker.left - image.left) / image.width, top: (marker.top - image.top) / image.height,
+        width: marker.width / image.width, height: marker.height / image.height,
+        imageVisible: image.top >= scroller.top - 1 && image.bottom <= scroller.bottom + 1,
+        footerVisible: document.querySelector("#finish").getBoundingClientRect().bottom <= innerHeight
+      };
+    });
+    assert.equal(bounds.imageVisible, true, "the current screenshot fits the live list");
+    assert.equal(bounds.footerVisible, true, "the finish action stays visible");
+    for (const [key, expected] of Object.entries({ left: 420/640, top: 242/360, width: 160/640, height: 46/360 })) {
+      assert.ok(Math.abs(bounds[key] - expected) < .001, "position of " + key + " tracks the exact image");
+    }
+    await page.screenshot({ path: resolve(evidence, `sidepanel-${width}-review.png`) });
+  }
+  await page.evaluate(() => {
+    fixture.state.events.push({eventId: "third", at: 3, kind: "input", label: "選択欄"});
+    fixture.state.stepImageRefs.push({eventId: "third", status: "queued", version: 1});
+  });
+  await page.waitForFunction(() => document.querySelector("#liveImageSummary").textContent.includes("準備中 1"));
+  assert.equal(await page.locator(".is-current .step-text p").textContent(), "選択欄から項目を選ぶ");
+  assert.match(await page.locator("#liveCurrentStep").textContent(), /選択欄から項目を選ぶ/);
+  assert.ok(await firstImage.evaluate((image) => image.isConnected), "unchanged screenshots survive a new step");
+  assert.equal(await page.evaluate(() => fixture.draftReads), 0, "returning to a recording must not load unrelated draft images");
+  await page.close();
+}));
 
 test('sidepanel follows the actual inner scroller, preserves reading position and exposes recovery states', {timeout:60_000}, async()=>withBrowser(async(browser,base)=>{
   const page=await browser.newPage({viewport:{width:360,height:720},reducedMotion:'reduce'});
@@ -227,7 +344,45 @@ test('sidepanel follows the actual inner scroller, preserves reading position an
   await page.close();
 }));
 
-async function recordingHarness(surface, initialState = {}, {draftsFail = false, imagesFail = false, statusFailsAfterStart = false, initialDrafts = []} = {}) {
+test("sidepanel respects a scroll on the first frame after following new steps", { timeout: 20_000 }, async () => withBrowser(async (browser, base) => {
+  const page = await browser.newPage({ viewport: { width: 320, height: 560 }, reducedMotion: "reduce" });
+  await page.goto(base + "/sidepanel/sidepanel.html");
+  await page.waitForFunction(() => !document.querySelector("#start").disabled);
+  const atBottom = await page.evaluate(() => new Promise((resolveAtBottom) => {
+    const list = document.querySelector("#liveSection");
+    const observer = new MutationObserver(() => {
+      observer.disconnect();
+      requestAnimationFrame(() => {
+        const atBottom = list.scrollTop > 0 && list.scrollHeight - list.scrollTop - list.clientHeight < 2;
+        list.scrollTop = 0;
+        resolveAtBottom(atBottom);
+      });
+    });
+    observer.observe(document.querySelector("#liveSteps"), { childList: true });
+    fixture.setState("recording", 20);
+  }));
+  assert.equal(atBottom, true, "the panel followed the new steps before the reader scrolled");
+  await page.evaluate(() => fixture.setState("recording", 21));
+  await page.waitForFunction(() => document.querySelectorAll(".step-card").length === 21);
+  assert.ok(await page.locator("#liveSection").evaluate((list) => list.scrollTop < 5), "no queued follow may override the reader");
+  assert.equal(await page.locator("#liveLatest").isVisible(), true);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.locator("#liveLatest").focus();
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => {
+    const list = document.querySelector("#liveSection");
+    return list === document.activeElement && document.querySelector("#liveLatest").hidden &&
+      list.scrollHeight - list.scrollTop - list.clientHeight < 2;
+  });
+  await page.evaluate(() => fixture.setState("recording", 22));
+  await page.waitForFunction(() => document.querySelectorAll(".step-card").length === 22);
+  assert.equal(await page.locator(".is-current .step-text").evaluate((text) => getComputedStyle(text).animationName), "step-appear");
+  await page.keyboard.press("Home");
+  await page.waitForFunction(() => !document.querySelector("#liveLatest").hidden && document.querySelector("#liveSection").scrollTop < 5);
+  await page.close();
+}));
+
+async function recordingHarness(surface, initialState = {}, {draftsFail = false, imagesFail = false, statusFailsAfterStart = false, lostReply, initialDrafts = []} = {}) {
   const vm = await import('node:vm');
   const source = (await readFile(resolve(root, surface, `${surface}.js`), 'utf8')).replace(/^import .*;\r?\n/gm, '');
   const elements = new Map();
@@ -262,6 +417,8 @@ async function recordingHarness(surface, initialState = {}, {draftsFail = false,
         if(message.type==='capture:status'){if(statusFailsAfterStart && state.phase==='recording') throw Error('SYNTHETIC_STATE_UNAVAILABLE');return {ok:true,value:state};}
         if(pending===message.type) await new Promise(resolve=>{release=resolve;});
         if(message.type==='capture:start'||message.type==='capture:resume')state={phase:'recording',recording:true,sessionId:'synthetic-session'};
+        if(message.type==='capture:pause')state={...state,phase:'paused',recording:false};
+        if(message.type===lostReply)throw Error('SYNTHETIC_LOST_REPLY');
         if(message.type==='capture:restore')return {ok:false,error:'SYNTHETIC_RESTORE_DENIAL'};
         return {ok:true,value:{}};
       }},
@@ -273,6 +430,15 @@ async function recordingHarness(surface, initialState = {}, {draftsFail = false,
 }
 
 for(const surface of ['popup','sidepanel']) {
+  test(`unit: ${surface} reconciles lost replies with the persisted capture phase`, async()=>{
+    for (const [action, phase, next] of [['start',null,'pause'],['pause','recording','resume'],['resume','paused','pause']]) {
+      const view=await recordingHarness(surface,{ phase },{lostReply:'capture:'+action});
+      await view.click('#'+action);
+      assert.equal(view.elements.get('#'+next).hidden,false);
+      assert.equal(view.elements.get('#'+next).disabled,false);
+      assert.doesNotMatch(view.elements.get('#status').textContent,/できません|停止中…|開始しています|再開中/);
+    }
+  });
   test(`unit: ${surface} sends one start while repeated controls are pending`,async()=>{
     const view=await recordingHarness(surface);
     view.hold('capture:start');
@@ -302,6 +468,14 @@ for(const surface of ['popup','sidepanel']) {
     assert.equal(view.elements.get('#restore').disabled,false);
   });
 }
+
+test('unit: popup keeps recording available when the local draft list cannot be read', async()=>{
+  const view=await recordingHarness('popup',{}, {draftsFail:true});
+  assert.match(view.elements.get('#status').textContent,/下書き一覧を読み込めません/);
+  assert.equal(view.elements.get('#start').disabled,false);
+  await view.click('#start');
+  assert.equal(view.elements.get('#pause').hidden,false);
+});
 
 
 test('unit: sidepanel keeps acknowledged recording state when the saved-draft list fails',async()=>{

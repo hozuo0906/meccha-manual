@@ -1,10 +1,13 @@
 import { draftStore } from "../storage/draft-store.js";
 
 const mode = document.querySelector("#mode");
+const modeBadge = document.querySelector("#modeBadge");
 const start = document.querySelector("#start");
 const finish = document.querySelector("#finish");
+const pause = document.querySelector("#pause");
 const resume = document.querySelector("#resume");
 const cancel = document.querySelector("#cancel");
+const discardDialog = document.querySelector("#discardDialog");
 const status = document.querySelector("#status");
 const restore = document.querySelector("#restore");
 const draftSection = document.querySelector("#draftSection");
@@ -23,10 +26,28 @@ function syncDraftRecoveryPlacement(recovery = false) {
 }
 
 function syncControlAvailability() {
-  const active = ["recording", "paused", "finish_failed", "reinjection_failed", "cancel_failed"].includes(currentCaptureState.phase);
-  mode.disabled = operationInFlight || active || Boolean(currentCaptureState.restorePending) || currentCaptureState.phase === "starting";
-  for (const button of [start, finish, resume, cancel, restore, openDraft]) button.disabled = operationInFlight;
-  start.disabled = operationInFlight || !captureStateAvailable;
+  for (const button of [start, pause, finish, resume, cancel, restore]) button.disabled = operationInFlight || !captureStateAvailable;
+  mode.disabled = start.disabled || start.hidden;
+  recentDraft.disabled = openDraft.disabled = operationInFlight;
+}
+
+function showUnavailable() {
+  captureStateAvailable = false;
+  syncControlAvailability();
+  recordingState.textContent = "確認できません";
+  recordingState.setAttribute?.("data-phase", "unavailable");
+  status.setAttribute?.("data-tone", "error");
+  status.textContent = "記録の状態を確認できませんでした。もう一度この画面を開いて確認してください。";
+}
+
+async function refreshCaptureState() {
+  try {
+    const state = await send({ type: "capture:status" });
+    if (!state || typeof state !== "object" || Array.isArray(state)) throw new Error("INVALID_CAPTURE_STATUS");
+    renderCaptureState(state);
+  } catch {
+    showUnavailable();
+  }
 }
 
 async function withBusy(button, label, action) {
@@ -37,18 +58,19 @@ async function withBusy(button, label, action) {
   button.textContent = label;
   button.setAttribute?.("aria-busy", "true");
   syncControlAvailability();
+  status.setAttribute?.("data-tone", "info");
   status.textContent = label;
   try { await action(); }
   finally {
     operationInFlight = false;
-    button.textContent = originalLabel;
+    button.textContent = button === cancel && currentCaptureState.phase === "cancel_failed" ? "もう一度キャンセル" : originalLabel;
     button.removeAttribute?.("aria-busy");
     syncControlAvailability();
     const focusUnclaimed = !document.activeElement || document.activeElement === document.body || document.activeElement === button;
     if (hadFocus && focusUnclaimed) {
       if (!button.hidden && !button.disabled && button.getClientRects?.().length) button.focus({ preventScroll: true });
       else if (status.textContent.includes("編集画面を開けません")) status.focus?.();
-      else [resume, restore, finish, start].find((target) => !target.hidden && !target.disabled && target.getClientRects?.().length)?.focus({ preventScroll: true });
+      else [pause, resume, restore, finish, start].find((target) => !target.hidden && !target.disabled && target.getClientRects?.().length)?.focus({ preventScroll: true });
     }
   }
 }
@@ -64,16 +86,21 @@ function renderCaptureState(state = {}) {
   captureStateAvailable = true;
   syncDraftRecoveryPlacement();
   const active = ["recording", "paused", "finish_failed", "reinjection_failed", "cancel_failed"].includes(state.phase);
-  const waitingForRestore = Boolean(state.restorePending || state.phase === "starting");
+  const waitingForRestore = Boolean(state.restorePending || state.phase === "starting" || state.phase === "restore_pending");
   const phase = waitingForRestore ? "restore_pending" : state.phase || "idle";
-  recordingState.textContent = ({ recording: "記録中", paused: "一時停止中", finish_failed: "終了できません", reinjection_failed: "再開が必要", cancel_failed: "取消を再試行", restore_pending: "復元が必要" })[phase] || "準備完了";
+  recordingState.textContent = ({ recording: "操作を記録中", paused: "一時停止中", finish_failed: "終了できません", reinjection_failed: "再開が必要", cancel_failed: "取消を再試行", restore_pending: "復元が必要" })[phase] || "準備完了";
   recordingState.setAttribute?.("data-phase", phase);
+  status.setAttribute?.("data-tone", phase.endsWith("_failed") ? "error" : waitingForRestore || state.captureLimitReached ? "warning" : "info");
   if (state.mode) mode.value = state.mode;
+  modeBadge.textContent = state.mode === "pc" ? "PC" : state.mode ? mode.selectedOptions?.[0]?.textContent || "" : "";
   start.hidden = active || waitingForRestore;
   mode.disabled = active || waitingForRestore;
-  finish.hidden = !active || state.phase === "cancel_failed";
+  finish.hidden = !active || state.phase === "cancel_failed" || (waitingForRestore && state.phase !== "recording");
+  pause.hidden = state.phase !== "recording" || waitingForRestore;
   cancel.hidden = !active && !waitingForRestore;
-  resume.hidden = !["paused", "reinjection_failed"].includes(state.phase) || Boolean(state.captureLimitReached);
+  cancel.textContent = state.phase === "cancel_failed" ? "もう一度キャンセル" : "破棄";
+  cancel.setAttribute?.("aria-haspopup", state.phase === "cancel_failed" ? "false" : "dialog");
+  resume.hidden = !["paused", "reinjection_failed"].includes(state.phase) || Boolean(state.captureLimitReached) || waitingForRestore;
   restore.hidden = !waitingForRestore;
   syncControlAvailability();
 
@@ -87,10 +114,12 @@ function renderCaptureState(state = {}) {
     status.textContent = "終了処理の結果を確認できません。対象タブを開いて、もう一度終了してください。";
   } else if (state.phase === "cancel_failed") {
     status.textContent = "キャンセルが完了していません。記録データと復元情報は残っています。もう一度キャンセルしてください。";
+  } else if (state.captureLimitReached) {
+    status.textContent = "記録の上限に達しました。「終了して編集」で下書きを開いてください。";
   } else if (state.phase === "paused") {
-    status.textContent = "記録を一時停止しています。再開すると続きから記録します。";
+    status.textContent = "記録を始めたタブで「再開」を押してください。";
   } else if (state.recording || state.phase === "recording") {
-    status.textContent = "このタブだけを記録しています。操作が終わったら、記録を終了して手順書を編集してください。";
+    status.textContent = "記録を始めたタブで操作し、終わったら「終了して編集」を押してください。画像は未加工です。";
   } else {
     status.textContent = "";
   }
@@ -135,8 +164,8 @@ async function showFinishFailureOutcome() {
   }
   const draftsState = await refreshDrafts();
   renderCaptureState(current);
-  captureStateAvailable = statusAvailable;
-  syncControlAvailability();
+  if (!statusAvailable) showUnavailable();
+  status.setAttribute?.("data-tone", "error");
   status.textContent = finishFailureMessage(current, statusAvailable, draftsState);
 }
 
@@ -159,24 +188,28 @@ async function refreshDrafts() {
 }
 
 start.addEventListener("click", () => withBusy(start, "記録を開始しています…", async () => {
+  recordingState.textContent = "開始中";
+  recordingState.setAttribute?.("data-phase", "starting");
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    await send({ type: "capture:start", tabId: tab?.id, mode: mode.value });
-    renderCaptureState({ recording: true, phase: "recording" });
-  } catch (error) {
-    const current = await send({ type: "capture:status" }).catch(() => ({}));
-    renderCaptureState(current);
-    if (current.restorePending) {
+    const result = await send({ type: "capture:start", tabId: tab?.id, mode: mode.value });
+    renderCaptureState({ recording: true, phase: "recording", sessionId: result?.sessionId, mode: mode.value });
+  } catch {
+    await refreshCaptureState();
+    if (!captureStateAvailable) return;
+    if (currentCaptureState.restorePending) {
       status.textContent = "画面を元に戻せませんでした。復元情報は残っています。もう一度復元してください。";
       return;
     }
+    if (start.hidden) return;
     recordingState.textContent = "開始できません";
     recordingState.setAttribute?.("data-phase", "start_failed");
-    status.textContent = "記録を開始できませんでした。下書きは変更されていません。対象ページを開いて、もう一度お試しください。";
+    status.setAttribute?.("data-tone", "error");
+    status.textContent = "記録を開始できませんでした。記録したいページを開き、拡張機能のアイコンから再試行してください。";
   }
 }));
 
-finish.addEventListener("click", () => withBusy(finish, "記録を保存しています…", async () => {
+finish.addEventListener("click", () => withBusy(finish, "保存中…", async () => {
   let result;
   try {
     result = await send({ type: "capture:finish" });
@@ -192,17 +225,18 @@ finish.addEventListener("click", () => withBusy(finish, "記録を保存して�
   }
   let editorOpenError = null;
   try {
-    await chrome.tabs.create({ url: chrome.runtime.getURL(`editor/editor.html#${draftId}`) });
+    await chrome.tabs.create({ url: chrome.runtime.getURL(`editor/editor.html#${encodeURIComponent(draftId)}`) });
   } catch (error) {
     editorOpenError = error;
   }
   const draftsState = await refreshDrafts();
-  renderCaptureState({ restorePending: Boolean(restorePending) });
+  renderCaptureState({ restorePending: Boolean(restorePending), sessionId: restorePending ? draftId : null });
   if (restorePending) {
     return;
   } else if (editorOpenError) {
     recordingState.textContent = "編集待ち";
     recordingState.setAttribute?.("data-phase", "editor_failed");
+    status.setAttribute?.("data-tone", "error");
     if ([...(recentDraft.options || [])].some((option) => option.value === draftId)) recentDraft.value = draftId;
     status.textContent = savedDraftOpenMessage(draftsState);
     syncDraftRecoveryPlacement(true);
@@ -211,31 +245,64 @@ finish.addEventListener("click", () => withBusy(finish, "記録を保存して�
   }
 }));
 
-resume.addEventListener("click", () => withBusy(resume, "記録を再開しています…", async () => {
+pause.addEventListener("click", () => withBusy(pause, "停止中…", async () => {
+  // A rejected pause can already have persisted a paused session. Reconcile it
+  // before choosing between retry and resume, including capture limits.
+  await send({ type: "capture:pause" }).catch(() => undefined);
+  await refreshCaptureState();
+  if (captureStateAvailable && currentCaptureState.phase === "recording") {
+    status.setAttribute?.("data-tone", "error");
+    status.textContent = "一時停止できませんでした。記録は続いています。もう一度お試しください。";
+  }
+}));
+
+resume.addEventListener("click", () => withBusy(resume, "再開中…", async () => {
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     await send({ type: "capture:resume", tabId: tab?.id });
-    renderCaptureState({ recording: true, phase: "recording" });
-  } catch (error) {
-    status.textContent = "記録を再開できませんでした。結果を確認できません。対象タブを開いて、もう一度お試しください。";
+    renderCaptureState({ recording: true, phase: "recording", sessionId: currentCaptureState.sessionId, mode: currentCaptureState.mode });
+  } catch {
+    await refreshCaptureState();
+    if (captureStateAvailable && !resume.hidden) {
+      status.setAttribute?.("data-tone", "error");
+      status.textContent = "記録を再開できませんでした。記録を始めたタブに戻って、もう一度お試しください。";
+    }
   }
 }));
 
-cancel.addEventListener("click", () => withBusy(cancel, "キャンセルしています…", async () => {
-  try {
-    const result = await send({ type: "capture:cancel" });
-    renderCaptureState({ restorePending: result.restorePending });
-  } catch {
-    status.textContent = "キャンセルの結果を確認できません。対象タブを確認して、もう一度キャンセルしてください。";
-  }
-}));
+function discardRecording(sessionId) {
+  return withBusy(cancel, "破棄中…", async () => {
+    try {
+      const result = await send({ type: "capture:cancel", sessionId });
+      renderCaptureState({ restorePending: result.restorePending });
+      if (!result.restorePending) status.textContent = "記録を破棄しました。保存済みの下書きは残っています。";
+    } catch {
+      await refreshCaptureState();
+      if (captureStateAvailable && currentCaptureState.phase !== "cancel_failed") {
+        status.setAttribute?.("data-tone", "error");
+        status.textContent = "破棄の結果を確認できません。現在の記録を確認してください。";
+      }
+    }
+  });
+}
+
+cancel.addEventListener("click", () => {
+  if (operationInFlight || !captureStateAvailable || discardDialog.open) return;
+  const sessionId = currentCaptureState.sessionId ?? null;
+  if (currentCaptureState.phase === "cancel_failed") return discardRecording(sessionId);
+  discardDialog.returnValue = "keep";
+  discardDialog.addEventListener("close", () => {
+    if (discardDialog.returnValue === "discard" && captureStateAvailable) void discardRecording(sessionId);
+  }, { once: true });
+  discardDialog.showModal();
+});
 
 restore.addEventListener("click", () => withBusy(restore, "画面を復元しています…", async () => {
   try {
-    const result = await send({ type: "capture:restore" });
-    const current = await send({ type: "capture:status" }).catch(() => ({ restorePending: !result.restored }));
-    renderCaptureState(current);
+    await send({ type: "capture:restore" });
+    await refreshCaptureState();
   } catch {
+    status.setAttribute?.("data-tone", "error");
     status.textContent = "画面を復元できませんでした。復元情報は残っています。もう一度復元してください。";
   }
 }));
@@ -246,15 +313,16 @@ openDraft.addEventListener("click", () => withBusy(openDraft, "下書きを開�
     await chrome.tabs.create({ url: chrome.runtime.getURL(`editor/editor.html#${encodeURIComponent(recentDraft.value)}`) });
     status.textContent = "下書きの編集画面を開きました。";
   } catch {
+    status.setAttribute?.("data-tone", "error");
     status.textContent = "編集画面を開けませんでした。下書きはこの端末に残っています。もう一度開いてください。";
   }
 }));
 
 Promise.all([
-  send({ type: "capture:status" }).then(renderCaptureState, () => {
-    start.disabled = true;
-    recordingState.textContent = "確認できません";
-    status.textContent = "記録の状態を確認できませんでした。記録内容は変更していません。もう一度この画面を開いて確認してください。";
-  }),
+  refreshCaptureState(),
   refreshDrafts()
-]);
+]).then(([, drafts]) => {
+  if (drafts.available || !captureStateAvailable || operationInFlight || status.textContent) return;
+  status.setAttribute?.("data-tone", "warning");
+  status.textContent = "下書き一覧を読み込めませんでした。記録は開始できます。一覧を確認するにはもう一度開いてください。";
+});
