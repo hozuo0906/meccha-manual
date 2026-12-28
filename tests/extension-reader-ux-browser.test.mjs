@@ -142,22 +142,28 @@ test("a partially visible condition in the first heading is not mistaken for a c
   const condition = "予約日時と顧客名と担当者を照合し、重複の警告がないことと、予約名と担当者の両方が一致したことを確認した場合だけ「予約を確定」を押します。";
   for (const stepCount of [1, 3]) {
     await withReader(async page => {
+      const reader = page.locator("#readerScroll");
+      assert.equal(await reader.evaluate(el => el.scrollTop), 0);
+      await reader.press("Tab");
+      assert.ok(await page.locator(".reader-detail-action:focus").count(), "Tab reaches the action behind the instruction");
+      assert.equal(await page.locator("#practiceProgress").evaluate(el => el.value), 0);
       await page.keyboard.press("Escape");
       await page.keyboard.press("Escape");
       await page.locator("#manualPreview").waitFor({ state: "hidden" });
-      await page.setViewportSize({ width: 390, height: 780 });
+      await page.setViewportSize({ width: 390, height: 480 });
       await page.locator("#previewManual").click();
       const next = page.locator("#readerNext");
       const heading = page.locator("#reader-heading-0");
       const measure = () => heading.evaluate(el => {
         const view = document.getElementById("readerScroll").getBoundingClientRect();
         const box = el.getBoundingClientRect();
-        return { top: box.top - view.top, visible: view.bottom - box.top, height: box.height, window: innerHeight };
+        return { top: box.top - view.top, visible: view.bottom - box.top, height: box.height };
       });
       await settle(page);
-      // Leave the start of the instruction on screen, regardless of the font.
-      const full = await measure();
-      await page.setViewportSize({ width: 390, height: Math.round(full.window - full.visible + 60) });
+      // Scroll within one layout. Resizing across a compact header
+      // breakpoint can move this heading after its position was measured.
+      const start = await measure();
+      await page.locator("#readerScroll").evaluate((el, delta) => { el.scrollTop += delta; }, 60 - start.visible);
       await settle(page);
       const partial = await measure();
       assert.ok(partial.visible >= 50 && partial.visible < partial.height);
@@ -181,7 +187,10 @@ test("a partially visible condition in the first heading is not mistaken for a c
         await next.click();
         assert.equal(await page.locator("#readerPosition").textContent(), "手順 2 / 3");
       }
-    }, { stepCount, description: "架空の明日の予約を確認します。".repeat(7), firstHeading: condition.repeat(stepCount === 1 ? 1 : 5) });
+    }, {
+      stepCount, description: Array(14).fill("架空の明日の予約を確認します。").join("\n"),
+      firstHeading: condition.repeat(stepCount === 1 ? 2 : 7)
+    });
   }
 });
 
@@ -196,12 +205,15 @@ test("the first check below a visible heading remains one tap away", { timeout: 
     const measure = () => page.locator("#readerSteps .reader-context").first().evaluate(el => {
       const view = document.getElementById("readerScroll").getBoundingClientRect();
       const box = el.getBoundingClientRect();
-      return { top: box.top - view.top, remaining: view.bottom - box.bottom, height: box.height, window: innerHeight };
+      return { top: box.top - view.top, remaining: view.bottom - box.bottom, height: box.height };
     });
     await settle(page);
-    const full = await measure();
     assert.equal(await next.innerText(), "次へ");
-    await page.setViewportSize({ width: 390, height: Math.round(full.window - full.remaining - full.height / 2) });
+    await page.setViewportSize({ width: 390, height: 480 });
+    await settle(page);
+    const start = await measure();
+    await page.locator("#readerScroll").evaluate((el, delta) => { el.scrollTop -= delta; },
+      start.remaining + start.height / 2);
     await settle(page);
     const partial = await measure();
     assert.ok(partial.top > 0 && partial.remaining < 0 && partial.remaining > -partial.height, "only the check is cut off");
@@ -213,7 +225,7 @@ test("the first check below a visible heading remains one tap away", { timeout: 
     assert.equal(await page.locator("#readerPosition").textContent(), "手順 1 / 3");
     assert.equal(await next.innerText(), "次へ");
   }, {
-    description: "研修では「今日」の翌日にある仮予約を確定します。登場人物は架空です。".repeat(5),
+    description: Array(12).fill("明日の仮予約を確認します。").join("\n"),
     firstHeading: "「明日」を選びます。\n日付が翌日に切り替わったことを確認します。"
   });
 });
@@ -334,6 +346,50 @@ test("rotating a long preview keeps the chosen article and the paused exercise i
     await start.press("Enter");
     assert.equal(await page.locator("#readerPosition").innerText(), "手順 200 / 200");
   }, { stepCount: 200 });
+});
+
+test("a reduced wide image supports both a drag and a tap on the visible text", { timeout: 25000 }, async () => {
+  await withReader(async page => {
+    await page.setViewportSize({ width: 480, height: 320 });
+    await page.locator("#readerSteps section:visible .reader-enlarge").tap();
+    const view = page.locator("#zoomViewport");
+    const help = page.locator("#zoomHelp");
+    const canvas = page.locator("#zoomCanvas");
+    const ratio = () => page.locator("#actualZoom").innerText();
+    const start = await ratio();
+    assert.ok(parseInt(start) < 100);
+    assert.ok(await view.evaluate(n => n.scrollHeight > n.clientHeight));
+    assert.match(await help.innerText(), /押すと拡大/);
+    const box = await view.boundingBox();
+    const x = box.x + box.width * .33, y = box.y + box.height * .6;
+    const before = await view.evaluate(n => n.scrollTop);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y + 40, { steps: 5 });
+    await page.mouse.up();
+    await settle(page);
+    assert.ok(await view.evaluate(n => n.scrollTop) < before - 25, "drag pans the image");
+    assert.equal(await ratio(), start, "a drag cannot turn into a click");
+    const tap = async (mouse) => {
+      const image = await canvas.boundingBox();
+      const ax = (x - image.x) / image.width, ay = (y - image.y) / image.height;
+      if (mouse) await page.mouse.click(x, y);
+      else await page.touchscreen.tap(x, y);
+      await settle(page);
+      assert.equal(await ratio(), "100%");
+      const enlarged = await canvas.boundingBox();
+      assert.ok(Math.abs(enlarged.x + ax * enlarged.width - box.x - box.width / 2) < 6);
+      assert.ok(Math.abs(enlarged.y + ay * enlarged.height - box.y - box.height / 2) < 6);
+      assert.equal(await page.locator("#practiceProgress").evaluate(n => n.value), 0);
+    };
+    await tap(false);
+    await page.locator("#zoomTarget").tap();
+    await page.keyboard.press("ArrowUp");
+    await settle(page);
+    await tap(true);
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator("#practiceProgress").evaluate(n => n.value), 0);
+  }, { wide: true });
 });
 
 test("a wide field keeps its masked detail, label and whole location together on a small screen", { timeout: 30000 }, async () => {

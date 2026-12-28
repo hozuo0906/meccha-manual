@@ -685,6 +685,7 @@ test("guided copy previews the shorter manual and only rewrites selected templat
     await quick.click();
     assert.equal(await page.locator("#copyName").inputValue(), "「登録」までの操作手順");
     const result = page.getByRole("textbox", { name: "手順7 最後に確認すること（任意）" });
+    assert.equal(await result.getAttribute("placeholder"), "完了を判断できる表示");
     const jump = page.locator("#copyJump");
     const field = page.locator("#copyChoices input[type=text]").first();
     await field.fill("仮予約");
@@ -815,6 +816,7 @@ test("guided copy uses only author-entered option names for known selection inst
     assert.equal(await options.count(), 8);
     assert.deepEqual(await options.evaluateAll((inputs) => inputs.map((el) => el.value)), Array(8).fill(""));
     assert.match(await state.getAttribute("aria-label"), /「状態」で選ぶ項目名/);
+    assert.equal(await state.getAttribute("placeholder"), "選んだ項目の名前");
     assert.match(await page.locator(".copy-option small").first().textContent(), /個人情報/);
     await state.fill("取り消す例");
     await click("#cancelCopy");

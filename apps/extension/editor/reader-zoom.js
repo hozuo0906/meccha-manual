@@ -43,6 +43,7 @@ export function createReaderZoom() {
   get("dismissZoom").before(targetButton);
   let factor = 1;
   let drag;
+  let panned = false;
   let prior;
   const fit = () => Math.min(view.clientWidth / canvas.width, view.clientHeight / canvas.height, 4);
   function center() {
@@ -61,10 +62,11 @@ export function createReaderZoom() {
     canvas.style.height = height + "px";
     // The help line participates in flex layout. Resolve it before
     // centering the picture and measuring the first outline.
-    const canEnlarge = factor < 4 && width <= view.clientWidth && height <= view.clientHeight;
+    const fits = width <= view.clientWidth && height <= view.clientHeight;
+    const canEnlarge = factor < 1 || (factor < 4 && fits);
     canvas.toggleAttribute("data-enlarge", canEnlarge);
     get("zoomHelp").textContent = canEnlarge
-      ? "画像を押すと拡大"
+      ? (fits ? "画像を押すと拡大" : "押すと拡大、ドラッグで移動")
       : "スクロールや矢印キーで移動";
     view.scrollLeft = width * focus.x - view.clientWidth / 2;
     view.scrollTop = height * focus.y - view.clientHeight / 2;
@@ -137,21 +139,29 @@ export function createReaderZoom() {
   // Measure the painted image itself, excluding any margins around it.
   // A tap on this copy can only magnify pixels, never approve an image.
   canvas.addEventListener("click", event => {
-    if (!dialog.open || !prior || !canvas.hasAttribute("data-enlarge") || event.detail !== 1) return;
+    if (!dialog.open || !prior || panned || !canvas.hasAttribute("data-enlarge") || event.detail !== 1) return;
     const rect = canvas.getBoundingClientRect();
     zoom(Math.max(1, factor * 2), {
       x: (event.clientX - rect.left) / rect.width, y: (event.clientY - rect.top) / rect.height
     });
   });
   view.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0 || event.pointerType !== "mouse" || event.target !== canvas || canvas.hasAttribute("data-enlarge")) return;
-    drag = { x: event.clientX + view.scrollLeft, y: event.clientY + view.scrollTop, id: event.pointerId };
-    view.setPointerCapture(event.pointerId);
+    if (!event.isPrimary) return;
+    panned = false;
+    if (event.button !== 0 || event.pointerType !== "mouse" || event.target !== canvas) return;
+    if (view.scrollWidth <= view.clientWidth && view.scrollHeight <= view.clientHeight) return;
+    // A wide field may fit its outline while the rest of the picture still
+    // scrolls. Keep clicks on the canvas and distinguish them from a drag.
+    drag = { x: event.clientX, y: event.clientY, left: view.scrollLeft, top: view.scrollTop, id: event.pointerId };
+    canvas.setPointerCapture(event.pointerId);
   });
   view.addEventListener("pointermove", (event) => {
     if (drag?.id !== event.pointerId) return;
-    view.scrollLeft = drag.x - event.clientX;
-    view.scrollTop = drag.y - event.clientY;
+    const dx = drag.x - event.clientX, dy = drag.y - event.clientY;
+    if (!panned && Math.hypot(dx, dy) < 4) return;
+    panned = true;
+    view.scrollLeft = drag.left + dx;
+    view.scrollTop = drag.top + dy;
   });
   view.addEventListener("lostpointercapture", () => { drag = null; });
   dialog.addEventListener("close", () => {

@@ -43,9 +43,9 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
   viewSwitch.className = "reader-view-switch";
   viewSwitch.addEventListener("click", () => {
     if (!dialog.open || !exercising || !viewSwitch.isConnected || !marker?.bounds?.views ||
-        marker.canvas !== detailSource || !detailSource.parentElement.dataset.painted) return;
+        marker.canvas !== practiceCanvas || !practiceCanvas.parentElement.dataset.painted) return;
     marker.view = (marker.view + 1) % marker.bounds.views.length;
-    if (!paintDetail(detailSource, marker.bounds, marker.view)) {
+    if (!paintDetail(practiceCanvas, marker.bounds, marker.view)) {
       clearDetail();
       marker.hit.focus();
     }
@@ -69,7 +69,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
   let route = "all";
   let pausedAt = null;
   let followTarget = false;
-  let detailSource = null;
+  let practiceCanvas = null;
   let lastPress = null;
 
   // The next marker can replace the previous one under a moving finger.
@@ -217,6 +217,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     clearDetail();
     followTarget = false;
     body.hidden = hint.hidden = true;
+    watchPracticeCanvas(null);
     done.hidden = false;
     position.textContent = "練習結果";
     scroll.scrollTop = 0;
@@ -241,6 +242,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
   }
   function setPractice(active) {
     exercising = active;
+    if (!active) watchPracticeCanvas(null);
     lastPress = null;
     followTarget = false;
     if (pressed.size) targetsByStep.forEach((_, index) => markPracticed(index));
@@ -273,10 +275,6 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     marker?.showView();
     detail.remove();
     detailImage.width = detailImage.height = 1;
-    if (detailSource) {
-      observer.observe(detailSource);
-      detailSource = null;
-    }
   }
   function paintDetail(canvas, bounds, index = 0) {
     const { y, w, h, views } = bounds;
@@ -328,14 +326,8 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
       detailLabel.textContent = "操作箇所";
       detail.replaceChildren(detailLabel, detailImage);
     }
-    if (exercising) {
-      // Inserting the crop above its source can push the source out of the
-      // preload area, which would remove the crop and pull the source back.
-      // Retain just this step until the crop is removed or the reader moves.
-      observer.unobserve(canvas);
-      detailSource = canvas;
-      canvas.parentElement.before(detail);
-    } else section.append(detail);
+    if (exercising) canvas.parentElement.before(detail);
+    else section.append(detail);
   }
   function refreshDetail() {
     const focused = detail.contains(document.activeElement) ? document.activeElement : null;
@@ -392,11 +384,26 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
   }
   const observer = new IntersectionObserver((entries) => {
     for (const { target, isIntersecting } of entries) {
-      if (!target.isConnected || !dialog.open || target === detailSource) continue;
+      if (!target.isConnected || !dialog.open || target === practiceCanvas) continue;
       if (!isIntersecting) release(target);
       else if (!target.parentElement.dataset.painted) void paint(target);
     }
   }, { root: scroll, rootMargin: "300px 0px" });
+
+  // A long instruction can put the next focusable target outside the preload
+  // margin. Prepare just the current exercise even there. Inserting a close-up
+  // must not evict its own source or let Tab bypass the target.
+  function watchPracticeCanvas(canvas) {
+    if (canvas === practiceCanvas) return;
+    if (practiceCanvas?.isConnected) {
+      if (body.hidden || practiceCanvas.closest("section").hidden) release(practiceCanvas);
+      observer.observe(practiceCanvas);
+    }
+    practiceCanvas = canvas;
+    if (!canvas) return;
+    observer.unobserve(canvas);
+    if (!handles.has(canvas)) void paint(canvas);
+  }
 
   // A long introduction can fill the entire viewport. Let the reader finish
   // it without making the first forward action skip the first instruction.
@@ -461,6 +468,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     if (single) {
       for (const section of body.children) section.hidden = Number(section.dataset.index) !== index;
     }
+    if (exercising) watchPracticeCanvas(body.children[index].querySelector(".reader-visual canvas"));
     showTarget();
     showDetail();
     alignStep(index, overview);

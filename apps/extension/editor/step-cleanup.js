@@ -454,11 +454,11 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
         if (completion || target) field.querySelector("span").firstChild.textContent = subject + "（任意）";
         if (completion) {
           option.maxLength = 160;
-          option.placeholder = "例　一覧に「完了」と表示されます";
+          option.placeholder = "完了を判断できる表示";
         } else if (target) {
           option.placeholder = "画面にある名前";
         } else {
-          option.placeholder = "例　確認済み";
+          option.placeholder = "選んだ項目の名前";
         }
         if (screenshotFor(step) && ["ready", "protected"].includes(state)) {
           const view = document.createElement("button");
