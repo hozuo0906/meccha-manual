@@ -96,6 +96,9 @@ async function seedDraft(page, baseUrl, draftId) {
       context.fillText(`受付番号: DEMO-${String(index).padStart(3, "0")}`, 32, 140);
       context.fillStyle = "#087f7a";
       context.fillRect(canvas.width * 0.62, canvas.height * 0.18, canvas.width * 0.2, canvas.height * 0.12);
+      context.fillStyle = "#e3007a";
+      context.font = "bold 18px sans-serif";
+      context.fillText("MASK-" + index, canvas.width * 0.64, canvas.height * 0.25);
       screenshots.push({
         id: `image-${index}`,
         dataUrl: canvas.toDataURL("image/png"),
@@ -140,8 +143,17 @@ async function startAuthenticatedExport(page, button) {
   await page.locator("#startRegistration").click({ timeout: 30_000 });
 }
 
-// Interior of the 60–84% by 16–32% mask, away from rasterized edges.
-const maskedArea = { x: 732, y: 111, width: 264, height: 96 };
+async function assertAllMasks(page, entries, folder, format) {
+  // Interior of the 60–84% by 16–32% mask, away from rasterized edges.
+  for (let index = 1; index <= 20; index++) {
+    const landscape = index % 2 === 1;
+    const size = landscape ? [1200, 660] : [660, 1200];
+    const area = landscape ? { x: 732, y: 111, width: 264, height: 96 } : { x: 403, y: 204, width: 144, height: 168 };
+    const bytes = entries.get(`${folder}/media/image${index}.png`);
+    assert.ok(bytes?.length, `${format} image ${index} must be present`);
+    await assertExportedMask(page, bytes, size, area, `${format} image ${index}`);
+  }
+}
 
 test("local extension editor requires the auth gate before downloading 20 edited images", { timeout: 180_000 }, async () => {
   const server = serveExtension();
@@ -307,14 +319,14 @@ test("local extension editor requires the auth gate before downloading 20 edited
     assert.match(entryText(wordEntries, "word/document.xml"), /20手順/u);
     assert.match(entryText(wordEntries, "word/document.xml"), /手順 20/u);
     assert.notDeepEqual([...wordEntries.get("word/media/image1.png")], [...Buffer.from(sourceDataUrl.split(",")[1], "base64")], "Word receives pixels different from the original capture");
-    await assertExportedMask(page, wordEntries.get("word/media/image1.png"), [1200, 660], maskedArea, "Word");
+    await assertAllMasks(page, wordEntries, "word", "Word");
 
     const powerpointBytes = await downloadBytes(page, powerpoint);
     const powerpointEntries = zipEntries(powerpointBytes);
     const powerpointImages = [...powerpointEntries.keys()].filter((name) => /^ppt\/media\/image\d+\.(png|jpeg)$/u.test(name));
     assert.equal(powerpointImages.length, 20, "PowerPoint keeps every referenced image");
     assert.match(entryText(powerpointEntries, "ppt/slides/slide20.xml"), /手順 20/u);
-    await assertExportedMask(page, powerpointEntries.get("ppt/media/image1.png"), [1200, 660], maskedArea, "PowerPoint");
+    await assertAllMasks(page, powerpointEntries, "ppt", "PowerPoint");
     assert.equal(server.requests.some(({ method }) => method !== "GET"), false, "local Office export does not issue writes");
     assert.equal(server.requests.some(({ pathname }) => pathname.startsWith("/api/")), false, "local Office export does not call cloud APIs");
 

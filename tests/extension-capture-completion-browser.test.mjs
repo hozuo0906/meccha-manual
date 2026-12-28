@@ -8,6 +8,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { Script } from "node:vm";
+import { cleanDraft } from "../apps/extension/background/cloud-claim.js";
 import { chromium } from "./support/test-browser.mjs";
 
 // Deliberately separate from the sidepanel UX test. Both revisions receive the
@@ -67,7 +68,9 @@ function assertSustained(report) {
   assert.equal(report.attempted, SUSTAINED_COUNT, "Sustained acceptance must exercise exactly 20 operations");
   assert.equal(report.saved, SUSTAINED_COUNT, "All 20 stable operations need actual useful images");
   assert.equal(report.terminal, SUSTAINED_COUNT, "Every sustained image state must become terminal");
-  assert.equal(report.useful, SUSTAINED_COUNT, "Every sustained raster must retain context and readable fictional replacements");
+  assert.equal(report.useful, SUSTAINED_COUNT, "Every sustained raster must retain the original synthetic glyphs and exact scene");
+  assert.equal(report.unmaskedControlVerified, true);
+  assert.equal(report.originalValuesExcluded, true);
   assert.equal(report.formUnchanged, true, "Capture must not change original form values, selection, focus, or input/change/submit counts");
   assert.equal(report.recordingUninterrupted, true, "The original recording must remain active across all 20 operations");
   assert.equal(new Set(report.eventIds).size, SUSTAINED_COUNT, "Sustained operations must have distinct event identities");
@@ -78,7 +81,7 @@ function assertSustained(report) {
   assert.ok(report.intervalsMs.every((ms) => ms >= SUSTAINED_INTERVAL_MS), "Sustained operations must respect the supported native capture cadence");
 }
 
-function assertUsefulSustainedRaster(raster, frame) {
+function assertUsefulSustainedRaster(raster, frame, masked = false) {
   assertRaster(raster, "next");
   assert.equal(raster.frame.length, 5);
   for (let bit = 0; bit < 5; bit += 1) {
@@ -86,10 +89,55 @@ function assertUsefulSustainedRaster(raster, frame) {
   }
   assert.equal(raster.fields.length, SUSTAINED_VALUES.length);
   for (const field of raster.fields) {
-    assert.equal(field.original, 0, "Stored pixels must not retain synthetic original-value canary glyphs");
-    assert.ok(field.ink > 10, "Fictional replacement text must be visible, not a blank or solid privacy box");
-    assert.ok(field.light > field.total / 2, "The form must remain useful rather than being covered by a solid dark mask");
+    if (masked) {
+      assert.equal(field.original, 0, "Explicitly masked fields must not show any original glyphs");
+      assert.ok(field.total > 0 && field.mask === field.total, "The saved mask must cover the entire field interior with opaque pixels");
+    } else {
+      assert.ok(field.original > 15, "Native capture must retain the synthetic original glyphs without automatic replacement");
+      assert.ok(field.light > field.total / 2, "The original form must not be covered by a solid mask");
+    }
   }
+}
+
+function assertNoOriginalValues(records) {
+  const serialized = JSON.stringify(records);
+  for (const value of SUSTAINED_VALUES) {
+    assert.ok(!serialized.includes(value), "Original form text must not enter events, instructions, image metadata or storage");
+  }
+}
+
+function assertManualReview(review, required) {
+  assert.equal(review?.reviewRequired, required, "Review requires an explicit user decision");
+  assert.deepEqual(review.reasonCodes, ["manual_image_review"]);
+  assert.equal(review.replacementCount, 0);
+  assert.equal(review.protectedRegionCount, 0);
+  assert.deepEqual(review.replacements, []);
+}
+
+function assertSustainedDraft(draft, image, pending, maskCount = 0) {
+  const step = draft.steps.find((entry) => entry.eventId === image.eventId);
+  const screenshot = draft.screenshots.find((entry) => entry.id === image.id);
+  assert.equal(step?.screenshotId, image.id);
+  // Compare as a boolean so failed assertions never print original image bytes.
+  assert.ok(screenshot?.dataUrl === image.dataUrl, "Finish, review and masking must preserve this event's exact local source");
+  assert.equal(step.imageState.status, pending ? "protected" : "ready");
+  assertManualReview(step.privacyReview, pending);
+  assertManualReview(screenshot.privacyReview, pending);
+  assert.equal(screenshot.masks.length, maskCount);
+  assert.ok(!screenshot.annotations?.some((item) => item.type === "replacement"));
+  // The same session contains intentionally unavailable navigation controls.
+  // Test each actual step alone so those controls cannot explain a rejection.
+  const output = cleanDraft({ ...draft, steps: [step], screenshots: [screenshot] });
+  if (pending) {
+    assert.ok(output === null, "Unreviewed images must block output");
+  } else {
+    assert.equal(output?.steps[0]?.screenshotId, image.id);
+    assert.equal(output.screenshots[0]?.id, image.id);
+    assert.deepEqual(output.screenshots[0].masks, screenshot.masks.map(({ x, y, width, height }) => ({ x, y, width, height })));
+    if (maskCount) assert.equal(output.steps[0].annotations, undefined, "Masked layers must be flattened, not copied into editable metadata");
+    assertNoOriginalValues(output);
+  }
+  return step;
 }
 
 async function until(read, predicate, description, timeout = 15_000) {
@@ -100,12 +148,11 @@ async function until(read, predicate, description, timeout = 15_000) {
     if (predicate(value)) return value;
     await delay(10);
   } while (Date.now() < deadline);
-  throw new Error(`${description}; last observed state: ${JSON.stringify(value)}`);
+  throw new Error(description);
 }
 
 function fixtureHtml(next = false) {
-  // Only original input glyphs use the magenta text-fill canary. The declared
-  // text color is dark, which the real privacy overlay retains for its aliases.
+  // Only the original synthetic input glyphs use the magenta text-fill canary.
   return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>合成記録試験</title>
 <style>*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden}body{background:rgb(${SCENES[next ? "next" : "original"].join(",")});font:16px system-ui}main{position:absolute;inset:90px 80px auto;padding:20px;background:white}h1{margin:0 0 12px;font-size:20px}.buttons{display:flex;flex-wrap:wrap;gap:8px}button{font:16px system-ui;padding:8px}.marker{position:fixed;width:64px;height:64px}.tl{left:0;top:0;background:rgb(${MARKERS[0]})}.tr{right:0;top:0;background:rgb(${MARKERS[1]})}.bl{left:0;bottom:0;background:rgb(${MARKERS[2]})}.br{right:0;bottom:0;background:rgb(${MARKERS[3]})}#hidden{display:none}</style></head>
 <body><div class="marker tl"></div><div class="marker tr"></div><div class="marker bl"></div><div class="marker br"></div><main><h1>合成データのみの操作画面</h1><div class="buttons">${Object.entries(BUTTONS).map(([id, label]) => `<button id="${id}">${label}</button>`).join("")}</div></main><div id="hidden"><span>非表示の更新</span></div>
@@ -162,10 +209,10 @@ async function readLive(worker) {
   });
 }
 
-async function readStore(worker, database, store, key) {
+async function readStore(realm, database, store, key) {
   // Read the actual persisted store without importing into MV3's worker (dynamic
   // import is not supported there) or creating a DB when persistence is broken.
-  return worker.evaluate(({ databaseName, storeName, recordKey }) => new Promise((accept, reject) => {
+  return realm.evaluate(({ databaseName, storeName, recordKey }) => new Promise((accept, reject) => {
     const open = indexedDB.open(databaseName, 1);
     open.onupgradeneeded = () => { open.transaction.abort(); reject(new Error("Expected persisted capture database is missing")); };
     open.onerror = () => reject(new Error("Cannot open persisted capture database"));
@@ -181,10 +228,12 @@ async function readStore(worker, database, store, key) {
   }), { databaseName: database, storeName: store, recordKey: key });
 }
 
-async function rasterEvidence(worker, image, geometry) {
-  return worker.evaluate(async ({ dataUrl, viewport }) => {
+async function rasterEvidence(realm, image, geometry) {
+  if (image) assert.ok(/^data:image\/(jpeg|png);base64,/.test(image.dataUrl), "Only native local image data may be decoded");
+  return realm.evaluate(async ({ dataUrl, viewport }) => {
     try {
-      const bitmap = await createImageBitmap(await (await fetch(dataUrl)).blob());
+      const source = dataUrl ? await (await fetch(dataUrl)).blob() : document.querySelector('.screenshot-canvas[data-preview-rendered="true"]');
+      const bitmap = await createImageBitmap(source);
       const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
       const ctx = canvas.getContext("2d", { willReadFrequently: true });
       ctx.drawImage(bitmap, 0, 0);
@@ -203,19 +252,66 @@ async function rasterEvidence(worker, image, geometry) {
         const x = Math.ceil((box.x + 3) * viewport.dpr), y = Math.ceil((box.y + 3) * viewport.dpr);
         const width = Math.floor((box.width - 6) * viewport.dpr), height = Math.floor((box.height - 6) * viewport.dpr);
         const pixels = ctx.getImageData(x, y, width, height).data;
-        let original = 0, ink = 0, light = 0;
+        let original = 0, mask = 0, light = 0;
         for (let index = 0; index < pixels.length; index += 4) {
           const [r, g, b] = pixels.subarray(index, index + 3);
           if (r > 130 && g < 90 && b > 75 && b < 185) original += 1;
-          if (r < 90 && g < 100 && b < 140) ink += 1;
+          if (r === 17 && g === 24 && b === 39 && pixels[index + 3] === 255) mask += 1;
           if (r > 190 && g > 190 && b > 190) light += 1;
         }
-        return { original, ink, light, total: width * height };
+        return { original, mask, light, total: width * height };
       });
       bitmap.close();
       return result;
     } catch { return { decoded: false }; }
-  }, { dataUrl: image.dataUrl, viewport: geometry });
+  }, { dataUrl: image?.dataUrl, viewport: geometry });
+}
+
+async function verifyExplicitReview(editor, draft, images, lastFrame) {
+  const readDraft = () => readStore(editor, "meccha-manual-guest", "drafts", draft.id);
+  const confirm = async (id) => {
+    const article = editor.locator("#step-" + id);
+    await article.locator("[data-confirm-image]:enabled").press("Enter");
+    await article.locator('[data-state="ready"].image-status').waitFor({ state: "attached" });
+  };
+  for (const image of images) {
+    const step = assertSustainedDraft(draft, image, true);
+    if (!await editor.locator("#stepNavigation").isVisible()) await editor.locator("#openNavigation").click();
+    await editor.locator('#steps button[data-step-id="' + step.id + '"]').click();
+    await confirm(step.id);
+  }
+  const reviewed = await readDraft();
+  assertNoOriginalValues(reviewed);
+  for (const image of images) assertSustainedDraft(reviewed, image, false);
+
+  // Apply one explicit mask in the real editor. A fresh review is mandatory
+  // even though the local source bytes are unchanged. Read the composited
+  // preview in place, without creating a file or initiating an upload.
+  const last = images.at(-1);
+  const { viewport, frame } = lastFrame;
+  const firstField = viewport.fields[0], lastField = viewport.fields.at(-1);
+  await editor.locator(".image-edit-button").click();
+  await editor.locator("#imageEditorDialog").waitFor();
+  await editor.locator(".advanced-tools").evaluate((node) => { node.open = true; });
+  await editor.locator('[data-editor-tool="mask"]').click();
+  const canvas = editor.locator("#imageEditorCanvas");
+  await canvas.scrollIntoViewIfNeeded();
+  const box = await canvas.boundingBox();
+  assert.ok(box);
+  const move = (x, y) => editor.mouse.move(box.x + x / viewport.width * box.width, box.y + y / viewport.height * box.height);
+  await move(firstField.x - 6, firstField.y - 6);
+  await editor.mouse.down();
+  await move(lastField.x + lastField.width + 6, lastField.y + lastField.height + 6);
+  await editor.mouse.up();
+  await editor.locator("[data-editor-save]").click();
+  await editor.locator("#imageEditorDialog").waitFor({ state: "hidden" });
+  const changed = assertSustainedDraft(await readDraft(), last, true, 1);
+  await confirm(changed.id);
+  const final = await readDraft();
+  assertNoOriginalValues(final);
+  assertSustainedDraft(final, last, false, 1);
+  await editor.locator("#step-" + changed.id + ' .screenshot-canvas[data-preview-rendered="true"]').waitFor();
+  assertUsefulSustainedRaster(await rasterEvidence(editor, null, viewport), frame, true);
 }
 
 async function runVariant(name, extensionRoot, baseUrl, scratch, report) {
@@ -382,6 +478,7 @@ async function runVariant(name, extensionRoot, baseUrl, scratch, report) {
 
     const live = await readLive(worker);
     const images = (await readStore(worker, "meccha-manual-capture-live", "step-images")).filter((entry) => entry.sessionId === initial.id);
+    if (report.sustained) assertNoOriginalValues({ live, images, local: await worker.evaluate(() => chrome.storage.local.get(null)) });
     const saved = images.filter((entry) => typeof entry.dataUrl === "string" && entry.dataUrl.startsWith("data:image/"));
     assert.equal(new Set(saved.map((entry) => entry.id)).size, saved.length, "Each stored capture must have its own screenshot identity");
     assert.equal(new Set(saved.map((entry) => entry.eventId)).size, saved.length, "A saved image must belong to one exact recorded event");
@@ -407,8 +504,11 @@ async function runVariant(name, extensionRoot, baseUrl, scratch, report) {
           assertRaster(evidence.raster, expectation.scene);
           if (sustainedIndex >= 0) {
             assertUsefulSustainedRaster(evidence.raster, expectation.frame);
-            const replacements = image.privacyReview?.replacements || [];
-            for (const kind of ["name", "email", "birthday"]) assert.ok(replacements.some((item) => item.kind === kind && item.text), `Sustained image must retain a useful fictional ${kind} replacement`);
+            assert.equal(event.eventId, report.sustained.eventIds[sustainedIndex]);
+            assert.equal(evidence.status, "protected");
+            assert.equal(image.status, "protected");
+            assertManualReview(image.privacyReview, true);
+            assert.ok(!image.masks?.length && !image.annotations?.some((item) => item.type === "replacement"));
             report.sustained.useful += 1;
           }
         }
@@ -418,8 +518,12 @@ async function runVariant(name, extensionRoot, baseUrl, scratch, report) {
         assert.ok(match, "Native capture must return actual PNG/JPEG image bytes");
         const bytes = Buffer.from(match[2], "base64");
         evidence.imageSha256 = createHash("sha256").update(bytes).digest("hex");
-        evidence.artifact = `${name}/step-${String(index + 1).padStart(2, "0")}.${match[1] === "jpeg" ? "jpg" : "png"}`;
-        await writeFile(join(OUTPUT, evidence.artifact), bytes);
+        // The form is intentionally unredacted. Keep only hashes and pixel
+        // counts for the current workload, including any misassociated frames.
+        if (!report.sustained) {
+          evidence.artifact = `${name}/step-${String(index + 1).padStart(2, "0")}.${match[1] === "jpeg" ? "jpg" : "png"}`;
+          await writeFile(join(OUTPUT, evidence.artifact), bytes);
+        }
       }
       report.events.push(evidence);
     }
@@ -433,6 +537,7 @@ async function runVariant(name, extensionRoot, baseUrl, scratch, report) {
     const editor = await until(() => context.pages().find((page) => page.url().startsWith(`chrome-extension://${extensionId}/editor/editor.html#`)), Boolean, "Finish must open the persisted draft editor");
     await editor.waitForSelector("#title");
     const draft = await readStore(worker, "meccha-manual-guest", "drafts", initial.id);
+    if (report.sustained) assertNoOriginalValues({ draft, local: await worker.evaluate(() => chrome.storage.local.get(null)) });
     assert.equal(draft.steps.length, live.events.length, "Finish must preserve every actual captured event");
     assert.equal(draft.screenshots.length, saved.length, "Finish must not manufacture or lose stored images");
     for (const event of live.events) {
@@ -442,17 +547,27 @@ async function runVariant(name, extensionRoot, baseUrl, scratch, report) {
       assert.equal(Boolean(step.screenshotId), Boolean(image), "Draft image association must match the original operation");
       if (image) {
         assert.equal(step.screenshotId, image.id, "Finish must preserve this event's exact screenshot identity");
-        assert.equal(draft.screenshots.find((entry) => entry.id === step.screenshotId)?.dataUrl, image.dataUrl, "Final draft must keep the exact verified capture, not the last screen");
+        assert.ok(draft.screenshots.find((entry) => entry.id === step.screenshotId)?.dataUrl === image.dataUrl, "Final draft must keep the exact verified capture, not the last screen");
+        if (report.sustained?.eventIds.includes(event.eventId)) {
+          const ref = stateByEvent.get(event.eventId);
+          for (const field of ["status", "reason", "version", "attempts"]) {
+            assert.equal(image[field], ref[field], "The live image must match the terminal event reference");
+            assert.equal(step.imageState[field], ref[field], "Finish must preserve the terminal image state");
+          }
+        }
       }
     }
     if (report.sustained) {
-      const exported = JSON.stringify({ draft, live, local: await worker.evaluate(() => chrome.storage.local.get(null)) });
-      for (const value of SUSTAINED_VALUES) assert.equal(exported.includes(value), false, "Draft, live events, and local storage must not retain original synthetic form values");
       report.sustained.originalValuesExcluded = true;
       assertSustained(report.sustained);
+      const sustainedImages = report.sustained.eventIds.map((id) => imageByEvent.get(id));
+      await verifyExplicitReview(editor, draft, sustainedImages, expected.get("sustained-" + SUSTAINED_COUNT));
+      report.sustained.reviewedForOutput = sustainedImages.length;
+      report.sustained.maskAndRecheckVerified = true;
+    } else {
+      await editor.screenshot({ path: join(artifactDirectory, "saved-editor.png"), fullPage: true });
     }
     report.draftVerified = true;
-    await editor.screenshot({ path: join(artifactDirectory, "saved-editor.png"), fullPage: true });
     for (const key of ["hiddenChurn", "visibleChanged", "navigationChanged"]) {
       assert.ok(report[key].clickIntervalMs < 500, `${name}/${key}: must exercise the capture quota interval`);
       if (name === "current") {
@@ -499,23 +614,57 @@ test("capture completion fixture unit: corrupt, cropped, stale pixels and reason
 
 test("capture completion fixture unit: sustained acceptance rejects missing, blank, leaked, swapped, or interrupted results", () => {
   const report = { attempted: 20, saved: 20, terminal: 20, useful: 20, formUnchanged: true, recordingUninterrupted: true,
+    unmaskedControlVerified: true, originalValuesExcluded: true,
     eventIds: Array.from({ length: 20 }, (_, index) => `event-${index}`), screenshotIds: Array.from({ length: 20 }, (_, index) => `image-${index}`),
     documentIds: Array(20).fill("native-document"), intervalsMs: Array(19).fill(750) };
   assert.doesNotThrow(() => assertSustained(report));
   for (const field of ["attempted", "saved", "terminal", "useful"]) assert.throws(() => assertSustained({ ...report, [field]: 19 }));
-  for (const field of ["formUnchanged", "recordingUninterrupted"]) assert.throws(() => assertSustained({ ...report, [field]: false }));
+  for (const field of ["formUnchanged", "recordingUninterrupted", "unmaskedControlVerified", "originalValuesExcluded"]) assert.throws(() => assertSustained({ ...report, [field]: false }));
   assert.throws(() => assertSustained({ ...report, eventIds: Array(20).fill("same-event") }));
   assert.throws(() => assertSustained({ ...report, screenshotIds: Array(20).fill("same-image") }));
   assert.throws(() => assertSustained({ ...report, documentIds: [...report.documentIds.slice(1), "later-document"] }));
   assert.throws(() => assertSustained({ ...report, documentIds: Array(20).fill(undefined) }));
   assert.throws(() => assertSustained({ ...report, intervalsMs: Array(19).fill(499) }));
   const raster = { decoded: true, width: 960, height: 720, expectedWidth: 960, expectedHeight: 720, corners: MARKERS, scene: SCENES.next,
-    frame: Array.from({ length: 5 }, (_, bit) => FRAME_COLORS[(1 >> bit) & 1]), fields: Array.from({ length: 3 }, () => ({ original: 0, ink: 30, light: 900, total: 1000 })) };
+    frame: Array.from({ length: 5 }, (_, bit) => FRAME_COLORS[(1 >> bit) & 1]), fields: Array.from({ length: 3 }, () => ({ original: 30, mask: 0, light: 900, total: 1000 })) };
   assert.doesNotThrow(() => assertUsefulSustainedRaster(raster, 1));
   for (let frame = 2; frame <= SUSTAINED_COUNT; frame += 1) assert.throws(() => assertUsefulSustainedRaster(raster, frame), "Every other event's marker must fail association");
-  assert.throws(() => assertUsefulSustainedRaster({ ...raster, fields: raster.fields.map((field) => ({ ...field, original: 1 })) }, 1));
-  assert.throws(() => assertUsefulSustainedRaster({ ...raster, fields: raster.fields.map((field) => ({ ...field, ink: 0 })) }, 1));
-  assert.throws(() => assertUsefulSustainedRaster({ ...raster, fields: raster.fields.map((field) => ({ ...field, light: 0 })) }, 1));
+  const masked = { ...raster, fields: raster.fields.map(() => ({ original: 0, mask: 1000, light: 0, total: 1000 })) };
+  assert.doesNotThrow(() => assertUsefulSustainedRaster(masked, 1, true));
+  assert.throws(() => assertUsefulSustainedRaster(masked, 1));
+  assert.throws(() => assertUsefulSustainedRaster(raster, 1, true));
+  for (const mutation of [{ original: 0, light: 1000 }, { original: 0 }, { light: 0 }]) {
+    assert.throws(() => assertUsefulSustainedRaster({ ...raster, fields: [{ ...raster.fields[0], ...mutation }, ...raster.fields.slice(1)] }, 1));
+  }
+  for (const mutation of [{ original: 1 }, { mask: 999 }]) {
+    assert.throws(() => assertUsefulSustainedRaster({ ...masked, fields: [{ ...masked.fields[0], ...mutation }, ...masked.fields.slice(1)] }, 1, true));
+  }
+  for (const value of SUSTAINED_VALUES) {
+    assert.throws(() => assertNoOriginalValues({ events: [{ label: value }] }));
+    assert.throws(() => assertNoOriginalValues({ screenshots: [{ annotations: [{ text: value }] }] }));
+  }
+});
+
+test("capture completion fixture unit: wrong review status, automatic replacements and source swaps fail", () => {
+  const review = { reviewRequired: true, reasonCodes: ["manual_image_review"], replacementCount: 0, protectedRegionCount: 0, replacements: [] };
+  const image = { id: "image-1", eventId: "event-1", dataUrl: "data:image/png;base64,AA==" };
+  const step = { id: "step-1", eventId: image.eventId, screenshotId: image.id, order: 1, instruction: "確認する", imageState: { status: "protected" }, privacyReview: review };
+  const screenshot = { id: image.id, dataUrl: image.dataUrl, masks: [], privacyReview: review };
+  const draft = { title: "合成試験", description: "", steps: [step], screenshots: [screenshot] };
+  assert.doesNotThrow(() => assertSustainedDraft(draft, image, true));
+  for (const change of [{ reviewRequired: false }, { reasonCodes: [] }, { replacements: [{ text: "置換済み" }] }]) {
+    const privacyReview = { ...review, ...change };
+    assert.throws(() => assertSustainedDraft({ ...draft, steps: [{ ...step, privacyReview }] }, image, true));
+    assert.throws(() => assertSustainedDraft({ ...draft, screenshots: [{ ...screenshot, privacyReview }] }, image, true));
+  }
+  assert.throws(() => assertSustainedDraft({ ...draft, steps: [{ ...step, imageState: { status: "ready" } }] }, image, true));
+  assert.throws(() => assertSustainedDraft(draft, { ...image, dataUrl: "data:image/png;base64,AQ==" }, true));
+  assert.throws(() => assertSustainedDraft(draft, { ...image, eventId: "event-2" }, true));
+  const privacyReview = { ...review, reviewRequired: false };
+  const masks = [{ id: "local-only", x: 0.1, y: 0.2, width: 0.6, height: 0.3 }];
+  const reviewed = { ...draft, steps: [{ ...step, imageState: { status: "ready" }, privacyReview }], screenshots: [{ ...screenshot, masks, privacyReview }] };
+  assert.doesNotThrow(() => assertSustainedDraft(reviewed, image, false, 1));
+  assert.throws(() => assertSustainedDraft(reviewed, image, false, 0));
 });
 
 test("real MV3 capture completion improves over baseline without wrong-frame recovery", { timeout: 180_000 }, async () => {

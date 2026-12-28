@@ -9,6 +9,9 @@ Status: Accepted
 | FR-004、005、022、NFR-004、006、007、DEC-122、124 | [拡張のプレビュー](../05-api/extension-recording-and-review.md) で練習開始・再開、目次と本文の往復、手順選択の維持。練習で下書きを変更しない | extension-reader-ux-browser、extension-editor-browser |
 | FR-004、005、NFR-006、007 | [Web の手順移動](../02-ux/experience-principles.md) で検索中の候補と表示中の手順を区別。幅変更と再選択で入力を維持 | cloud-manual-uiux-browser、manual-sample-browser |
 | FR-004、005、NFR-004、007、DEC-111、113、115 | [初回のサンプル](../02-ux/onboarding.md) で画像と説明を一致させ、説明欄に移動。未認証時の送信拒否と明示取り込み、通常の保存・画像編集中の共有制限を維持 | manual-sample、manual-sample-browser、sample-manual-import-ui、sample-manual-import-browser、cloud-manual-sharing-failure-browser、cloud-manual-uiux-browser |
+| FR-004、005、NFR-001、ADR-0040 | 合成画面の連続20操作で端末の原本・手順・要確認状態を照合。未確認での出力拒否と確認後の許可、黒塗りで再確認が必要になることを検査。WordとPowerPointは縦横各10枚の黒塗りを画素で確認 | extension-capture-completion-browser、extension-native-recording-browser、extension-cloud-claim、extension-office-export-browser |
+
+連続撮影の比較試験には、比較元のコミット `3c62ca5` が読める作業コピーを使う。合成データだけを対象に `node --test --test-concurrency=1 tests/extension-capture-completion-browser.test.mjs tests/extension-office-export-browser.test.mjs` を実行する。前者では撮影時の原本と明示加工後の描画を別に検査し、元の入力値を操作文・記録情報に含めない。後者はローカルの認証応答を模擬し、生成した2形式から画像を展開して不透明度と色を照合する。
 
 ## 2026-12-27 限定配布版 0.2.1 と Web の一覧・検索・練習（DEC-124）
 
