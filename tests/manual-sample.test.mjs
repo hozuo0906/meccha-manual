@@ -8,6 +8,20 @@ import { APP_ASSET_VERSION } from "../apps/worker/src/app-assets.ts";
 import { MANUAL_SAMPLE_DETAIL, MANUAL_SAMPLE_IMAGE_PATHS } from "../apps/worker/src/manual-sample-assets.ts";
 
 const origin = "https://meccha-manual-staging.meccha-iiyatsu.com";
+
+test("the supply tutorial names the visible controls and the correct list", () => {
+  const steps = MANUAL_SAMPLE_DETAIL.steps;
+  assert.deepEqual(steps.map(step => step.assetUrl.split("/").at(-1)),
+    ["list.png", "list.png", "form.png", "form.png", "form.png", "complete.png"]);
+  assert.match(steps[0].instruction, /会議用ボード.*貸出可能/);
+  assert.match(steps[1].instruction, /「備品の貸出」の見出しの下.*「新しく申請」.*「備品の貸出を申請」/);
+  assert.match(steps[2].instruction, /会議用ボード.*数量.*1/);
+  assert.match(steps[3].instruction, /利用目的.*打ち合わせで使用/);
+  assert.match(steps[4].instruction, /「申請する」/);
+  assert.match(steps[5].instruction, /申請を受け付けました.*一覧へ戻る.*備品の一覧/);
+  assert.doesNotMatch(steps.map(step => step.title + step.instruction).join(" "), /右上|申請一覧|メニュー/);
+});
+
 function environment() {
   const calls = [];
   const deny = (name) => () => { calls.push(name); throw new Error("sample must not access business storage"); };

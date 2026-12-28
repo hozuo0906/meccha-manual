@@ -517,6 +517,30 @@ test("manual library order, local step search and narrow panels retain unsaved w
     assert.equal(await active(),"step-17");
     assert.equal(await visible.count(),20);
     assert.equal(await page.locator(".manual-step-nav [aria-current=step]").getAttribute("data-step-key"),"step-17");
+    const tabStops = () => visible.evaluateAll(nodes => nodes.filter(node => node.tabIndex === 0).map(node => node.dataset.stepKey));
+    assert.deepEqual(await tabStops(), ["step-17"]);
+    for (const key of ["ArrowUp", "ArrowDown"]) {
+      await search.press(key);
+      assert.equal(await page.evaluate(() => document.activeElement.dataset.stepKey), "step-17");
+      assert.deepEqual(await tabStops(), ["step-17"]);
+    }
+    await search.press("Tab");
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.stepKey), "step-17");
+    await page.keyboard.press("Tab");
+    assert.equal(await page.locator("[data-step-add]:focus").count(), 1);
+    await page.keyboard.press("Shift+Tab");
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.stepKey), "step-17");
+    await page.setViewportSize({width:390,height:844});
+    await page.waitForFunction(() => document.activeElement.textContent === "手順");
+    await page.keyboard.press("Enter");
+    await search.press("Tab");
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.stepKey), "step-17");
+    await page.setViewportSize({width:1366,height:768});
+    await page.locator(".manual-panel-backdrop").waitFor({state:"hidden"});
+    assert.ok(await page.locator(".manual-step-nav [aria-current=step]").evaluate(node => {
+      const r = node.getBoundingClientRect(), list = node.closest("ol").getBoundingClientRect();
+      return document.activeElement === node && r.top >= list.top - 1 && r.bottom <= list.bottom + 1;
+    }), "expanding the step panel restores the selected, visible row");
     const progress = page.locator(".manual-step-progress > span");
     await page.waitForFunction(() => {
       const bar = document.querySelector(".manual-step-progress > span");
@@ -526,9 +550,19 @@ test("manual library order, local step search and narrow panels retain unsaved w
     await search.press("ArrowDown");
     await page.keyboard.press("ArrowDown");
     assert.equal(await page.evaluate(() => document.activeElement.dataset.stepKey), "step-10");
+    assert.deepEqual(await tabStops(), ["step-10"]);
+    await page.keyboard.press("Home");
+    assert.deepEqual(await tabStops(), ["step-1"]);
+    await page.keyboard.press("End");
+    assert.deepEqual(await tabStops(), ["step-19"]);
+    await page.keyboard.press("Tab");
+    assert.equal(await page.locator("[data-step-add]:focus").count(), 1);
+    await page.keyboard.press("Shift+Tab");
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.stepKey), "step-19");
     assert.equal(await active(),"step-17", "候補を調べるだけでは編集中の手順を変えない");
     await button("手順の検索をクリア").click();
     assert.equal(await search.evaluate(node => node === document.activeElement), true);
+    assert.deepEqual(await tabStops(), ["step-17"]);
     const instruction = page.getByLabel("手順 17の説明",{exact:true});
     await instruction.fill("修正後の備品名を確認");
     await search.fill("修正後の備品");
@@ -609,6 +643,9 @@ test("manual library order, local step search and narrow panels retain unsaved w
     await button("保存について").click();
     assert.match(await page.locator("#cloud-message").textContent(), /サンプルの編集内容は保存・引き継ぎされません/);
     await button("操作案内").click();
+    assert.equal(await page.locator(".sample-limits").evaluate(node => node.open), false);
+    assert.equal(await button("PowerPointで書き出す").count(), 0);
+    await page.locator(".sample-limits summary").click();
     assert.equal(await button("手順書をアーカイブ").count(), 0);
     assert.equal(await button("PowerPointで書き出す").isDisabled(), true);
     assert.equal(requests.slice(requestCount).some(url => url.includes("/api/") || url.includes("/assets/editor-tools.js")), false);
@@ -668,6 +705,12 @@ test("saving for PDF is explicit, returns to the confirmed manual and never star
     await button(manual.title).click();
     await button("次の手順").click();
     assert.equal(await page.locator("[data-save-for-print]").isVisible(), false);
+    const checkSharing = async disabled => {
+      const triggers = page.locator(".manual-toolbar,.manual-mobile-actions")
+        .getByRole("button", { name: "共有", exact: true, includeHidden: true });
+      assert.deepEqual(await triggers.evaluateAll(buttons => buttons.map(button => button.disabled)), [disabled, disabled]);
+      assert.equal(await page.locator(".sample-edit,.sample-limits").count(), 0);
+    };
     for (const [width,height] of [[1366,760],[1024,768],[761,560],[844,390],[390,844],[320,568],[683,450]]) {
       const count = writes.length, version = draft.updatedAt;
       await page.setViewportSize({width,height});
@@ -724,6 +767,7 @@ test("saving for PDF is explicit, returns to the confirmed manual and never star
         await save.press("Enter");
         await hold.reached.promise;
         assert.equal(await status.getAttribute("data-state"), "saving");
+        await checkSharing(true);
         assert.equal(await save.isDisabled(), true);
         if (width === 390) {
           await print.click();
@@ -737,6 +781,7 @@ test("saving for PDF is explicit, returns to the confirmed manual and never star
       } finally { hold.release.resolve(); hold = null; }
       await page.locator('.cloud-save-state[data-state=saved]').waitFor();
       assert.equal(writes.length, count + (width === 390 ? 2 : 1));
+      await checkSharing(false);
       assert.equal(await focused(print), true, "successful save returns to the PDF action at " + width);
       assert.equal(await print.evaluate(node => {
         const rect = node.getBoundingClientRect();

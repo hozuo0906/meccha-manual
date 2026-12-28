@@ -2,6 +2,14 @@
 
 Status: Accepted
 
+## 2026-12-28 目次の移動とサンプル編集（DEC-125）
+
+| 要求／判断 | 操作と条件 | 検証 |
+|---|---|---|
+| FR-004、005、022、NFR-004、006、007、DEC-122、124 | [拡張のプレビュー](../05-api/extension-recording-and-review.md) で練習開始・再開、目次と本文の往復、手順選択の維持。練習で下書きを変更しない | extension-reader-ux-browser、extension-editor-browser |
+| FR-004、005、NFR-006、007 | [Web の手順移動](../02-ux/experience-principles.md) で検索中の候補と表示中の手順を区別。幅変更と再選択で入力を維持 | cloud-manual-uiux-browser、manual-sample-browser |
+| FR-004、005、NFR-004、007、DEC-111、113、115 | [初回のサンプル](../02-ux/onboarding.md) で画像と説明を一致させ、説明欄に移動。未認証時の送信拒否と明示取り込み、通常の保存・画像編集中の共有制限を維持 | manual-sample、manual-sample-browser、sample-manual-import-ui、sample-manual-import-browser、cloud-manual-sharing-failure-browser、cloud-manual-uiux-browser |
+
 ## 2026-12-27 限定配布版 0.2.1 と Web の一覧・検索・練習（DEC-124）
 
 | 要求／判断 | 実装・契約 | 検証 |

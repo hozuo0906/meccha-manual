@@ -296,6 +296,7 @@ for (const method of ["POST", "DELETE"]) {
       await page.getByRole("button", { name: "矢印・文字を追加", exact: true }).click();
       await page.waitForFunction(() => document.querySelector("#imageEditorDialog canvas")?.width === 320 && !document.querySelector("[data-editor-save]")?.disabled);
       assert.equal(await page.locator(".manual-share").isDisabled(), true, "An open editor also prevents starting sharing");
+      assert.equal(await page.locator(".manual-mobile-actions [data-mobile-share]").isDisabled(), true);
       await page.locator("[data-editor-selection] button").filter({ hasText: /四角/ }).first().click();
       await page.locator("[data-editor-color]").fill("#a14eba");
       await page.locator("[data-editor-color]").dispatchEvent("input");
@@ -311,6 +312,7 @@ for (const method of ["POST", "DELETE"]) {
       await page.locator("[data-editor-cancel]").first().click();
       await page.locator("#imageEditorDialog").waitFor({ state: "detached" });
       assert.equal(await page.locator(".manual-share").isDisabled(), false);
+      assert.equal(await page.locator(".manual-mobile-actions [data-mobile-share]").isDisabled(), false);
       assert.deepEqual(mutations, [method, "PUT", "PATCH"]);
       assert.deepEqual(errors, []);
     } finally {

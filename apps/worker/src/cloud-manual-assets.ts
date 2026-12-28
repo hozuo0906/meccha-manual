@@ -219,6 +219,8 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
 .manual-step-nav {grid-row:1;display:flex;flex-direction:column;min-height:0;padding:14px 12px;border-right:1px solid var(--manual-line)}
 .manual-step-nav h2,.manual-context-tools h2 {font-size:15px;margin:0 0 8px;padding:0 8px}
 .manual-step-nav h2 {display:flex;align-items:center;gap:8px}
+.manual-step-keys {margin-left:auto;color:var(--manual-muted);font-size:13px;font-weight:500;white-space:nowrap}
+.manual-step-nav:has(.manual-step-search:not(:placeholder-shown)) .manual-step-keys {display:none}
 .manual-step-count {display:inline-block;font-size:13px;color:var(--manual-muted);padding:0 7px;background:#edf2f3;border-radius:6px;font-variant-numeric:tabular-nums}
 .manual-step-nav .manual-find {margin-bottom:8px;flex:none}
 .manual-step-search {padding-right:44px}
@@ -284,6 +286,8 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
 .cloud-step label {display:grid;gap:8px;font-size:14px;font-weight:700}
 .cloud-step textarea {width:100%;min-height:100px;font-size:16px;font-weight:400;padding:12px 14px}
 .cloud-step-actions {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px}
+.cloud-step-order {display:grid;grid-template-columns:auto auto auto;gap:6px;align-items:center}
+.cloud-step-order span {color:var(--manual-muted);font-size:13px;font-weight:600;margin-right:4px}
 .cloud-step-actions button.secondary {font-size:13px;padding:8px 12px}
 .cloud-step-actions .danger {margin-left:auto;background:transparent;border-color:transparent}
 .manual-reading-text {font-size:17px;line-height:1.95;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -301,6 +305,17 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
 .manual-context-tools .cloud-history button {padding:8px 4px;justify-content:center;gap:6px}
 .manual-context-tools .cloud-note {font-size:13px;line-height:1.65;margin:6px 8px 10px}
 .manual-context-tools>.cloud-note {margin:0 0 12px;padding:10px 12px;background:#eaf8fb;border-radius:8px;color:#254b56}
+.manual-context-tools>.sample-guide {padding:16px;color:var(--manual-ink);background:var(--manual-mint);font-size:14px;line-height:1.7}
+.sample-guide strong {display:block;margin-bottom:6px;color:var(--manual-teal);font-size:16px}
+.sample-guide p {margin:0}
+.sample-guide p+p {margin-top:10px;font-size:13px}
+.sample-limits {margin-top:12px;border-top:1px solid var(--manual-line)}
+.sample-limits summary {display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:48px;padding:4px 8px;color:var(--manual-muted);font-size:14px;font-weight:600;list-style:none}
+.sample-limits summary::after {content:"";width:7px;height:7px;border-right:2px solid;border-bottom:2px solid;transform:rotate(45deg);flex:none;margin-right:4px}
+.sample-limits[open] summary::after {transform:rotate(225deg)}
+@media (prefers-reduced-motion:no-preference) and (forced-colors:none) {
+  .sample-limits summary::after {transition:transform 160ms ease-out}
+}
 .manual-context-tools button[data-manual-print]:has(.manual-print-state:not([hidden])) {
   gap:6px;padding-inline:6px;color:var(--manual-ink);background:transparent;
 }
@@ -390,7 +405,7 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
   .manual-toolbar [data-manual-save] {grid-row:2;grid-column:4}
   .manual-editor[data-read-only=true] .manual-description {grid-column:3/-1}
   .manual-editor[data-read-only=true] .cloud-save-state {justify-self:start}
-  .manual-toolbar .manual-tools-toggle,.manual-toolbar .manual-share,.manual-step-nav {display:none}
+  .manual-toolbar .manual-tools-toggle,.manual-toolbar .manual-share,.manual-toolbar .sample-edit,.manual-step-nav {display:none}
   .manual-key-hint {display:none}
   .manual-workspace {display:block}
   .manual-step-center {height:100%;padding:12px 16px 24px}
@@ -410,6 +425,7 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
   }
   .manual-step-nav[data-panel-open=true] {height:82dvh;padding-top:10px}
   .manual-step-nav h2 {height:44px;flex:none}
+  .manual-step-keys {display:none}
   .manual-context-tools[data-panel-open=true] {padding-top:0}
   .manual-context-tools[data-panel-open=true]>* {flex:none}
   .manual-workspace .manual-step-nav[data-panel-open=true] button.manual-panel-close {position:absolute;top:10px;right:16px;min-width:74px}
@@ -449,6 +465,9 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
   #share-permissions {padding-block:8px;line-height:1.5}
 }
 @media(max-width:520px) {
+  .cloud-step-actions {align-items:flex-end}
+  .cloud-step-order {grid-template-columns:auto auto}
+  .cloud-step-order span {grid-column:1/-1}
   .manual-step-heading {display:flex;flex-direction:column-reverse;align-items:stretch;margin-bottom:8px;gap:4px}
   .manual-step-heading input {width:calc(100% + 8px)}
   .manual-step-paging {justify-content:space-between}
@@ -480,9 +499,17 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
   .manual-context-tools .cloud-image-tools {grid-template-columns:repeat(4,minmax(0,1fr))}
 }
 @media(max-height:400px) {
+  .is-editing>.cloud-message:has(.sample-tips) {padding-block:4px}
+  .sample-tips {display:none}
   .manual-step-nav[data-panel-open=true] {height:100dvh;max-height:100dvh}
   .manual-step-nav {padding-block:6px}
   .manual-step-nav h2,.manual-step-nav ol,.manual-step-nav .manual-find {margin-bottom:4px}
+}
+@media(max-width:559px) and (max-height:400px) {
+  .manual-toolbar {padding-block:4px}
+  .manual-mobile-actions {padding-block:4px max(4px,env(safe-area-inset-bottom))}
+  .cloud-step label {gap:4px}
+  .cloud-step textarea {min-height:96px;padding:6px 10px;line-height:1.55}
 }
 @keyframes manual-select {from{transform:scale(.9)}}
 @keyframes manual-saving {to{opacity:.35}}
@@ -642,6 +669,7 @@ export const CLOUD_MANUAL_JS = `(() => {
   function workspacePath() { requireCloudWrite(); if (!workspaceId) throw new Error("ワークスペースを確認できません。"); return "/api/workspaces/" + encodeURIComponent(workspaceId); }
   async function json(url, init = {}) { requireCloudWrite(); const headers = { Accept: "application/json", "X-Requested-With": "XMLHttpRequest", ...(init.body ? { "Content-Type": "application/json" } : {}), ...(init.headers || {}) }; const response = await fetch(url, { ...init, credentials: "same-origin", cache: "no-store", headers }); let body = null; try { body = await response.json(); } catch {} if (!response.ok) { const error = new Error(body?.message || "手順書を確認できませんでした。"); error.status = response.status; error.code = body?.code; throw error; } return body; }
   const iconPaths = {
+    info: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 8h.01M11 12h1v4h1",
     file: "M6 3h8l5 5v13H5V3h1m8 0v6h5M9 13h6m-6 4h4",
     find: "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6",
     close: "M6 6l12 12M6 18L18 6",
@@ -855,7 +883,7 @@ export const CLOUD_MANUAL_JS = `(() => {
     if (redo) redo.disabled = !canEdit || !redoStack.length || saveInFlight;
     const archive = detail.querySelector("[data-manual-archive]");
     if (archive) archive.disabled = !canEdit || saveInFlight;
-    for (const trigger of detail.querySelectorAll(".manual-share,.manual-mobile-actions .primary")) {
+    for (const trigger of detail.querySelectorAll(".manual-share,[data-mobile-share]")) {
       trigger.disabled = !canEdit || !mode.canWrite || saveInFlight || Boolean(activeCloudImageEditor);
     }
     const saveForPrint = detail.querySelector("[data-save-for-print]");
@@ -1101,7 +1129,7 @@ export const CLOUD_MANUAL_JS = `(() => {
         const advanced = dialog.querySelector("[data-editor-tool=mask]")?.closest("details");
         if (advanced) advanced.open = true;
       }
-      const outputActions=[...detail.querySelectorAll("[data-manual-save],.manual-share,.manual-mobile-actions .primary")].map(action=>({action,disabled:action.disabled,title:action.title}));
+    const outputActions=[...detail.querySelectorAll("[data-manual-save],.manual-share,[data-mobile-share]")].map(action=>({action,disabled:action.disabled,title:action.title}));
       for(const {action} of outputActions){action.disabled=true;action.title="画像の変更を適用してから保存・共有できます";}
       const close=()=>{activeCloudImageEditor?.dispose();activeCloudImageEditor=null;dialog.remove();for(const {action,disabled,title} of outputActions){if(action.isConnected){action.disabled=disabled;action.title=title;}}center.hidden=false;tools.hidden=false;cloudImageBusy=false;rerender();if(returnFocus?.isConnected)returnFocus.focus();else if(innerWidth<=760)document.querySelector(".manual-mobile-actions button:nth-child(2)")?.focus();else if(innerWidth<=1100)document.querySelector(".manual-tools-toggle")?.focus();else tools.querySelector(".cloud-image-tools button")?.focus();};
       const screenshot={dataUrl,annotations:options.replace?[]:clone(step.annotations||[]),masks:[]};
@@ -1230,6 +1258,10 @@ export const CLOUD_MANUAL_JS = `(() => {
     progress.setAttribute("aria-hidden", "true"); progress.append(fill);
     const stepCount = make("span", "", "manual-step-count"); stepCount.setAttribute("role", "status");
     navHeading.append(stepCount);
+    const stepKeys = make("span", "↑ ↓ で移動", "manual-step-keys");
+    stepKeys.setAttribute("aria-hidden", "true");
+    navHeading.append(stepKeys);
+    navList.setAttribute("aria-description", "上下キーで手順を移動します。検索中は候補を選び、Enterで開きます。");
     const stepSearch = make("input", "", "manual-step-search");
     stepSearch.type = "search"; stepSearch.autocomplete = "off"; stepSearch.spellcheck = false;
     stepSearch.placeholder = "手順を探す"; stepSearch.setAttribute("aria-label", stepSearch.placeholder);
@@ -1246,6 +1278,15 @@ export const CLOUD_MANUAL_JS = `(() => {
     findStep.append(clearSearch, keyHint);
     const noMatch = make("p", "一致する手順がありません。", "manual-search-empty");
     noMatch.hidden = true;
+    // One Tab stop, even with 200 steps. Filtering moves focus among
+    // candidates without changing the instruction being edited.
+    function setStepTabStop(button) {
+      const previous = navList.querySelector('button[tabindex="0"]');
+      if (previous === button) return;
+      if (previous) previous.tabIndex = -1;
+      if (button) button.tabIndex = 0;
+    }
+    navList.addEventListener("focusin", event => setStepTabStop(event.target.closest("button")));
     function filterSteps() {
       const query = stepSearch.value.trim(), matches = compileStepQuery(query);
       const rows = navList.children;
@@ -1256,6 +1297,7 @@ export const CLOUD_MANUAL_JS = `(() => {
         if (visible) count++;
       });
       const resultCount = query ? count + " / " + rows.length + " 件" : rows.length + " 件";
+      setStepTabStop(navList.querySelector(query ? "li:not([hidden]) button" : "[aria-current=step]"));
       if (stepCount.textContent !== resultCount) stepCount.textContent = resultCount;
       clearSearch.hidden = !stepSearch.value;
       noMatch.hidden = !(query && !count);
@@ -1280,6 +1322,8 @@ export const CLOUD_MANUAL_JS = `(() => {
       const buttons = navList.querySelectorAll("li:not([hidden]) button");
       if (event.key === "Enter") {
         if (stepSearch.value.trim()) buttons[0]?.click();
+      } else if (!stepSearch.value.trim()) {
+        navList.querySelector("[aria-current=step]")?.focus();
       } else (event.key === "ArrowDown" ? buttons[0] : buttons[buttons.length - 1])?.focus();
     });
     const tools = make("aside", "", "manual-context-tools"); tools.setAttribute("aria-label", "手順の操作");
@@ -1344,10 +1388,20 @@ export const CLOUD_MANUAL_JS = `(() => {
     officeActions.append(wordExport, powerpointExport); office.append(officeActions);
     const history = make("div", "", "cloud-history"); history.append(undo, redo);
     const historyHeading = make("h2", "編集履歴");
-    if (sampleDetail) tools.append(historyHeading, history, reload);
-    if (canEdit) tools.append(make("h2", "画像を調整"), imageButtons);
+    const features = sampleDetail ? make("details", "", "sample-limits") : tools;
+    if (sampleDetail) {
+      const limits = make("p", "保存・共有・出力には登録／ログインが必要です。画像やチームの見た目も、この画面では変更できません。", "cloud-note");
+      features.append(make("summary", "このサンプルで使えない機能"), limits, share);
+      features.addEventListener("toggle", () => {
+        if (features.open && limits.getBoundingClientRect().bottom > tools.getBoundingClientRect().bottom) {
+          limits.scrollIntoView({ block: "nearest" });
+        }
+      });
+      tools.append(historyHeading, history, reload, features);
+    }
+    if (canEdit) features.append(make("h2", "画像を調整"), imageButtons);
     if (canEdit && !sampleDetail) tools.append(historyHeading, history);
-    tools.append(make("h2", "手順書の出力"), print, office);
+    features.append(make("h2", "手順書の出力"), print, office);
     if (canEdit && mode.canWrite && mode.canOutput) {
       const flag = make("span", "", "manual-print-state"); flag.setAttribute("aria-hidden", "true");
       print.append(flag);
@@ -1381,7 +1435,7 @@ export const CLOUD_MANUAL_JS = `(() => {
       });
       print.after(printConfirmation, saveForPrint);
     }
-    if (canEdit) tools.append(make("h2", "管理"), branding);
+    if (canEdit) features.append(make("h2", "管理"), branding);
     if (!sampleDetail) tools.append(reload);
     if (canEdit && mode.canWrite) {
       const archive = action("手順書をアーカイブ", "archive", "secondary danger"); archive.dataset.manualArchive = ""; archive.type = "button";
@@ -1392,8 +1446,30 @@ export const CLOUD_MANUAL_JS = `(() => {
       branding.disabled = print.disabled = wordExport.disabled = powerpointExport.disabled = true;
       for (const control of [branding, print, wordExport, powerpointExport]) control.title = "保存・共有・出力にはアカウント登録／ログインが必要です。";
       undo.dataset.sampleHistory = "undo"; redo.dataset.sampleHistory = "redo";
-      tools.prepend(make("p", "サンプルは文章や手順を編集できます。保存・共有・出力はできません（アカウント登録／ログインが必要です）。ページを離れると編集内容は消えます。画像編集・チームの見た目の変更は対象外です。", "cloud-note"));
+      const guide = make("div", "", "cloud-note sample-guide");
+      guide.append(make("strong", "編集を試す"),
+        make("p", "「説明を編集」で今の手順を書き換えられます。「取り消す」で元の文に戻せます。"),
+        make("p", "ページを離れると編集内容は消えます。"));
+      tools.prepend(guide);
       reload.textContent = "サンプルを読み直す";
+    }
+    function sampleEditButton() {
+      const button = action("説明を編集", "edit", "primary sample-edit");
+      button.setAttribute("aria-description", "表示中の手順の説明欄へ移動します。");
+      button.addEventListener("blur", event => {
+        if (!event.relatedTarget && !button.getClientRects().length && !detail.inert) {
+          [...form.querySelectorAll(".sample-edit")].find(control => control.getClientRects().length)?.focus({ preventScroll: true });
+        }
+      });
+      button.addEventListener("click", () => {
+        const field = canvas.querySelector(".cloud-step textarea");
+        if (!field || field.disabled) return;
+        field.focus({ preventScroll: true });
+        const label = field.closest("label");
+        const target = label && label.offsetHeight + 12 <= canvas.clientHeight ? label : field;
+        target.scrollIntoView({ block: "center", behavior: "instant" });
+      });
+      return button;
     }
     const add = action("手順を追加", "add"); add.dataset.stepAdd = "true"; add.type = "button";
     function revealSelectedStep() {
@@ -1431,6 +1507,7 @@ export const CLOUD_MANUAL_JS = `(() => {
       editorState.steps.forEach((step, index) => {
         const key = stepKey(step); const selectedStep = key === selectedStepKey;
         const li = make("li"); const choose = make("button");
+        choose.tabIndex = -1;
         const label = make("span", step.title || "新しい手順", "manual-step-label");
         choose.append(make("span", String(index + 1), "manual-step-number"), label);
         choose.title = label.textContent; choose.type = "button"; choose.dataset.stepKey = key; choose.setAttribute("aria-current", selectedStep ? "step" : "false");
@@ -1441,15 +1518,20 @@ export const CLOUD_MANUAL_JS = `(() => {
           if (!fromPanel) navList.querySelector("[aria-current=step]")?.focus({ preventScroll: true });
         });
         choose.addEventListener("keydown", (event) => {
-          if (!["ArrowUp", "ArrowDown"].includes(event.key)) return;
+          if (event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey) return;
+          const edge = event.key === "Home" || event.key === "End";
+          if (edge ? event.altKey || event.shiftKey : !["ArrowUp", "ArrowDown"].includes(event.key)) return;
           event.preventDefault();
           if (stepSearch.value.trim()) {
             const visible = [...navList.querySelectorAll("li:not([hidden]) button")];
-            const next = visible.indexOf(choose) + (event.key === "ArrowUp" ? -1 : 1);
+            const next = edge ? (event.key === "Home" ? 0 : visible.length - 1)
+              : visible.indexOf(choose) + (event.key === "ArrowUp" ? -1 : 1);
             visible[next]?.focus();
             return;
           }
-          const target = index + (event.key === "ArrowUp" ? -1 : 1); if (target < 0 || target >= editorState.steps.length) return;
+          const target = edge ? (event.key === "Home" ? 0 : editorState.steps.length - 1)
+            : index + (event.key === "ArrowUp" ? -1 : 1);
+          if ((target === index && selectedStep) || target < 0 || target >= editorState.steps.length) return;
           if (activeCloudImageEditor || cloudImageBusy) return;
           if (event.altKey && canEdit) moveStep(index, target - index);
           else selectedStepKey = stepKey(editorState.steps[target]);
@@ -1492,6 +1574,11 @@ export const CLOUD_MANUAL_JS = `(() => {
           field.addEventListener("input", () => { if (!canEdit) return; if (field.__before !== undefined) { const current = step[property]; step[property] = field.__before; checkpointEditor(); step[property] = current; field.__before = undefined; } step[property] = field.value; if (property === "title") { label.textContent = field.value || "新しい手順"; choose.title = label.textContent; } if (stepSearch.value.trim()) filterSteps(); markChanged(); });
         }
         const actions = make("div", "", "cloud-step-actions");
+        const reorder = make("div", "", "cloud-step-order");
+        reorder.setAttribute("role", "group");
+        reorder.setAttribute("aria-label", "手順の並べ替え");
+        reorder.append(make("span", "並べ替え"));
+        actions.append(reorder);
         for (const [label, offset] of [["上へ", -1], ["下へ", 1]]) {
           const button = action(label, offset < 0 ? "up" : "down");
           button.disabled = !canEdit || !editorState.steps[index + offset];
@@ -1501,7 +1588,7 @@ export const CLOUD_MANUAL_JS = `(() => {
             renderSteps();
             focusDirection(".cloud-step-actions", offset, false);
           });
-          actions.append(button);
+          reorder.append(button);
         }
         const remove = action("この手順を削除", "trash", "secondary danger"); remove.type = "button"; remove.disabled = !canEdit;
         remove.addEventListener("click", () => { if (!canEdit) return; checkpointEditor(); editorState.steps.splice(index, 1); selectedStepKey = stepKey(editorState.steps[Math.min(index, editorState.steps.length - 1)] || {}); markChanged(); renderSteps(true); }); actions.append(remove);
@@ -1513,6 +1600,7 @@ export const CLOUD_MANUAL_JS = `(() => {
         canvas.append(make("p", canEdit ? "「手順を追加」から説明を書き始めましょう。" : "この手順書に手順はありません。", "cloud-image-empty"));
         if (focus && canEdit) (add.getClientRects().length ? add : mobileSteps).focus();
       }
+      if (sampleDetail) for (const button of form.querySelectorAll(".sample-edit")) button.disabled = !editorState.steps.length;
       if (!officeExportBusy) wordExport.disabled = powerpointExport.disabled = !mode.canOutput || !editorState.steps.length;
       undo.disabled = !canEdit || !undoStack.length || saveInFlight; redo.disabled = !canEdit || !redoStack.length || saveInFlight;
       filterSteps();
@@ -1537,11 +1625,31 @@ export const CLOUD_MANUAL_JS = `(() => {
     toolsHeading.append(toolsTitle, closeTools);
     tools.prepend(toolsHeading);
     const toolsToggle=make("button",toolsLabel,"secondary manual-tools-toggle");toolsToggle.type="button";toolsToggle.addEventListener("click",()=>openPanel(tools,toolsToggle));toolbar.insertBefore(toolsToggle,save);
-    const mobileActions=make("div","","manual-mobile-actions");const mobileSteps=action("手順","list"),mobileTools=action(sampleDetail?"操作案内":canEdit?"編集":"出力",canEdit?"edit":"download"),mobileShare=action("共有","share","primary");
+    const mobileActions = make("div", "", "manual-mobile-actions");
+    const mobileSteps = action("手順", "list");
+    const mobileTools = action(sampleDetail ? "操作案内" : canEdit ? "編集" : "出力", sampleDetail ? "info" : canEdit ? "edit" : "download");
+    const mobileShare = action("共有", "share", "primary");
     for(const control of [mobileSteps,mobileTools,mobileShare])control.type="button";
     mobileSteps.addEventListener("click",()=>openPanel(nav,mobileSteps));mobileTools.addEventListener("click",()=>openPanel(tools,mobileTools));
-    mobileShare.hidden=!canEdit; mobileShare.disabled=!mode.canWrite; if (sampleDetail) mobileShare.title = share.title;
-    let shareReturnFocus=share;mobileShare.addEventListener("click",()=>{closePanels();shareReturnFocus=mobileShare;share.click();});mobileActions.append(mobileSteps,mobileTools,mobileShare);
+    // Keep a keyboard user's place when the visible list becomes a sheet.
+    nav.addEventListener("focusout", event => {
+      if (!event.relatedTarget && !nav.getClientRects().length && !detail.inert) mobileSteps.focus({ preventScroll: true });
+    });
+    mobileSteps.addEventListener("blur", event => {
+      if (!event.relatedTarget && !mobileSteps.getClientRects().length && !detail.inert) {
+        (navList.querySelector('button[tabindex="0"]') || stepSearch).focus();
+      }
+    });
+    mobileShare.dataset.mobileShare = "";
+    mobileShare.hidden = !canEdit;
+    mobileShare.disabled = !mode.canWrite;
+    let shareReturnFocus = share;
+    mobileShare.addEventListener("click", () => { closePanels(); shareReturnFocus = mobileShare; share.click(); });
+    mobileActions.append(mobileSteps, mobileTools);
+    if (sampleDetail) {
+      toolbar.append(sampleEditButton());
+      mobileActions.append(sampleEditButton());
+    } else mobileActions.append(mobileShare);
     if (canEdit && mode.canOutput) {
       const output = action("出力", "download", "secondary manual-mobile-output");
       output.addEventListener("click", () => openPanel(tools, output, true));
@@ -1554,7 +1662,7 @@ export const CLOUD_MANUAL_JS = `(() => {
       if (event.key === "Escape" && !backdrop.hidden) { event.preventDefault(); closePanels(); return; }
       if (event.key === "Tab" && !backdrop.hidden) {
         const panel = nav.dataset.panelOpen ? nav : tools;
-        const buttons = [...panel.querySelectorAll("button:enabled,input:enabled")].filter(button => button.getClientRects().length);
+        const buttons = [...panel.querySelectorAll("button:enabled,input:enabled,summary")].filter(button => button.tabIndex >= 0 && button.getClientRects().length);
         if (event.shiftKey && event.target === buttons[0]) { event.preventDefault(); buttons.at(-1)?.focus(); }
         else if (!event.shiftKey && event.target === buttons.at(-1)) { event.preventDefault(); buttons[0]?.focus(); }
       }
@@ -1804,7 +1912,8 @@ export const CLOUD_MANUAL_JS = `(() => {
     selectedStepKey = stepKey(editorState.steps[0]);
     shareOpen = false; dirty = false; undoStack = []; redoStack = []; editVersion += 1;
     renderDetail(detailData);
-    setMessage("サンプルは編集できますが保存されません。ページを離れると編集内容は消えます。");
+    setMessage("ページを離れると変更は消えます。");
+    message.prepend(make("span", "画像を押すと拡大します。手順番号の右のボタンで次の手順に進みます。", "sample-tips"));
   }
   async function openManual(id, options = {}) {
     if (sampleDetail) { resetSample(); return true; }
@@ -1910,7 +2019,11 @@ export const CLOUD_MANUAL_JS = `(() => {
     const breakpoint = panel.matches(".manual-step-nav") ? 760 : 1100;
     if (innerWidth > breakpoint) {
       panel.querySelector(".manual-panel-close")?.click();
-      panel.querySelector("button:enabled:not(.manual-panel-close)")?.focus({ preventScroll: true });
+      if (panel.matches(".manual-step-nav")) {
+        (panel.querySelector("[aria-current=step]") || panel.querySelector("[data-step-add]"))?.focus();
+      } else {
+        panel.querySelector("button:enabled:not(.manual-panel-close)")?.focus({ preventScroll: true });
+      }
     }
   });
   function setLibraryModal(open) {
