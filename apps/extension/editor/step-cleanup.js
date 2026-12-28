@@ -510,7 +510,7 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
         button.querySelector("small").textContent = "元の" + draft.steps.length + "手順は残ります";
         if (remaining.size < checks.size) {
           const impact = document.createElement("strong");
-          impact.textContent = "画像の確認 " + checks.size + "枚 → " + remaining.size + "枚";
+          impact.textContent = "要確認 " + checks.size + "枚 → " + remaining.size + "枚";
           button.querySelector("small").prepend(impact);
         }
       }

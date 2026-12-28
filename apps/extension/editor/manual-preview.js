@@ -22,7 +22,10 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
   let single = false;
   let generation = 0;
   const position = get("readerPosition");
-  const compact = matchMedia("(max-width:600px)");
+  // In landscape reserve a second view only for wide controls whose labels
+  // would otherwise shrink along with the whole screenshot.
+  const compact = matchMedia("(max-width:600px) and (min-height:561px), (max-width:479px)");
+  const landscape = matchMedia("(min-width:480px) and (max-height:560px)");
   const detail = document.createElement("figure");
   detail.className = "reader-closeup";
   const detailLabel = document.createElement("figcaption");
@@ -34,12 +37,27 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
   detailAction.className = "reader-detail-action";
   detailAction.type = "button";
   detailAction.addEventListener("click", () => { if (detailAction.isConnected) pressTarget(); });
+  const viewSwitch = document.createElement("button");
+  viewSwitch.type = "button";
+  viewSwitch.className = "reader-view-switch";
+  viewSwitch.addEventListener("click", () => {
+    if (!dialog.open || !exercising || !viewSwitch.isConnected || !marker?.bounds?.views ||
+        marker.canvas !== detailSource || !detailSource.parentElement.dataset.painted) return;
+    marker.view = (marker.view + 1) % marker.bounds.views.length;
+    if (!paintDetail(detailSource, marker.bounds, marker.view)) {
+      clearDetail();
+      marker.hit.focus();
+    }
+  });
 
   const practice = get("readerPractice");
   const hint = get("practiceHint");
   const done = get("practiceDone");
   const progress = get("practiceProgress");
   const prompt = get("practicePrompt");
+  const count = document.createElement("span");
+  count.id = "practiceCount";
+  prompt.after(count);
   let exercising = false;
   let priorMode = false;
   let targetIndex = 0;
@@ -49,6 +67,47 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
   const pressed = new Set();
   let route = "all";
   let pausedStep = null;
+  let followTarget = false;
+  let detailSource = null;
+  let lastPress = null;
+
+  // The next marker can replace the previous one under a moving finger.
+  // Check both surfaces before the hit handler, without filtering keyboard clicks.
+  body.addEventListener("click", event => {
+    const switching = viewSwitch.contains(event.target);
+    if (!event.detail || !marker || (!switching && !marker.hit.contains(event.target) && !detailAction.contains(event.target))) return;
+    const { clientX: x, clientY: y, timeStamp: time, pointerType } = event;
+    if (!switching && lastPress && pointerType === lastPress.pointerType && time - lastPress.time < 320 &&
+      Math.hypot(x - lastPress.x, y - lastPress.y) < 10) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    lastPress = { x, y, time, pointerType };
+  }, true);
+
+  function showProgress() {
+    progress.value = pressed.size;
+    count.textContent = pressed.size + " / " + progress.max + " か所";
+    const partial = pressed.size > 0 && pressed.size < progress.max;
+    get("practiceNotice").textContent = partial
+      ? "「閲覧に戻る」で中断。編集でリセット。"
+      : "実際の画面や選択肢は開きません。";
+    for (const exit of [get("backToEdit"), get("editFromPreview")]) {
+      if (partial) exit.setAttribute("aria-description", "編集に戻ると練習は最初からになります。");
+      else exit.removeAttribute("aria-description");
+    }
+  }
+  function markPracticed(index) {
+    const marks = targetsByStep[index];
+    const complete = exercising && marks?.length && marks.every(item => pressed.has(item));
+    const link = contents.children[index].firstElementChild;
+    link.toggleAttribute("data-practiced", !!complete);
+    if (complete) link.setAttribute("aria-description", "すべての枠を押しました");
+    else link.removeAttribute("aria-description");
+    const option = picker.options[index];
+    option.label = (complete ? "✓ " : "") + option.text;
+  }
 
   function firstRemainingStep() {
     return targetsByStep.findIndex((items, index) =>
@@ -57,15 +116,33 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
   function startPractice() {
     route = "all";
     pressed.clear();
-    progress.value = 0;
+    targetsByStep.forEach((_, index) => markPracticed(index));
+    showProgress();
     go(0);
   }
 
   function clearTarget() {
+    hint.removeAttribute("data-views");
     if (!marker) return;
     if (document.activeElement === marker.hit) scroll.focus({ preventScroll: true });
     marker.remove();
     marker = null;
+  }
+  const targetOrder = () => targets.length > 1 ? "（" + (targetIndex + 1) + " / " + targets.length + "）" : "";
+  function updatePracticePrompt(withDetail = false) {
+    if (!marker) return;
+    const message = marker.bounds?.views ? "枠を押す（選択不要）" : withDetail ? "拡大図か二重枠を押す" : "二重枠を押すと進みます";
+    prompt.textContent = message + targetOrder();
+  }
+  function showNextAction(last, pending) {
+    const result = exercising && last;
+    const label = pending ? (result ? "飛ばして結果へ" : "飛ばして次へ") : (result ? "結果を見る" : "次へ");
+    next.lastChild.textContent = label;
+    next.setAttribute("aria-label", label);
+    next.toggleAttribute("data-skip", pending);
+    if (pending) next.setAttribute("aria-description", "押していない枠は結果画面から練習できます。");
+    else if (result) next.removeAttribute("aria-description");
+    else next.setAttribute("aria-description", "次の手順を表示");
   }
   function showTarget() {
     clearTarget();
@@ -74,6 +151,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     const canvas = section?.querySelector(".reader-visual canvas");
     const target = targets[targetIndex];
     const last = current === draft.steps.length - 1;
+    showNextAction(last, !!canvas && targets.some(item => !pressed.has(item)));
     const fallback = last ? "「結果を見る」を押してください。" : "「次へ」を押してください。";
     if (!target || !canvas || section.hidden) {
       prompt.textContent = "内容を確認して" + fallback;
@@ -83,28 +161,39 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
       prompt.textContent = "画像を準備しています…";
       return;
     }
-    const count = targets.length > 1 ? "（" + (targetIndex + 1) + " / " + targets.length + "）" : "";
-    prompt.textContent = "二重枠を押してください" + count;
-    marker = placePracticeTarget(canvas, target, "手順" + (current + 1) + "の操作箇所" + count, pressTarget);
-    marker.hit.setAttribute("aria-describedby", "reader-heading-" + current);
+    marker = placePracticeTarget(canvas, target, "手順" + (current + 1) + "の操作箇所" + targetOrder(), pressTarget);
+    marker.bounds = readerDetailBounds(canvas.width, canvas.height, target, { practice: true });
+    marker.view = 0;
+    hint.toggleAttribute("data-views", !!marker.bounds?.views);
+    marker.hit.setAttribute("aria-describedby", "reader-heading-" + current + (marker.bounds?.views ? " practiceHint" : ""));
+    updatePracticePrompt();
+  }
+  function focusNextTarget() {
+    if (!followTarget || !marker) return;
+    followTarget = false;
+    // Don't skip a long instruction or steal focus after an asynchronous paint.
+    if (document.activeElement !== scroll) return;
+    const viewport = scroll.getBoundingClientRect();
+    const rect = marker.hit.getBoundingClientRect();
+    if (rect.top >= viewport.top && rect.bottom <= viewport.bottom) marker.hit.focus({ preventScroll: true });
   }
   function pressTarget() {
     if (!marker || !exercising || !dialog.open) return;
-    const focused = document.activeElement === marker.hit || document.activeElement === detailAction;
+    followTarget = document.activeElement === marker.hit || document.activeElement === detailAction;
     pressed.add(targets[targetIndex]);
-    progress.value = pressed.size;
+    markPracticed(current);
+    showProgress();
     if (route === "remaining") {
       const pending = firstRemainingStep();
       if (pending < 0) return finishPractice();
       go(pending);
-      if (focused) marker?.hit.focus({ preventScroll: true });
       return;
     }
     if (targetIndex + 1 < targets.length) {
       targetIndex++;
       showTarget();
       showDetail();
-      if (focused) marker?.hit.focus({ preventScroll: true });
+      focusNextTarget();
     } else advance();
   }
   function advance() {
@@ -113,8 +202,10 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
   }
   function finishPractice() {
     if (!exercising) return;
+    lastPress = null;
     clearTarget();
     clearDetail();
+    followTarget = false;
     body.hidden = hint.hidden = true;
     done.hidden = false;
     scroll.scrollTop = 0;
@@ -122,16 +213,20 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     const missingImage = targetsByStep.some((items, index) =>
       items.some(item => !pressed.has(item)) && !body.children[index]?.querySelector(".reader-visual canvas"));
     done.querySelector("span").hidden = !complete;
-    done.querySelector("h3").textContent = complete ? "すべての枠を押しました" : "まだ押していない枠があります";
+    done.querySelector("h3").textContent = complete ? "すべての枠を押しました" : "まだ押していない枠が " + (progress.max - pressed.size) + " か所あります";
     get("practiceResult").textContent = "練習した操作箇所 " + pressed.size + " / " + progress.max +
       (missingImage ? "。画像を表示できない手順があります。編集画面で画像を確認してください。" : "。実際の画面や手順書に変更はありません。");
     const resume = get("practiceResume");
     resume.hidden = firstRemainingStep() < 0;
-    get("practiceReplay").classList.toggle("secondary", !resume.hidden);
+    done.toggleAttribute("data-complete", complete);
+    get("practiceReplay").classList.toggle("secondary", complete || !resume.hidden);
     done.querySelector("h3").focus({ preventScroll: true });
   }
   function setPractice(active) {
     exercising = active;
+    lastPress = null;
+    followTarget = false;
+    if (pressed.size) targetsByStep.forEach((_, index) => markPracticed(index));
     practice.setAttribute("aria-pressed", String(active));
     const label = active ? "閲覧に戻る" : pausedStep !== null ? "練習を再開" : "操作を練習";
     practice.toggleAttribute("data-resume", !active && pausedStep !== null);
@@ -149,38 +244,82 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
   // Keep the whole screen for context. On a phone also show a readable
   // close-up from the painted, masked canvas. Only one extra canvas is live.
   function clearDetail() {
-    if (document.activeElement === detailAction) scroll.focus({ preventScroll: true });
+    if (detail.contains(document.activeElement)) scroll.focus({ preventScroll: true });
+    marker?.showView();
     detail.remove();
     detailImage.width = detailImage.height = 1;
+    if (detailSource) {
+      observer.observe(detailSource);
+      detailSource = null;
+    }
   }
-  function showDetail() {
-    clearDetail();
-    if (!single || !compact.matches || !dialog.open || !done.hidden) return;
-    const section = body.children[current];
-    const canvas = section?.querySelector(".reader-visual[data-painted] canvas");
-    if (!canvas || section.hidden) return;
-    const target = exercising ? targets[targetIndex] : validPracticeRectangles(screenshotFor(draft.steps[current])?.annotations)[0];
-    const bounds = readerDetailBounds(canvas.width, canvas.height, target);
-    if (!bounds) return;
-    const { x, y, w, h } = bounds;
+  function paintDetail(canvas, bounds, index = 0) {
+    const { y, w, h, views } = bounds;
+    const view = views?.[index];
     const scale = Math.min(1, 1200 / w);
     detailImage.width = Math.round(w * scale);
     detailImage.height = Math.round(h * scale);
     detailImage.setAttribute("aria-label", "手順" + (current + 1) + "の囲み枠を拡大");
-    detailImage.getContext("2d").drawImage(canvas, x, y, w, h, 0, 0, detailImage.width, detailImage.height);
+    try {
+      const context = detailImage.getContext("2d");
+      if (!context) return false;
+      context.drawImage(canvas, view?.x ?? bounds.x, y, w, h, 0, 0, detailImage.width, detailImage.height);
+    } catch {
+      // A failed secondary view must not evict the painted full screenshot.
+      detailImage.width = detailImage.height = 1;
+      return false;
+    }
     if (exercising) {
-      detailLabel.textContent = "拡大した操作箇所からも進めます";
-      detailAction.setAttribute("aria-label", "手順" + (current + 1) + "の拡大した操作箇所を押す");
-      detailAction.setAttribute("aria-describedby", "reader-heading-" + current);
-      detailAction.append(detailImage);
-      detail.replaceChildren(detailLabel, detailAction);
+      const action = view ? view.name + "の拡大図で進む" : "この箇所を押す";
+      detailAction.setAttribute("aria-label", action + "、手順" + (current + 1) + "の操作箇所" + targetOrder());
+      detailAction.replaceChildren(detailImage, action);
+      if (view) {
+        marker.showView(view);
+        const next = views[(index + 1) % views.length].name;
+        viewSwitch.textContent = next + "\nを見る";
+        viewSwitch.setAttribute("aria-label", next + "を見る");
+        viewSwitch.setAttribute("aria-description", "現在は" + view.name + "を拡大中です。表示を切り替えても練習は進みません。");
+      }
+    }
+    return true;
+  }
+  function showDetail() {
+    clearDetail();
+    if (!single || !dialog.open || !done.hidden) return;
+    if (!compact.matches && !(exercising && landscape.matches && marker?.bounds?.views)) return;
+    const section = body.children[current];
+    const canvas = section?.querySelector(".reader-visual[data-painted] canvas");
+    if (!canvas || section.hidden) return;
+    const bounds = exercising ? marker?.bounds :
+      readerDetailBounds(canvas.width, canvas.height, validPracticeRectangles(screenshotFor(draft.steps[current])?.annotations)[0]);
+    if (!bounds || !paintDetail(canvas, bounds, marker?.view)) return;
+    detail.toggleAttribute("data-views", !!bounds.views);
+    if (exercising) {
+      updatePracticePrompt(true);
+      detailAction.setAttribute("aria-describedby", marker.hit.getAttribute("aria-describedby"));
+      detail.replaceChildren(detailAction);
+      if (bounds.views) detail.append(viewSwitch);
     } else {
       detailLabel.textContent = "操作箇所";
       detail.replaceChildren(detailLabel, detailImage);
     }
-    section.append(detail);
+    if (exercising) {
+      // Inserting the crop above its source can push the source out of the
+      // preload area, which would remove the crop and pull the source back.
+      // Retain just this step until the crop is removed or the reader moves.
+      observer.unobserve(canvas);
+      detailSource = canvas;
+      canvas.parentElement.before(detail);
+    } else section.append(detail);
   }
-  compact.addEventListener("change", showDetail);
+  function refreshDetail() {
+    const focused = detail.contains(document.activeElement) ? document.activeElement : null;
+    updatePracticePrompt();
+    showDetail();
+    if (focused && marker) (focused.isConnected ? focused : marker.hit).focus();
+  }
+  compact.addEventListener("change", refreshDetail);
+  landscape.addEventListener("change", refreshDetail);
 
   function release(canvas) {
     if (marker?.canvas === canvas) clearTarget();
@@ -211,7 +350,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
       canvas.parentElement.dataset.painted = "true";
       canvas.parentElement.nextElementSibling.disabled = false;
       if (keepHeading) alignStep(current);
-      if (Number(canvas.dataset.index) === current) { showTarget(); showDetail(); }
+      if (Number(canvas.dataset.index) === current) { showTarget(); showDetail(); focusNextTarget(); }
     } catch {
       if (!currentRender()) return;
       observer.unobserve(canvas);
@@ -228,9 +367,9 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
   }
   const observer = new IntersectionObserver((entries) => {
     for (const { target, isIntersecting } of entries) {
-      if (!target.isConnected || !dialog.open) continue;
-      if (isIntersecting) void paint(target);
-      else release(target);
+      if (!target.isConnected || !dialog.open || target === detailSource) continue;
+      if (!isIntersecting) release(target);
+      else if (!target.parentElement.dataset.painted) void paint(target);
     }
   }, { root: scroll, rootMargin: "300px 0px" });
 
@@ -247,8 +386,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     prev.disabled = index === 0;
     const last = index === draft.steps.length - 1;
     next.disabled = last && !exercising;
-    next.lastChild.textContent = exercising && last ? "結果を見る" : "次へ";
-    next.setAttribute("aria-label", exercising && last ? "結果を見る" : "次の手順");
+    if (!exercising) showNextAction(last, false);
     const link = contents.children[index]?.querySelector("button");
     contents.querySelector("[aria-current]")?.removeAttribute("aria-current");
     if (!link) return;
@@ -259,6 +397,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
   }
   function go(index) {
     if (index < 0 || index >= draft.steps.length) return;
+    body.dataset.direction = index < current ? "back" : "forward";
     if (!done.hidden) {
       done.hidden = true;
       hint.hidden = !exercising;
@@ -277,6 +416,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     showTarget();
     showDetail();
     alignStep(index);
+    focusNextTarget();
   }
   // A cropped image above this section can become shorter when it loads.
   // Only follow that layout change while the user is still at the chosen step.
@@ -362,13 +502,14 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
       enlarge.className = "text-button reader-enlarge";
       enlarge.setAttribute("aria-label", "手順" + step.order + "の画像を拡大");
       enlarge.append(icon("magnify"), "画像を拡大");
-      enlarge.addEventListener("click", () => openZoom(canvas, step, screenshot, enlarge));
+      const enlargeImage = pointer => openZoom(canvas, step, screenshot, enlarge, pointer, marker?.canvas === canvas ? targetIndex : 0);
+      enlarge.addEventListener("click", () => enlargeImage());
       box.addEventListener("click", (event) => {
         const rect = box.getBoundingClientRect();
         const scale = Math.min(rect.width / canvas.width, rect.height / canvas.height);
         const x = .5 + (event.clientX - rect.left - rect.width / 2) / (canvas.width * scale);
         const y = .5 + (event.clientY - rect.top - rect.height / 2) / (canvas.height * scale);
-        if (x >= 0 && x <= 1 && y >= 0 && y <= 1) openZoom(canvas, step, screenshot, enlarge, { x, y });
+        if (x >= 0 && x <= 1 && y >= 0 && y <= 1) enlargeImage({ x, y });
       });
       section.append(box, enlarge);
       observer.observe(canvas);
@@ -388,7 +529,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
   mode.addEventListener("click", () => { setMode(!single); go(current); });
   practice.addEventListener("click", () => {
     if (exercising) {
-      pausedStep = pressed.size && pressed.size < progress.max ? current : null;
+      pausedStep = (pressed.size || current) && pressed.size < progress.max ? current : null;
       setPractice(false);
       setMode(priorMode);
       go(current);
@@ -418,6 +559,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
   });
   dialog.addEventListener("keydown", (event) => {
     if (event.target === picker || event.altKey || event.metaKey || event.ctrlKey || event.isComposing) return;
+    if (exercising && event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
     const row = contents.contains(event.target) && event.target.closest("li");
     const from = row ? Array.from(contents.children).indexOf(row) : current;
     let destination;
@@ -470,7 +612,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     const total = targetsByStep.reduce((count, items) => count + items.length, 0);
     practice.hidden = !total;
     progress.max = total || 1;
-    progress.value = 0;
+    showProgress();
     go(Math.max(0, draft.steps.findIndex((step) => step.id === selectedStepId)));
   };
 }

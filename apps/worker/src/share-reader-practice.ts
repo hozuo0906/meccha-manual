@@ -31,7 +31,10 @@ export const SHARE_PRACTICE_JS = `
     const copy = element('div', 'practice-copy');
     const caption = element('h3', 'practice-caption'); caption.tabIndex = -1; caption.id = 'practice-caption';
     const note = element('p', 'practice-note'), prompt = element('p', 'practice-prompt');
+    prompt.id = 'practice-prompt';
     const detail = button('', 'practice-detail');
+    const views = element('div', 'practice-views');
+    const viewSwitch = button('', 'practice-view-switch');
     const crop = document.createElement('canvas'); crop.setAttribute('aria-hidden', 'true');
     detail.append(crop, 'この箇所を押す');
     copy.append(caption, note, prompt, detail);
@@ -41,8 +44,10 @@ export const SHARE_PRACTICE_JS = `
 
     const footer = element('footer', 'practice-footer');
     const previous = button('前へ', 'practice-prev'), next = button('次へ', 'practice-next');
-    const position = element('span', 'practice-position');
-    const disclosure = element('p', 'practice-notice', '実際の画面は変更されず、選択肢は開きません。タブを離れると練習はリセットされます。');
+    const position = button('', 'practice-position');
+    position.title = 'この手順の先頭に戻る';
+    const notice = '実際の画面は変更されず、選択肢は開きません。タブを離れると練習はリセットされます。';
+    const disclosure = element('p', 'practice-notice', notice);
     footer.append(disclosure, previous, position, next);
     const result = element('div', 'practice-result'); result.hidden = true;
     const heading = element('h3', 'practice-conclusion'); heading.tabIndex = -1;
@@ -54,25 +59,75 @@ export const SHARE_PRACTICE_JS = `
 
     const pressed = new Set();
     let index = 0, marker = null, route = 'all';
+    let targetIndex = 0;
     let lastPress = null;
+    let currentDetail = null;
     const active = () => dialog.open && canUse();
+    function clearDetail() {
+      currentDetail = null;
+      marker?.showView();
+      crop.width = crop.height = 1;
+      detail.hidden = true;
+      if (detail.parentNode !== copy) copy.append(detail);
+      views.remove();
+    }
     function clearPicture() {
       marker?.remove(); marker = null;
       delete picture.dataset.painted;
-      sheet.width = sheet.height = crop.width = crop.height = 1;
-      zoom.hidden = picture.hidden = detail.hidden = true;
+      sheet.width = sheet.height = 1;
+      zoom.hidden = picture.hidden = true;
+      clearDetail();
+      disclosure.textContent = notice;
     }
+    function paintDetail(image, bounds, label, at = 0) {
+      if (!bounds) return false;
+      try {
+        const { y, w, h } = bounds, factor = Math.min(1, 900 / w);
+        const view = bounds.views?.[at];
+        crop.width = Math.max(1, Math.round(w * factor)); crop.height = Math.max(1, Math.round(h * factor));
+        const context = crop.getContext('2d');
+        if (!context) return false;
+        context.drawImage(image, view?.x ?? bounds.x, y, w, h, 0, 0, crop.width, crop.height);
+        const action = view ? view.name + 'の拡大図で進む' : 'この箇所を押す';
+        detail.lastChild.textContent = action;
+        detail.setAttribute('aria-label', action + '、' + label);
+        if (view) {
+          currentDetail = { image, bounds, label, at };
+          marker?.showView(view);
+          const next = bounds.views[(at + 1) % bounds.views.length].name;
+          viewSwitch.textContent = next + '\\nを見る';
+          viewSwitch.setAttribute('aria-label', next + 'を見る');
+          viewSwitch.setAttribute('aria-description', '現在は' + view.name + 'を拡大中です。表示を切り替えても練習は進みません。');
+        }
+        return true;
+      } catch {
+        // The optional crop can fail independently. Keep only the current
+        // painted target, never a previous detail or an unprocessed image.
+        crop.width = crop.height = 1;
+        return false;
+      }
+    }
+    viewSwitch.addEventListener('click', () => {
+      if (!active() || !marker || !currentDetail || !viewSwitch.isConnected || !picture.dataset.painted) return;
+      const { image, bounds, label, at } = currentDetail;
+      if (image.hidden || !image.complete || !paintDetail(image, bounds, label, (at + 1) % bounds.views.length)) {
+        clearDetail();
+        marker.hit.focus();
+      }
+    });
     function showCount() {
       progress.value = pressed.size;
       count.textContent = pressed.size + ' / ' + total + ' か所';
     }
     function finish() {
+      lastPress = null;
       clearPicture();
       body.hidden = footer.hidden = true; result.hidden = false;
       const complete = pressed.size === total;
-      heading.textContent = complete ? 'すべての枠を押しました' : 'まだ押していない枠があります';
+      heading.textContent = complete ? 'すべての枠を押しました' : 'まだ押していない枠が ' + (total - pressed.size) + ' か所あります';
       message.textContent = '練習した操作箇所 ' + pressed.size + ' / ' + total + '。実際の画面や手順書に変更はありません。';
       resume.hidden = complete; badge.hidden = !complete;
+      dialog.toggleAttribute('data-complete', complete);
       result.scrollTop = 0;
       heading.focus({ preventScroll: true });
     }
@@ -88,18 +143,27 @@ export const SHARE_PRACTICE_JS = `
     }
     function show(to) {
       if (!active() || !items[to]) return;
+      const direction = to - index;
       clearPicture();
       index = to;
+      dialog.removeAttribute('data-complete');
       result.hidden = true; body.hidden = footer.hidden = false;
       const item = items[index], number = index + 1, marks = targets[index];
       const image = item.querySelector('.reader-image-frame img');
       const instruction = item.querySelector('h3 span:last-child').textContent;
       caption.textContent = instruction;
+      if (direction && matchMedia('(prefers-reduced-motion:no-preference)').matches) {
+        caption.animate([{ opacity: .76, transform: direction < 0 ? 'translateX(-6px)' : 'translateX(6px)' },
+          { opacity: 1, transform: 'none' }], { duration: 150, easing: 'ease-out' });
+      }
       note.textContent = item.querySelector(':scope > p:not(.share-image-empty)')?.textContent || '';
       note.hidden = !note.textContent;
       position.textContent = '手順 ' + number + ' / ' + steps.length;
+      position.setAttribute('aria-label', position.textContent + '。この手順の先頭に戻る');
       previous.disabled = index === 0;
       next.textContent = number === steps.length ? '結果を見る' : '次へ';
+      next.removeAttribute('aria-description');
+      next.removeAttribute('data-skip');
       prompt.textContent = '内容を確認して「' + next.textContent + '」を押してください。';
       showCount();
       body.scrollTop = 0;
@@ -119,22 +183,33 @@ export const SHARE_PRACTICE_JS = `
       zoom.hidden = false;
       zoom.setAttribute('aria-label', '手順 ' + number + ' の画像を拡大');
       if (!marks.length) return;
-      const targetIndex = Math.max(0, marks.findIndex(mark => !pressed.has(mark)));
+      const pending = marks.findIndex(mark => !pressed.has(mark));
+      targetIndex = Math.max(0, pending);
+      if (pending >= 0) {
+        next.setAttribute('data-skip', '');
+        next.textContent = number === steps.length ? '飛ばして結果へ' : '飛ばして次へ';
+        next.setAttribute('aria-description', '押していない枠は結果画面から練習できます。');
+      }
       const target = marks[targetIndex];
       const suffix = marks.length > 1 ? '（' + (targetIndex + 1) + ' / ' + marks.length + '）' : '';
-      prompt.textContent = '二重枠を押してください';
+      const bounds = readerDetailBounds(width, height, target, { practice: true });
+      const wide = !!bounds?.views;
+      const describedBy = caption.id + (wide ? ' ' + prompt.id : '');
+      prompt.textContent = wide ? '枠の位置を押す' : '二重枠を押す';
+      if (!wide) prompt.append(element('span', 'practice-next-hint', 'と進みます'));
       if (suffix) prompt.append(element('span', 'practice-order', suffix));
+      if (wide) {
+        prompt.append(element('span', 'practice-location-note', '選択肢は開きません。'));
+        disclosure.textContent = '実際の画面は変更されません。タブを離れると練習はリセットされます。';
+      }
       const label = '手順 ' + number + ' の操作箇所' + suffix;
-      const bounds = readerDetailBounds(width, height, target);
-      const context = bounds && crop.getContext('2d');
-      if (context) {
-        const { x, y, w, h } = bounds, factor = Math.min(1, 900 / w);
-        crop.width = Math.max(1, Math.round(w * factor)); crop.height = Math.max(1, Math.round(h * factor));
-        context.drawImage(image, x, y, w, h, 0, 0, crop.width, crop.height);
-        detail.setAttribute('aria-label', '拡大した' + label + 'を押す');
-        detail.setAttribute('aria-describedby', caption.id);
+      if (paintDetail(image, bounds, label)) {
+        if (wide) {
+          views.replaceChildren(detail, viewSwitch);
+          body.insertBefore(views, picture);
+        } else prompt.prepend(element('span', 'practice-caption-detail', '拡大図か'));
+        detail.setAttribute('aria-describedby', describedBy);
         detail.hidden = false;
-        prompt.prepend(element('span', 'practice-caption-detail', '拡大図か'));
       }
       // Lay out the detail above the canvas before positioning or focusing the next hit area.
       const from = index;
@@ -156,32 +231,53 @@ export const SHARE_PRACTICE_JS = `
           }
         }
       });
-      marker.hit.setAttribute('aria-describedby', caption.id);
+      if (currentDetail) marker.showView(bounds.views[currentDetail.at]);
+      marker.hit.setAttribute('aria-describedby', describedBy);
     }
     function detach() {
       clearPicture();
       document.body.classList.remove('reader-practice-open');
       dialog.remove();
     }
-    zoom.addEventListener('click', () => { if (!zoom.hidden && active()) zoomForStep[index]?.(zoom); });
-    detail.addEventListener('click', event => {
-      if (detail.hidden || !active()) return;
-      // This one button persists while markers change. Don't let the second
-      // click of a double tap at the same position count for a different mark.
-      if (event.detail) {
-        const { clientX: x, clientY: y, timeStamp: time, pointerType } = event;
-        if (lastPress && pointerType === lastPress.pointerType && time - lastPress.time < 320 &&
-          Math.hypot(x - lastPress.x, y - lastPress.y) < 10) return;
-        lastPress = { x, y, time, pointerType };
+    zoom.addEventListener('click', () => { if (!zoom.hidden && active()) zoomForStep[index]?.(zoom, targetIndex); });
+    // A rotation can hide the phone-only crop while it has focus. Leave
+    // keyboard users on the corresponding mark, not on the underlying reader.
+    for (const control of [detail, viewSwitch]) control.addEventListener('blur', event => {
+      if (!event.relatedTarget && !detail.hidden && !control.getClientRects().length && active()) marker?.hit.focus();
+    });
+    // A new marker can appear at the same point before the second tap.
+    // Capture both surfaces, leaving keyboard and forwarded clicks alone.
+    body.addEventListener('click', event => {
+      const switching = viewSwitch.contains(event.target);
+      if (!event.detail || !marker || (!switching && !marker.hit.contains(event.target) && !detail.contains(event.target)) || !active()) return;
+      const { clientX: x, clientY: y, timeStamp: time, pointerType } = event;
+      if (!switching && lastPress && pointerType === lastPress.pointerType && time - lastPress.time < 320 &&
+        Math.hypot(x - lastPress.x, y - lastPress.y) < 10) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
       }
+      lastPress = { x, y, time, pointerType };
+    }, true);
+    detail.addEventListener('click', () => {
+      if (detail.hidden || !active()) return;
       marker?.hit.click();
     });
     previous.addEventListener('click', () => show(index - 1));
     next.addEventListener('click', advance);
+    position.addEventListener('click', () => {
+      if (!active()) return;
+      body.scrollTop = 0;
+      caption.focus({ preventScroll: true });
+    });
     replay.addEventListener('click', () => { route = 'all'; pressed.clear(); show(0); });
     resume.addEventListener('click', () => { route = 'remaining'; remaining(); });
     dialog.addEventListener('keydown', event => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing || event.defaultPrevented) return;
       if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault();
+      if (!result.hidden || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;
+      event.preventDefault();
+      show(index + (event.key === 'ArrowLeft' ? -1 : 1));
     });
     launch.addEventListener('click', () => {
       if (!canUse() || dialog.open || !launch.isConnected) return;
@@ -218,14 +314,17 @@ export const SHARE_PRACTICE_JS = `
 export const SHARE_PRACTICE_CSS = `
 .reader-actions {grid-column:2;grid-row:1;display:flex;gap:8px;justify-self:end}
 .reader-document-header:has(.reader-team-logo) .reader-actions {grid-row:2}
-.reader-practice,.practice-next {white-space:nowrap;background:var(--teal);border-color:var(--teal);color:white}
+.reader-practice,.practice-next,.shared-practice[data-complete] .practice-close {white-space:nowrap;background:var(--teal);border-color:var(--teal);color:white}
+.practice-next[data-skip] {background:white;color:var(--muted);border-color:#789099}
 .reader-practice::before {content:"";display:inline-block;margin-right:8px;border:5px solid transparent;border-left:8px solid currentColor;border-right:0}
 .reader-practice-open {overflow:hidden}
 .shared-practice {
   width:min(1100px,calc(100vw - 24px));height:min(900px,calc(100dvh - 24px));max-width:none;max-height:none;
   padding:0;border:1px solid var(--line);border-radius:16px;background:white;color:var(--ink);overflow-wrap:anywhere;
 }
-.shared-practice[open] {display:grid;grid-template-rows:auto minmax(0,1fr) auto;animation:reader-reveal 160ms ease-out}
+/* Keep interactive controls stationary while the practice sheet opens. */
+.shared-practice[open] {display:grid;grid-template-rows:auto minmax(0,1fr) auto;animation:practice-reveal 160ms ease-out}
+@keyframes practice-reveal {from{opacity:.7}}
 .shared-practice::backdrop {background:#14262bcb}
 .shared-practice [hidden] {display:none!important}
 .shared-practice :is(h2,h3,p) {margin:0}
@@ -233,10 +332,13 @@ export const SHARE_PRACTICE_CSS = `
 .practice-header {position:relative}
 .practice-info {display:flex;flex-wrap:wrap;align-items:center;gap:0 16px;margin-right:auto}
 .practice-zoom,.practice-close {flex:none}
-.practice-success {display:grid;place-items:center;background:#e2f5ed;color:var(--teal);border-radius:50%;font-weight:700;width:60px;height:60px;font-size:32px}
-@media(prefers-reduced-motion:no-preference) {.practice-success {animation:reader-reveal .2s ease-out}}
+.practice-success {display:grid;place-items:center;flex:none;background:#e2f5ed;color:var(--teal);border-radius:50%;font-weight:700;width:60px;height:60px;font-size:32px}
+@media(prefers-reduced-motion:no-preference) {.practice-success {animation:reader-reveal 160ms ease-out}}
 .practice-title {font-size:18px}
 .practice-count,.practice-position {font-size:14px;font-weight:650;font-variant-numeric:tabular-nums;color:var(--teal)}
+.practice-count {border-radius:6px;background:var(--mint);padding:1px 8px}
+.practice-position {padding:6px;border-color:transparent}
+.practice-position::after {content:"";display:inline-block;margin:0 2px 0 8px;width:6px;height:6px;border:solid currentColor;border-width:2px 2px 0 0;transform:rotate(-45deg)}
 .practice-progress {position:absolute;bottom:0;left:0;width:100%;height:4px;appearance:none;border:0;background:#e6f1f0;accent-color:var(--teal)}
 .practice-progress::-webkit-progress-bar {background:#e6f1f0}
 .practice-progress::-webkit-progress-value {background:var(--teal)}
@@ -244,8 +346,10 @@ export const SHARE_PRACTICE_CSS = `
 .practice-copy {display:grid;gap:8px;flex:none}
 .practice-caption,.practice-conclusion {font-size:clamp(18px,2.3vw,23px);line-height:1.55}
 .practice-caption:focus,.practice-conclusion:focus {outline:none}
+.practice-caption:focus-visible,.practice-conclusion:focus-visible {outline:2px solid #1264bb;outline-offset:3px;border-radius:3px}
 .practice-note,.practice-message {white-space:pre-wrap;color:var(--muted);line-height:1.8}
 .practice-prompt {color:var(--teal);font-size:15px;font-weight:700}
+.practice-location-note {display:block;font-size:14px;font-weight:500;color:var(--muted)}
 .practice-order {white-space:nowrap}
 .practice-picture {position:relative;flex:1 0 200px;min-height:160px;background:#f3f7f7;border-radius:8px}
 .practice-picture canvas {position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:contain}
@@ -258,17 +362,45 @@ export const SHARE_PRACTICE_CSS = `
   box-shadow:0 0 0 2px white,0 0 0 5px #006d68,0 0 0 6px white,0 2px 11px 7px #003b3950
 }
 .practice-picture .reader-target:focus-visible {outline:3px dashed #1559b8;outline-offset:6px}
+.practice-picture .reader-slice {
+  display:none;
+  position:absolute;top:-7px;height:6px;box-sizing:border-box;pointer-events:none;
+  background:#ffda69;border:1px solid #053b42;box-shadow:0 0 0 1px white;border-radius:6px;
+}
+.practice-picture [data-below] .reader-slice {top:calc(100% + 1px)}
+@media(max-width:640px),(min-width:470px) and (max-height:500px) {
+  .practice-views + .practice-picture .reader-slice {display:block}
+}
+@media(prefers-reduced-motion:no-preference) and (forced-colors:none) {
+  .practice-picture .reader-slice {transition:left 160ms ease-out,right 160ms ease-out}
+}
 @media(prefers-reduced-motion:no-preference) {
-  .practice-picture .reader-target span::before {content:"";position:absolute;inset:-5px;border-radius:inherit;animation:practice-ring .8s ease-out 2 both}
-  @keyframes practice-ring {from{opacity:.9;box-shadow:0 0 0 2px #087f7a}to{opacity:0;box-shadow:0 0 0 14px #087f7a}}
+  .practice-picture .reader-target span::before {content:"";position:absolute;inset:-5px;border-radius:inherit;animation:practice-ring 160ms ease-out both}
+  @keyframes practice-ring {from{box-shadow:0 0 0 7px #0867627a}to{box-shadow:0 0 0 0 transparent}}
   .practice-progress::-webkit-progress-value {transition:width .15s}
 }
-@media(forced-colors:active) {.practice-picture .reader-target span {outline:3px double Highlight;outline-offset:2px}}
-.practice-detail,.practice-caption-detail {display:none}
+@media(forced-colors:active) {
+  .practice-picture .reader-target span {outline:4px double Highlight;outline-offset:2px}
+  .shared-practice .practice-detail,.shared-practice .practice-view-switch,.practice-position,.practice-count {border:1px solid ButtonText}
+  .practice-progress {appearance:auto}
+  .practice-picture .reader-slice {background:Highlight;border-color:Canvas;forced-color-adjust:none}
+}
+.practice-caption-detail,.practice-views {display:none}
+.practice-views {grid-template-columns:minmax(0,1fr) 54px;gap:6px;flex:none;min-width:0}
+.practice-view-switch {
+  padding:4px;white-space:pre-line;line-height:1.4;font-size:13px;color:var(--teal);
+  background:var(--canvas);border:1px solid #789099
+}
+.practice-detail {
+  display:none;flex:none;max-width:100%;min-width:0;gap:4px;justify-items:center;padding:6px;background:#f0f9f6;
+  border:1px solid #789099;color:var(--teal);font-size:13px
+}
+.practice-detail canvas {display:block;width:auto;height:auto;max-width:100%;max-height:112px;object-fit:contain;border-radius:4px}
 .practice-footer {border-top:1px solid var(--line)}
+.practice-footer button {min-width:44px;min-height:46px}
 .practice-notice {font-size:14px;color:var(--muted);flex:1}
 .practice-result {grid-row:2;overflow:auto;display:flex;align-items:center;justify-content:safe center;flex-direction:column;gap:16px;padding:24px;text-align:center}
-.practice-resume,.practice-resume[hidden]+.practice-replay {background:var(--teal);color:white;border-color:var(--teal)}
+.practice-resume {background:var(--teal);color:white;border-color:var(--teal)}
 @media(max-width:980px) {
   .reader-document-header:has(.reader-practice) {grid-template-columns:minmax(0,1fr)}
   .reader-document-header:has(.reader-practice) .reader-actions {grid-column:1/-1;grid-row:auto;justify-self:stretch;justify-content:space-between}
@@ -281,14 +413,14 @@ export const SHARE_PRACTICE_CSS = `
   .practice-zoom {padding-inline:10px;font-size:13px}
   .practice-title {font-size:15px}
   .practice-close,.practice-count,.practice-position {font-size:13px}
+  .practice-count {padding-inline:5px}
   .practice-close {padding-inline:10px}
   .practice-body {padding:14px 16px;gap:12px}
   .practice-copy {gap:6px}
   .practice-caption-detail {display:inline}
   .practice-note {font-size:15px;line-height:1.6}
   .practice-picture {flex-basis:142px;min-height:130px}
-  .practice-detail {display:grid;max-width:100%;min-width:0;gap:4px;padding:6px;justify-items:center;background:#f0f9f6;border:1px solid #afd9d0;color:var(--teal);font-size:13px}
-  .practice-detail canvas {display:block;width:auto;height:auto;max-width:100%;max-height:112px;object-fit:contain;border-radius:4px}
+  .practice-detail,.practice-views {display:grid}
   .practice-footer {flex-wrap:wrap;padding-bottom:max(8px,env(safe-area-inset-bottom))}
   .practice-notice {flex:1 0 100%;font-size:13px;line-height:1.5}
   .practice-next,.practice-prev {padding:6px 12px}
@@ -296,18 +428,40 @@ export const SHARE_PRACTICE_CSS = `
 @media(min-width:470px) and (max-height:500px) {
   .shared-practice {width:100vw;height:100dvh;border-radius:0;border:0}
   .practice-header,.practice-footer {gap:8px;padding:6px 12px}
+  .practice-footer {padding-bottom:max(8px,env(safe-area-inset-bottom))}
   .practice-notice {font-size:13px;line-height:1.5;flex:1}
+  .practice-position {padding-inline:3px}
   .practice-body {display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);padding:12px 14px;gap:12px}
   .practice-copy {align-content:start;gap:4px}
   .practice-caption {font-size:16px}
   .practice-note,.practice-prompt {font-size:14px;line-height:1.6}
-  .practice-detail,.practice-caption-detail {display:none}
+  .practice-detail,.practice-caption-detail,.practice-next-hint {display:none}
   .practice-picture {height:calc(100dvh - 152px);min-height:136px;position:sticky;top:0}
+  .practice-body:has(.practice-views) {
+    grid-template-rows:auto 1fr;row-gap:6px
+  }
+  .practice-body:has(.practice-views) .practice-copy {grid-row:1/3}
+  .practice-views {display:grid;grid-column:2}
+  .practice-views .practice-detail {display:grid;padding:3px;gap:1px;line-height:1.3}
+  .practice-views canvas {max-height:clamp(64px,calc(25dvh - 10px),96px)}
+  .practice-views + .practice-picture {
+    grid-column:2;min-height:72px;height:100%;max-height:calc(100dvh - 252px)
+  }
 }
 @media(min-width:470px) and (max-height:360px) {
   .practice-body {padding-block:8px}
   .practice-caption {font-size:15px;line-height:1.45}
-  .practice-prompt,.practice-note,.practice-notice {font-size:13px;line-height:1.45}
+  .practice-prompt,.practice-note,.practice-notice,.practice-location-note {font-size:13px;line-height:1.45}
+  .practice-result {padding:12px 16px;gap:10px}
+  .practice-success {width:46px;height:46px;font-size:26px}
+  .practice-message {font-size:14px;line-height:1.5}
+}
+@media(max-width:469px) and (max-height:680px) {
+  .practice-body {padding:8px 14px;gap:6px}
+  .practice-copy {gap:4px}
+  .practice-body .practice-detail {padding:4px;gap:1px}
+  .practice-body .practice-detail canvas {max-height:90px}
+  .practice-picture {flex-basis:72px;min-height:72px}
 }
 @media print {
   .reader-actions,.shared-practice[open],.shared-practice::backdrop {display:none!important}

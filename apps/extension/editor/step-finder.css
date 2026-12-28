@@ -1,0 +1,87 @@
+/* The query and results belong to this dialog only; the rail never gets filtered. */
+#stepFinder {
+  --gutter:22px;
+  padding:0;
+  width:min(620px,94vw);
+  max-width:none;
+  height:min(610px,88dvh);
+  max-height:96dvh;
+  border:1px solid var(--border);
+  border-radius:18px;
+  color:var(--ink);
+  background:white;
+  box-shadow:0 22px 84px #0e2c3b38;
+}
+#stepFinder::backdrop { background:rgb(12 32 42 / 43%) }
+#stepFinder[open] { display:flex;flex-direction:column;animation:sheet-in .16s cubic-bezier(.18,.83,.32,1) }
+#stepFinder header,.finder-tools,#finderKeys { display:flex;align-items:center;flex:none;gap:10px;padding-inline:var(--gutter) }
+#stepFinder header { padding-block:10px 8px;justify-content:space-between }
+#finderTitle { font-size:18px }
+#closeStepFinder { margin-right:-8px }
+.finder-field {
+  margin:0 var(--gutter);display:flex;flex:none;align-items:center;gap:10px;min-height:48px;
+  padding:0 2px 0 13px;border:1px solid #718887;border-radius:10px;color:var(--muted)
+}
+.finder-field:focus-within { border-color:var(--teal);box-shadow:0 0 0 3px #ccece3 }
+.finder-field:has(input:focus-visible) { outline:2px solid var(--focus);outline-offset:2px;box-shadow:none }
+#stepQuery { font-size:16px;border:0;background:transparent;outline:none;box-shadow:none;padding:4px 0 }
+#stepQuery::placeholder { color:var(--muted);opacity:1 }
+.finder-tools { justify-content:space-between;margin-block:10px 8px;font-size:14px;color:var(--muted) }
+#finderPending { gap:7px;padding:7px 12px;color:#42595b;border-color:#7c9193 }
+#finderPending:hover { background:var(--soft) }
+#finderPending[aria-pressed=true] { border-color:var(--teal);color:var(--teal-dark);background:var(--soft);box-shadow:inset 0 0 0 1px var(--teal) }
+#finderPending[aria-pressed=true]::before { content:"✓";font-weight:800 }
+#finderPending[aria-pressed=true] .ui-icon { display:none }
+#finderCount { font-variant-numeric:tabular-nums }
+#stepMatches { min-height:0;flex:auto;overflow:auto;overscroll-behavior:contain;list-style:none;margin:0;padding:4px calc(var(--gutter) - 8px) 10px;scroll-padding:6px }
+#stepMatches [role=option] {
+  display:grid;align-items:center;grid-template-columns:34px minmax(0,1fr) auto;gap:12px;
+  min-height:64px;padding:10px 12px;border-radius:10px;border:1px solid transparent;
+  cursor:pointer;touch-action:manipulation;
+}
+#stepMatches [role=option]:hover { background:var(--paper) }
+#stepMatches [aria-selected=true],#stepMatches [aria-selected=true]:hover { background:#e8f6f1;border-color:#6baba2 }
+#stepMatches [aria-selected=true] .step-number { background:var(--teal);color:white }
+#stepMatches [aria-current=step]:not([aria-selected=true]) .step-number { color:var(--teal);background:white;outline:1px solid currentColor }
+.finder-copy { min-width:0;font-size:15px;line-height:1.56;overflow-wrap:anywhere }
+.finder-copy small { color:var(--muted);font-size:13px }
+.finder-copy > span,.finder-copy small {
+  overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3
+}
+.finder-copy:has(small) > span { -webkit-line-clamp:1 }
+.finder-copy mark { color:inherit;background:#ffe999;border-radius:2px }
+.finder-copy b { display:block;color:var(--teal-dark);font-size:12px }
+.finder-state { color:var(--muted);font-weight:600;font-size:12px;white-space:nowrap;line-height:1.6 }
+.finder-state[data-kind=review] { color:#81500e }
+.finder-state[data-kind=failed] { color:#a52d23 }
+#finderEmpty { min-height:0;overflow:auto;flex:1;align-content:safe center;text-align:center;padding:12px var(--gutter) }
+#finderEmpty h3 { font-size:16px;margin-bottom:6px }
+#finderEmpty p { font-size:14px;color:var(--muted) }
+#resetStepFinder { font-size:14px;text-decoration:underline;text-underline-offset:4px }
+#finderKeys { gap:18px;justify-content:flex-end;min-height:50px;border-top:1px solid var(--border);background:var(--paper);color:var(--muted);font-size:13px }
+#finderKeys kbd { font:inherit;font-size:12px;display:inline-block;min-width:22px;text-align:center;padding:1px 5px;background:white;border:1px solid #c4d2d2;border-bottom-width:2px;border-radius:5px }
+@media (max-width:540px) {
+  #stepFinder { --gutter:16px;width:96vw;max-height:94dvh }
+  #stepMatches [role=option] { padding:9px;gap:3px 9px;grid-template-columns:30px minmax(0,1fr) }
+  .finder-state { grid-column:2 }
+  #finderKeys { gap:10px;justify-content:center;font-size:12px }
+}
+@media (max-height:540px) {
+  #stepFinder { height:96dvh;--gutter:14px;border-radius:12px }
+  #stepFinder header { padding-block:1px }
+  #finderTitle { font-size:16px }
+  #stepMatches [role=option] { min-height:48px;padding-block:6px }
+  #finderKeys { display:none }
+  .finder-tools { margin:4px 0 }
+}
+@media (max-height:340px) and (min-width:480px) {
+  #stepFinder[open] { display:grid;grid-template-columns:1fr auto;grid-template-rows:auto auto minmax(0,1fr) }
+  #stepFinder header,#stepMatches,#finderEmpty { grid-column:1/-1 }
+  .finder-tools { padding-left:0;gap:7px }
+}
+@media (forced-colors:active) {
+  #stepFinder,.finder-field,#finderPending { border-color:ButtonText }
+  #stepFinder .finder-field:focus-within { outline:2px solid Highlight;outline-offset:2px }
+  #stepMatches [aria-selected=true],#finderPending[aria-pressed=true] { outline:2px solid Highlight;outline-offset:-3px }
+  .finder-copy mark { text-decoration:underline double }
+}

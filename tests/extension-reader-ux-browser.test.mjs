@@ -1,0 +1,355 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { resolve, sep } from "node:path";
+import { chromium, assertPracticeControl, assertPracticeSlice } from "./support/test-browser.mjs";
+
+// Real editor modules and local draft store, with a synthetic two-frame
+// exercise. Fulfill requests in memory instead of starting a remote service.
+async function withReader(run, { overlap = false, wide = false } = {}) {
+  const root = fileURLToPath(new URL("../apps/extension/", import.meta.url));
+  const base = "http://127.0.0.1:17041";
+  const context = await chromium.launchPersistentContext("", {
+    channel: "chromium", headless: true, hasTouch: true, reducedMotion: "reduce",
+    viewport: { width: 320, height: 680 }
+  });
+  try {
+    const page = await context.newPage();
+    const failures = [];
+    page.setDefaultTimeout(7000);
+    page.on("pageerror", e => failures.push(e.name));
+    await context.route(/^https?:/, route => {
+      const url = new URL(route.request().url());
+      const path = resolve(root, "." + url.pathname);
+      if (url.origin !== base || !path.startsWith(resolve(root) + sep)) {
+        failures.push("unexpected request");
+        return route.abort();
+      }
+      if (url.pathname === "/seed") return route.fulfill({ contentType: "text/html", body: "<!doctype html>" });
+      return route.fulfill({ path });
+    });
+    await page.goto(base + "/seed");
+    await page.evaluate(async ({ overlap, wide }) => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      const sheet = document.createElement("canvas");
+      sheet.width = 1200; sheet.height = 680;
+      const ctx = sheet.getContext("2d");
+      ctx.fillStyle = "#f1f7f7"; ctx.fillRect(0, 0, sheet.width, sheet.height);
+      const frame = { type: "rectangle", color: "#a14eba", width: .13, height: .1, strokeWidth: 4 };
+      if (wide) {
+        ctx.fillStyle = "#087f7a"; ctx.fillRect(50, 530, 66, 18);
+        ctx.fillStyle = "#d24452"; ctx.fillRect(80, 570, 56, 25);
+        ctx.fillStyle = "#086762"; ctx.fillRect(530, 570, 116, 25);
+        ctx.fillStyle = "#5e46ac"; ctx.fillRect(1050, 570, 62, 25);
+      }
+      await draftStore.put({
+        id: "reader-ux", title: "架空予約の練習",
+        steps: [
+          { id: "step-1", order: 1, instruction: "日付と状態を確認します。\nまだ変更は保存されていません。", screenshotId: "screen" },
+          { id: "step-2", order: 2, instruction: "説明を読みます。" },
+          { id: "step-3", order: 3, instruction: "最後にもう一度確認します。", screenshotId: "screen" }
+        ],
+        screenshots: [{
+          id: "screen", dataUrl: sheet.toDataURL(),
+          masks: wide ? [{ id: "mask", x: .06, y: .83, width: .07, height: .055 }] :
+            [{ id: "mask", x: .82, y: .71, width: .07, height: .07 }],
+          annotations: [wide ? { ...frame, id: "field", x: .035, y: .82, width: .91, height: .072 } : { ...frame, id: "first", x: .04, y: .1 },
+            { ...frame, id: "second", x: overlap ? .041 : .79, y: overlap ? .101 : .7 }]
+        }]
+      });
+    }, { overlap, wide });
+    await page.goto(base + "/editor/editor.html#reader-ux");
+    await page.locator(".step-article").waitFor();
+    const read = () => page.evaluate(async () => (await import("/storage/draft-store.js")).draftStore.get("reader-ux"));
+    const saved = await read();
+    await page.locator("#previewManual").click();
+    const start = page.locator("#readerPractice");
+    await assertPracticeEntry(start);
+    await start.click();
+    await page.locator(".reader-detail-action").waitFor();
+    await run(page);
+    assert.deepEqual(await read(), saved);
+    assert.deepEqual(failures, []);
+  } finally { await context.close(); }
+}
+
+async function assertPracticeEntry(toggle) {
+  await toggle.waitFor();
+  assert.ok(await toggle.evaluate(button => {
+    const r = button.getBoundingClientRect();
+    return r.width >= 44 && r.height >= 44 && r.right <= innerWidth &&
+      button.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+  }), "the practice and resume controls must offer a 44px touch target at 320px");
+}
+
+const settle = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+
+test("a wide field keeps its masked detail, label and whole location together on a small screen", { timeout: 30000 }, async () => {
+  await withReader(async page => {
+    const hint = page.locator("#practiceHint");
+    const detail = page.locator(".reader-closeup[data-views] .reader-detail-action");
+    const view = page.locator(".reader-view-switch");
+    const target = page.locator(".reader-target");
+    for (const [width, height] of [[320, 568], [480, 320], [844, 390], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      await settle(page);
+      assert.match(await hint.innerText(), /枠を押す（選択不要）[\s\S]*選択肢は開きません/);
+      const back = page.locator("#backToEdit");
+      const shortName = await back.evaluate(node => getComputedStyle(node, "::after").content);
+      const shown = width <= 600 ? JSON.parse(shortName) : await back.innerText();
+      assert.ok(shown && (await back.ariaSnapshot()).includes(shown));
+      assert.doesNotMatch(await hint.innerText(), /欄/);
+      assert.match(await target.getAttribute("aria-describedby"), /practiceHint/);
+      assert.match(await detail.innerText(), /左側の拡大図で進む/);
+      await assertPracticeSlice(target, "left");
+      await assertPracticeControl(detail);
+      await assertPracticeControl(view);
+      assert.ok(await detail.evaluate(button => {
+        const section = button.closest("section");
+        const whole = section.querySelector(".reader-visual canvas"), crop = button.querySelector("canvas");
+        const bounds = document.querySelector("#readerScroll").getBoundingClientRect();
+        const fit = canvas => Math.min(canvas.clientWidth / canvas.width, canvas.clientHeight / canvas.height);
+        return fit(crop) >= 1.5 * fit(whole) && section.querySelector(".reader-context").getBoundingClientRect().bottom <= bounds.bottom &&
+          [button, section.querySelector(".reader-view-switch"), section.querySelector(".reader-target"), section.querySelector(".reader-enlarge")].every(el => {
+            const r = el.getBoundingClientRect();
+            return r.height >= 44 && r.width >= 44 && r.top >= bounds.top && r.bottom <= bounds.bottom &&
+              el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+          });
+      }), "readable detail and original field at " + width);
+    }
+    // Check the composed crop rather than the original screenshot: label
+    // visible above the field, opaque mask over its synthetic red value.
+    const [label, masked] = await detail.locator("canvas").evaluate(canvas => {
+      const ctx = canvas.getContext("2d");
+      return [[45, 20], [65, 60]].map(([x, y]) => [...ctx.getImageData(x, y, 1, 1).data]);
+    });
+    const tolerance = /(?:^|[\\/])brave(?:\.exe)?$/i.test(process.env.MECCHA_TEST_CHROME_PATH || "") ? 1 : 0;
+    const at = x => detail.locator("canvas").evaluate((c, x) => [...c.getContext("2d").getImageData(x, 60, 1, 1).data], x);
+    await view.press("Enter");
+    assert.match(await detail.innerText(), /中央の拡大/);
+    await assertPracticeSlice(target, "center");
+    const middle = await at(80);
+    await page.setViewportSize({ width:480, height:320 });
+    await settle(page);
+    assert.equal(await view.evaluate(button => button === document.activeElement), true);
+    assert.equal(await view.getAttribute("aria-label"), "右側を見る");
+    await view.tap();
+    assert.match(await detail.innerText(), /右側の拡大/);
+    await assertPracticeSlice(target, "right");
+    const right = await at(160);
+    await view.press("Space");
+    assert.equal(await view.getAttribute("aria-label"), "中央を見る");
+    assert.equal(await page.locator("#practiceProgress").evaluate(el => el.value), 0);
+    for (const [pixel, rgb] of [[label, [8, 127, 122]], [masked, [17, 24, 39]], [middle, [8, 103, 98]], [right, [94, 70, 172]], [await at(65), [17, 24, 39]]]) {
+      assert.equal(pixel[3], 255);
+      assert.ok(rgb.every((value, i) => Math.abs(pixel[i] - value) <= tolerance));
+    }
+    await page.setViewportSize({ width:390, height:844 });
+    await settle(page);
+    await page.emulateMedia({ reducedMotion:"no-preference" });
+    await settle(page);
+    const slice = target.locator(".reader-slice");
+    assert.equal(await slice.evaluate(e => getComputedStyle(e).transitionDuration), "0.16s, 0.16s");
+    await view.press("Enter");
+    await page.emulateMedia({ reducedMotion:"reduce" });
+    await settle(page);
+    await assertPracticeSlice(target, "center");
+    await view.press("Space");
+    await view.press("Space");
+    await assertPracticeSlice(target, "left");
+    assert.equal(await page.locator("#practiceProgress").evaluate(el => el.value), 0);
+    await detail.locator("canvas").evaluate(canvas => {
+      canvas.getContext("2d").drawImage = () => { throw new Error("synthetic detail failure"); };
+    });
+    await detail.tap();
+    assert.equal(await page.locator("#practiceProgress").evaluate(el => el.value), 1);
+    assert.equal(await page.locator(".reader-closeup").count(), 0, "a failed next crop must not retain the previous field");
+    assert.doesNotMatch(await hint.innerText(), /選択不要/);
+    assert.equal(await view.count(), 0);
+    assert.equal(await page.locator(".reader-slice").count(), 0);
+    assert.match(await hint.innerText(), /二重枠/);
+    assert.match(await target.getAttribute("aria-label"), /2\s*\/\s*2/);
+    await target.press("Enter");
+    assert.equal(await page.locator(".reader-closeup, .reader-target").count(), 0);
+    assert.equal(await page.locator("#readerPosition").textContent(), "手順 2 / 3");
+  }, { wide: true });
+});
+
+test("overlapping practice frames count one physical double tap and accept another point or keyboard press", { timeout: 30000 }, async () => {
+  await withReader(async page => {
+    const target = page.locator(".reader-target");
+    const value = () => page.locator("#practiceProgress").evaluate(el => el.value);
+    const box = await target.boundingBox();
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    // Click the actual screen twice, not a locator that would re-resolve a moved button.
+    await page.mouse.dblclick(x, y, { delay: 10 });
+    assert.equal(await value(), 1, "one double tap at the same point must not press the second frame");
+    assert.match(await target.getAttribute("aria-label"), /2\s*\/\s*2/);
+    await page.mouse.click(x + 14, y);
+    assert.equal(await value(), 2, "a second, distinct point works immediately");
+    await page.locator("#readerNext").click();
+    await target.press("Enter");
+    await target.press("Space");
+    await page.locator("#practiceDone").waitFor();
+    assert.equal(await value(), 4);
+    await page.locator("#practiceReplay").click();
+    await target.waitFor();
+    await page.mouse.click(x + 14, y);
+    assert.equal(await value(), 1, "replay starts with a fresh tap");
+    await target.press("Enter");
+    await page.locator("#readerNext").click();
+    await target.waitFor();
+    const last = await target.boundingBox();
+    const tap = () => page.touchscreen.tap(last.x + last.width / 2, last.y + last.height / 2);
+    await tap();
+    await tap();
+    assert.equal(await value(), 3, "touch input uses the same guard as a mouse");
+  }, { overlap: true });
+});
+
+test("phone rehearsal keeps the second target, focus, pan and fitted view through rotation", { timeout: 35000 }, async () => {
+  await withReader(async page => {
+    const crop = page.locator(".reader-detail-action");
+    await assertPracticeControl(crop);
+    const target = page.locator(".reader-target");
+    assert.equal(await crop.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      return rect.height >= 44 && rect.width >= 44 && rect.bottom < document.querySelector(".reader-footer").getBoundingClientRect().top;
+    }), true);
+    await crop.dblclick({ delay: 10 });
+    assert.match(await page.locator("#practiceCount").innerText(), /1\s*\/\s*4/);
+    assert.match(await target.getAttribute("aria-label"), /2\s*\/\s*2/);
+    await crop.focus();
+    await page.setViewportSize({ width: 844, height: 390 });
+    await page.waitForFunction(() => document.activeElement === document.querySelector(".reader-target"));
+    assert.equal(await crop.count(), 0);
+    await target.hover();
+    assert.equal(await target.evaluate(el => getComputedStyle(el.firstElementChild).backgroundColor), "rgba(0, 0, 0, 0)");
+    await page.locator("#readerSteps section:visible .reader-enlarge").click();
+    const reset = page.locator("#zoomTarget");
+    assert.match(await reset.innerText(), /2\s*\/\s*2/);
+    const visible = () => page.locator("#zoomViewport").evaluate(el => {
+      const canvas = el.firstElementChild;
+      const rect = el.getBoundingClientRect(), image = canvas.getBoundingClientRect();
+      const x = image.left + .855 * image.width, y = image.top + .75 * image.height;
+      return x > rect.left && x < rect.right && y > rect.top && y < rect.bottom;
+    });
+    assert.equal(await visible(), true);
+    const mask = await page.locator("#zoomCanvas").evaluate(el => [...el.getContext("2d").getImageData(1026, 510, 1, 1).data]);
+    assert.ok(mask[3] === 255 && mask.slice(0, 3).every((c, i) => Math.abs(c - [17, 24, 39][i]) <= 2));
+    const stage = page.locator("#zoomViewport");
+    await stage.evaluate(el => el.scrollTo(el.scrollWidth * .4 - el.clientWidth / 2, el.scrollHeight * .55 - el.clientHeight / 2));
+    await settle(page);
+    await page.setViewportSize({ width: 320, height: 680 });
+    await settle(page);
+    const [x, y] = await stage.evaluate(el => [
+      (el.scrollLeft + el.clientWidth / 2) / el.scrollWidth, (el.scrollTop + el.clientHeight / 2) / el.scrollHeight
+    ]);
+    assert.ok(Math.abs(x - .4) < .01 && Math.abs(y - .55) < .01, "rotation keeps the chosen point centered");
+    assert.equal(await visible(), false);
+    await reset.tap();
+    assert.equal(await visible(), true, "return to the practiced mark, not the first frame");
+    await page.locator("#zoomFit").tap();
+    await page.setViewportSize({ width: 480, height: 320 });
+    await settle(page);
+    assert.equal(await stage.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1), true);
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.activeElement?.classList.contains("reader-enlarge"));
+    assert.match(await page.locator("#practiceCount").innerText(), /1\s*\/\s*4/);
+  });
+});
+
+test("a long phone instruction cannot repeatedly evict the painted image behind its crop", { timeout: 25000 }, async () => {
+  await withReader(async page => {
+    const changes = await page.evaluate(async () => {
+      const root = document.querySelector("#readerScroll");
+      const box = document.querySelector(".reader-visual[data-painted]");
+      const note = box.parentElement.querySelector(".reader-context");
+      const crop = box.parentElement.querySelector(".reader-closeup");
+      // A long explanation puts the prepended close-up across the lazy
+      // loader's 300px preload boundary, with the full picture just below.
+      const midpoint = crop.getBoundingClientRect().top + crop.offsetHeight / 2;
+      const extraLines = Math.round((root.getBoundingClientRect().bottom + 300 - midpoint) / parseFloat(getComputedStyle(note).lineHeight));
+      let repaints = 0;
+      const observer = new MutationObserver(events => { repaints += events.length; });
+      observer.observe(box, { attributes: true, attributeFilter: ["data-painted"] });
+      note.textContent += "\n確認事項".repeat(extraLines);
+      for (let frame = 0; frame < 12; frame++) await new Promise(resolve => requestAnimationFrame(resolve));
+      observer.disconnect();
+      return repaints;
+    });
+    assert.equal(changes, 0, "the close-up and the screenshot must not alternate between painting and removal");
+    await page.locator(".reader-detail-action").scrollIntoViewIfNeeded();
+    await page.locator("#readerNext").click();
+    await page.waitForFunction(() => document.querySelector("#readerSteps canvas").width === 1);
+    assert.equal(await page.locator(".reader-target, .reader-closeup").count(), 0);
+  });
+});
+
+test("rehearsal distinguishes skipped frames, pressed steps and completion without repeated key advances", { timeout: 30000 }, async () => {
+  await withReader(async page => {
+    const toggle = page.locator("#readerPractice");
+    const next = page.locator("#readerNext");
+    const target = page.locator(".reader-target");
+    const progress = () => page.locator("#practiceProgress").evaluate(el => el.value);
+    const back = page.locator("#backToEdit");
+    assert.equal(await back.evaluate(el => getComputedStyle(el, "::after").content), '"編集へ"');
+    assert.equal(await toggle.innerText(), "閲覧に戻る");
+    assert.match(await next.innerText(), /飛ばして次へ/);
+    await next.tap();
+    assert.equal(await next.innerText(), "次へ");
+    await toggle.click();
+    assert.equal(await toggle.getAttribute("aria-label"), "練習を再開");
+    await assertPracticeEntry(toggle);
+    await toggle.click();
+    assert.equal(await page.locator("#readerPosition").innerText(), "手順 2 / 3");
+    await next.click();
+    await target.focus();
+    assert.equal(await next.innerText(), "飛ばして結果へ");
+    await page.keyboard.down("Enter");
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    assert.equal(await progress(), 1);
+    assert.equal(await page.locator("#readerToc [data-practiced]").count(), 0);
+    assert.equal(await next.getAttribute("aria-label"), "飛ばして結果へ");
+    for (const [width, height] of [[320, 568], [390, 844], [480, 320], [844, 390], [1366, 768]]) {
+      await page.setViewportSize({ width, height });
+      await settle(page);
+      assert.equal(await next.innerText(), "飛ばして結果へ");
+      assert.ok(await next.evaluate(el => {
+        const r = el.getBoundingClientRect();
+        return r.width >= 44 && r.height >= 44 && r.right <= innerWidth && r.bottom <= innerHeight &&
+          el.parentElement.scrollWidth <= el.parentElement.clientWidth &&
+          el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+      }), "skip the last target without clipping the footer at " + width);
+    }
+    await page.setViewportSize({ width: 320, height: 680 });
+    await next.tap();
+    assert.match(await page.locator("#practiceDone h3").innerText(), /3 か所/);
+    await page.locator("#practiceResume").click();
+    await page.emulateMedia({ forcedColors: "active", reducedMotion: "reduce" });
+    await target.waitFor();
+    assert.equal(await target.evaluate(el => {
+      const ring = el.firstElementChild;
+      return getComputedStyle(ring).outlineStyle === "double" &&
+        getComputedStyle(ring, "::before").animationName === "none" &&
+        getComputedStyle(el.closest("section")).animationName === "none";
+    }), true);
+    await target.press("Enter");
+    await target.press("Space");
+    assert.equal(await page.locator("#readerToc [data-practiced]").count(), 1);
+    assert.equal(await page.locator("#readerPosition").innerText(), "手順 3 / 3");
+    await target.press("Enter");
+    assert.equal(await progress(), 4);
+    assert.equal(await page.locator("#practiceDone[data-complete]").isVisible(), true);
+    assert.match(await page.locator("#practiceResult").innerText(), /実際の画面や手順書に変更はありません/);
+    await page.locator("#readerPicker").selectOption({ index: 1 });
+    await next.press("Enter");
+    await target.waitFor();
+    assert.equal(await next.innerText(), "結果を見る", "no pending target to skip on a completed step");
+    await next.press("Enter");
+    await page.locator("#practiceReplay").click();
+    assert.equal(await progress(), 0);
+    assert.equal(await page.locator("#readerToc [data-practiced]").count(), 0);
+  });
+});

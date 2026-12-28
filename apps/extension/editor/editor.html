@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>手順書を編集 | めっちゃマニュアル</title>
   <link rel="stylesheet" href="editor.css">
+  <link rel="stylesheet" href="step-finder.css">
+  <link rel="stylesheet" href="reader.css">
 </head>
 <body>
 <main>
@@ -12,8 +14,11 @@
     <img class="brand-mark" src="../assets/meccha-manual-logo-mark.png" width="44" height="44" alt="めっちゃマニュアル">
     <div class="header-fields">
       <h1 id="editor-heading" class="sr-only" tabindex="-1">手順書を編集</h1>
-      <label class="sr-only" for="title">手順書のタイトル</label>
-      <input id="title" placeholder="手順書のタイトル" aria-description="64文字以内">
+      <label class="title-entry" for="title" data-icon="edit" title="タイトルを編集">
+        <span class="sr-only">手順書のタイトル</span>
+        <input id="title" placeholder="手順書のタイトル" aria-description="64文字以内">
+        <span class="title-summary" aria-hidden="true"></span>
+      </label>
       <div class="save-feedback">
         <span id="saveState" class="save-state" role="status" aria-live="polite" data-state="saved">端末に保存済み</span>
         <span id="cloudSaveState" aria-live="polite">クラウド未保存</span>
@@ -22,9 +27,10 @@
     <button id="retrySave" type="button" class="text-button" hidden>保存を再試行</button>
     <div class="header-actions">
       <details class="description-details">
-        <summary data-icon="tune" aria-label="手順書の説明・見た目" title="手順書の説明・見た目"><span>設定</span></summary>
+        <summary data-icon="tune" aria-label="設定（手順書の説明と見た目）" title="手順書の説明・見た目"><span>設定</span></summary>
         <div class="description-popover">
           <h2>手順書の設定</h2>
+          <p class="settings-title"></p>
           <label for="description">手順書の説明</label>
           <textarea id="description" placeholder="目的や作業前に準備するもの"></textarea>
           <label class="brand-color-label">テーマカラー<input id="brandColor" type="color" value="#087f7a"></label>
@@ -35,9 +41,9 @@
           <button id="copyDraft" type="button" class="secondary" aria-haspopup="dialog" data-icon="copy">手順を選んで複製</button>
         </div>
       </details>
-      <button id="previewManual" type="button" class="quiet" data-icon="play" aria-haspopup="dialog" aria-label="プレビュー" title="プレビュー"><span>プレビュー</span></button>
+      <button id="previewManual" type="button" class="quiet" data-icon="play" aria-haspopup="dialog" aria-label="プレビューで読む" title="プレビュー"><span>プレビュー</span></button>
       <details class="header-office-actions office-actions">
-        <summary data-icon="download" aria-label="書き出す" title="書き出す"><span>書き出す</span></summary>
+        <summary data-icon="download" aria-label="書き出す（ファイル出力）" title="書き出す"><span>書き出す</span></summary>
         <div class="header-office-menu">
           <h2>ファイルに書き出す</h2>
           <p class="hint">ワークスペースに保存後、Word・PowerPointファイルをこの端末に保存します。PDFは印刷画面で保存先を選びます。</p>
@@ -50,13 +56,14 @@
         </div>
       </details>
       <button id="save" type="button" class="secondary" data-icon="cloud" aria-label="クラウドに保存" title="クラウドに保存">クラウドに保存</button>
-      <button id="share" type="button" data-icon="share">共有</button>
+      <button id="share" type="button" class="secondary" data-icon="share">共有</button>
     </div>
   </header>
   <div class="layout">
     <nav id="stepNavigation" aria-label="手順一覧">
       <div class="section-heading">
         <h2>手順一覧 <span id="stepCount"></span></h2>
+        <button id="findSteps" class="icon-button quiet" type="button" data-icon="search" aria-label="検索（手順を探す）" title="手順を探す（Ctrl + Shift + F）" aria-keyshortcuts="Control+Shift+F Meta+Shift+F" aria-haspopup="dialog" aria-controls="stepFinder"><span>検索</span></button>
         <button id="addStep" class="icon-button secondary" type="button" data-icon="plus" aria-label="選択した手順の後に追加" title="選択した手順の後に追加"></button>
         <button type="button" data-close-panel="navigation" class="panel-close quiet" data-icon="close" aria-label="手順一覧を閉じる"></button>
       </div>
@@ -68,13 +75,13 @@
           <button id="organizeSteps" type="button" class="secondary" aria-haspopup="dialog" hidden data-icon="organize">この手順書を整理 <span></span></button>
         </div>
       </div>
-      <ol id="steps"></ol>
+      <ol id="steps" aria-describedby="stepKeys"></ol>
       <div class="nav-footer">
         <div class="history-actions">
           <button id="undo" type="button" class="quiet" data-icon="undo" disabled title="取り消す (Ctrl+Z)" aria-label="取り消す (Ctrl+Z)">取り消す</button>
           <button id="redo" type="button" class="quiet" data-icon="redo" disabled title="やり直す (Ctrl+Shift+Z)" aria-label="やり直す (Ctrl+Shift+Z)">やり直す</button>
         </div>
-        <p class="hint">Alt ＋ ↑ ↓ で手順を並べ替え</p>
+        <p class="hint" id="stepKeys"><span>↑↓ 移動　Enter 選択</span><span>Alt＋↑↓ 並べ替え</span></p>
       </div>
     </nav>
     <section id="workSurface" aria-label="選択した手順">
@@ -110,15 +117,47 @@
     </dialog>
   </div>
   <p id="status" role="status" aria-live="polite"></p>
+  <div class="editor-shortcuts">
+    <span><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>F</kbd> 手順を探す</span>
+    <span>手順一覧で <kbd>Enter</kbd> 選択した手順を表示</span>
+  </div>
   <div class="mobile-actions">
     <button id="openNavigation" type="button" class="quiet" data-icon="list" aria-controls="stepNavigation" aria-expanded="false">手順</button>
     <button id="openTools" type="button" class="quiet" data-icon="edit" aria-controls="contextTools" aria-expanded="false">画像ツール</button>
-    <button id="mobileShare" type="button" data-icon="share">共有</button>
+    <button id="mobileShare" type="button" class="secondary" data-icon="share">共有</button>
   </div>
   <button id="panelBackdrop" type="button" aria-label="パネルを閉じる" hidden></button>
+  <dialog id="stepFinder" aria-labelledby="finderTitle">
+    <header>
+      <h2 id="finderTitle">手順を探す</h2>
+      <button type="button" id="closeStepFinder" class="icon-button quiet" data-icon="close" aria-label="検索を閉じる"></button>
+    </header>
+    <div class="finder-field" data-icon="search">
+      <label class="sr-only" for="stepQuery">手順番号または説明で検索</label>
+      <input id="stepQuery" type="text" role="combobox" aria-expanded="true" aria-autocomplete="list"
+          aria-controls="stepMatches" aria-describedby="finderKeys" maxlength="120" enterkeyhint="go"
+          autocomplete="off" spellcheck="false" placeholder="手順番号や説明を入力">
+      <button type="button" id="clearStepQuery" class="icon-button quiet" data-icon="close" aria-label="検索語を消す" hidden></button>
+    </div>
+    <div class="finder-tools">
+      <button type="button" id="finderPending" aria-pressed="false" aria-controls="stepMatches" class="secondary" data-icon="eye">要確認のみ</button>
+      <span id="finderCount" role="status"></span>
+    </div>
+    <ul id="stepMatches" role="listbox" aria-label="該当する手順"></ul>
+    <div id="finderEmpty" hidden>
+      <h3></h3>
+      <p></p>
+      <button type="button" id="resetStepFinder" class="text-button">すべての手順を表示</button>
+    </div>
+    <p id="finderKeys"><span><kbd>↑</kbd> <kbd>↓</kbd> 選択</span><span><kbd>Enter</kbd> 移動</span><span><kbd>Esc</kbd> 閉じる</span></p>
+  </dialog>
   <dialog id="readerZoom" aria-labelledby="zoomHeading">
     <header>
       <h2 id="zoomHeading"></h2>
+      <div id="inspectTargets" role="group" aria-label="拡大する操作箇所" hidden>
+        <button id="inspectPrevious" type="button" class="quiet" data-icon="prev" aria-label="前の操作箇所"></button>
+        <button id="inspectNext" type="button" class="quiet" data-icon="next" aria-label="次の操作箇所"></button>
+      </div>
       <button id="dismissZoom" type="button" class="quiet" data-icon="close" aria-label="拡大表示を閉じる" autofocus></button>
     </header>
     <div id="zoomViewport" tabindex="0" aria-label="拡大画像。スクロールまたは矢印キーで移動">
@@ -226,7 +265,7 @@
   </dialog>
   <dialog id="manualPreview" aria-labelledby="previewTitle">
     <header class="reader-bar">
-      <button id="backToEdit" type="button" class="quiet" data-icon="back" autofocus aria-label="編集に戻る"><span class="reader-back-label">編集に戻る</span></button>
+      <button id="backToEdit" type="button" class="quiet" data-icon="back" autofocus aria-label="編集へ戻る"><span class="reader-back-label">編集へ戻る</span></button>
       <span class="preview-label">プレビュー</span>
       <label class="reader-current">
         <span id="readerPosition" role="status"></span>
@@ -244,7 +283,7 @@
             <p id="previewMeta"></p><h2 id="previewTitle"></h2><p id="previewDescription"></p>
           </header>
           <div id="practiceHint" hidden>
-            <p id="practicePrompt" role="status"></p><p>実際の画面や選択肢は開きません。</p>
+            <p id="practicePrompt" role="status"></p><p id="practiceNotice">実際の画面や選択肢は開きません。</p>
             <progress id="practiceProgress" aria-label="押した操作箇所"></progress>
           </div>
           <div id="readerSteps"></div>
@@ -261,12 +300,12 @@
       </div>
     </div>
     <footer class="reader-footer">
-      <button id="readerPrev" type="button" class="secondary" data-icon="prev" aria-label="前の手順">前へ</button>
+      <button id="readerPrev" type="button" class="secondary" data-icon="prev" aria-description="前の手順を表示">前へ</button>
       <button id="editFromPreview" type="button" class="quiet" data-icon="edit">この手順を編集</button>
-      <button id="readerNext" type="button" data-icon="next" aria-label="次の手順">次へ</button>
+      <button id="readerNext" type="button" data-icon="next" aria-description="次の手順を表示">次へ</button>
     </footer>
   </dialog>
-  <dialog id="outputGate" class="output-gate" aria-labelledby="outputGateTitle"><form method="dialog"><header><img class="gate-mark" src="../assets/meccha-manual-mascot-me-clear-eyes.png" width="46" height="46" alt=""><h2 id="outputGateTitle">クラウドに保存する内容を確認</h2><button id="cancelOutput" value="cancel" type="submit" class="secondary" aria-label="編集に戻る">閉じる</button></header><h3 id="outputSummaryTitle"></h3><p id="outputSummary" class="save-state"></p><div id="outputIssues"></div><button id="writingFromOutput" type="button" class="text-button" aria-haspopup="dialog" hidden></button><dl><dt>端末の下書き</dt><dd>この端末に保存され、ログインを閉じても残ります</dd><dt>クラウドの保存先</dt><dd>ログイン後、ワークスペースを確認します</dd></dl><p class="privacy-note">撮影時は画像を加工せず端末に保持し、操作文へ入力値を保存しません。画像と操作文を確認し、必要な置換・黒塗りを明示的に適用してください。</p><p class="local-note">ワークスペースに保存しても、共有リンクは作成されません。共有する版・閲覧範囲・期限・パスコードは次の画面で確認します。</p><div class="gate-actions"><button id="startRegistration" type="button">ログインしてクラウドに保存</button><button id="startShare" type="button">保存して共有の設定へ</button><button id="activateHandoff" type="button" class="secondary" hidden>準備画面を表示</button></div><div id="handoffProgress" class="handoff-progress" hidden><p id="handoffProgressText">保存先を準備しています。</p></div><p id="gateStatus" role="status" aria-live="polite"></p></form></dialog>
+  <dialog id="outputGate" class="output-gate" aria-labelledby="outputGateTitle"><form method="dialog"><header><img class="gate-mark" src="../assets/meccha-manual-mascot-me-clear-eyes.png" width="46" height="46" alt=""><h2 id="outputGateTitle">クラウドに保存する内容を確認</h2><button id="cancelOutput" value="cancel" type="submit" class="secondary" aria-label="閉じる（編集に戻る）">閉じる</button></header><h3 id="outputSummaryTitle"></h3><p id="outputSummary" class="save-state"></p><div id="outputIssues"></div><button id="writingFromOutput" type="button" class="text-button" aria-haspopup="dialog" hidden></button><dl><dt>端末の下書き</dt><dd>この端末に保存され、ログインを閉じても残ります</dd><dt>クラウドの保存先</dt><dd>ログイン後、ワークスペースを確認します</dd></dl><p class="privacy-note">撮影時は画像を加工せず端末に保持し、操作文へ入力値を保存しません。画像と操作文を確認し、必要な置換・黒塗りを明示的に適用してください。</p><p class="local-note">ワークスペースに保存しても、共有リンクは作成されません。共有する版・閲覧範囲・期限・パスコードは次の画面で確認します。</p><div class="gate-actions"><button id="startRegistration" type="button">ログインしてクラウドに保存</button><button id="startShare" type="button">保存して共有の設定へ</button><button id="activateHandoff" type="button" class="secondary" hidden>準備画面を表示</button></div><div id="handoffProgress" class="handoff-progress" hidden><p id="handoffProgressText">保存先を準備しています。</p></div><p id="gateStatus" role="status" aria-live="polite"></p></form></dialog>
 </main>
 <script type="module" src="editor.js"></script>
 </body>

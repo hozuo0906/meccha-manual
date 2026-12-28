@@ -1,8 +1,12 @@
 import { createManualPreview } from "./manual-preview.js";
 import { createStepCleanup, createDraftCopy } from "./step-cleanup.js";
 import { createWritingReview } from "./writing-review.js";
-import { createReaderZoom } from "./reader-zoom.js";
+import { createReaderZoom, paintReaderImage } from "./reader-zoom.js";
+import { validPracticeRectangles } from "./reader-practice.js";
 import { icon } from "./editor-icons.js";
+import { createStepFinder } from "./step-finder.js";
+import { protectReviewInput } from "./review-input.js";
+import { createStepList } from "./step-list.js";
 import { addStep, deleteStep, moveStep, updateStepInstruction } from "./draft-model.js";
 import { createImageEditor } from "./image-editor.js";
 import { drawScreenshot } from "./image-renderer.js";
@@ -34,6 +38,7 @@ const title = document.querySelector("#title");
 const description = document.querySelector("#description");
 const steps = document.querySelector("#steps");
 const detail = document.querySelector("#detail");
+protectReviewInput(detail);
 const status = document.querySelector("#status");
 const addStepButton = document.querySelector("#addStep");
 const outputGate = document.querySelector("#outputGate");
@@ -166,6 +171,30 @@ const imageDialog = document.querySelector("#imageEditorDialog");
 const previewButton = document.querySelector("#previewManual");
 const stepNavigation = document.querySelector("#stepNavigation");
 const reviewButton = document.querySelector("#jumpReview");
+function listImageKind(step) {
+  const state = imageStatus(step);
+  if (state === "ready" && !screenshotFor(step)) return "unavailable";
+  return state === "protected" ? "review" : state;
+}
+const stepList = createStepList({
+  list: steps, draft, select: selectStep, reorder: reorderStep, kindOf: listImageKind,
+  labelFor: imageLabel, reveal: revealStepRow
+});
+const refreshStepFinder = createStepFinder({
+  draft, current: () => selectedStepId, kindOf: listImageKind,
+  canOpen: () => !stepNavigation.inert && !imageDialog.open && contextTools.dataset.panelOpen !== "true",
+  choose(stepId) {
+    selectStep(stepId);
+    const heading = detail.querySelector(".step-heading h3");
+    if (heading) {
+      heading.tabIndex = -1;
+      focusInEditor(heading);
+      // Closing a modal restores the previous focus before the new heading.
+      // The rail may still be showing the row that opened the keyboard search.
+      revealStepRow();
+    }
+  }
+});
 const cleanup = createStepCleanup({
   draft, screenshotFor, imageStatus,
   isBusy: () => Boolean(pendingImages.size || imageDialog.open || outputGate.open),
@@ -223,7 +252,8 @@ const writing = createWritingReview({
     const trigger = document.querySelector("#editWording");
     const target = source?.isConnected && !source.hidden ? source
       : trigger && !trigger.hidden ? trigger : detail.querySelector("textarea");
-    focusInEditor(target);
+    const closedMenu = target?.closest(".step-menu:not([open])");
+    focusInEditor(closedMenu ? closedMenu.querySelector("summary") : target);
   }
 });
 const improveOutput = document.getElementById("writingFromOutput");
@@ -275,8 +305,22 @@ function snapshot() {
       ...(["click", "navigation", "input", "scroll"].includes(kind) && Number.isSafeInteger(at) ? { kind, at } : {}),
       ...(screenshotId ? { screenshotId } : {}), ...(imageState ? { imageState } : {}), ...(privacyReview ? { privacyReview } : {})
     })),
+    uploadFailures,
     screenshots: draft.screenshots.map(({ id, dataUrl, annotations, masks, privacyReview }) => ({ id, dataUrl, ...(annotations ? { annotations } : {}), masks: masks || [], ...(privacyReview ? { privacyReview } : {}) })), branding: draft.branding,
     selectedStepId, zoom: previewZoom });
+}
+// Undo is disabled during uploads. Before enabling it, settle exactly the
+// queued version captured by concurrent edits. A failed attempt must still
+// offer its original-image recovery action after undoing unrelated text.
+function settleUploadHistory(stepId, version, priorState, failedState) {
+  for (const saved of undoStack) {
+    const step = saved.steps.find((entry) => entry.id === stepId);
+    if (step?.imageState?.status !== "queued" || step.imageState.version !== version) continue;
+    const state = failedState ?? priorState;
+    if (state) step.imageState = structuredClone(state);
+    else delete step.imageState;
+    if (failedState) saved.uploadFailures.set(stepId, structuredClone(uploadFailures.get(stepId)));
+  }
 }
 function remember(group = null) {
   if (!group || historyGroup !== group) {
@@ -299,7 +343,9 @@ async function restoreHistory(source, destination) {
   Object.assign(draft, { title: saved.title, description: saved.description, steps: saved.steps, screenshots: saved.screenshots, branding: saved.branding });
   selectedStepId = saved.selectedStepId; previewZoom = saved.zoom;
   title.value = draft.title; description.value = draft.description;
+  syncTitleDisplay();
   historyGroup = null; displayFailures.clear(); uploadFailures.clear();
+  for (const [stepId, failure] of saved.uploadFailures) uploadFailures.set(stepId, failure);
   applyBranding();
   render();
   if (stepNavigation.dataset.panelOpen === "true") {
@@ -357,6 +403,7 @@ function updateImageSummary() {
   const progress = document.querySelector("#reviewProgress");
   progress.max = Math.max(total, 1);
   progress.value = reviewed;
+  progress.closest(".review-progress").dataset.complete = String(reviewed === total && total > 0);
   progress.closest(".review-progress").hidden = !total;
   reviewButton.hidden = unresolved.length === 0 || (unresolved.length === 1 && unresolved[0].id === selectedStepId);
   reviewButton.disabled = imageDialog.open;
@@ -366,13 +413,21 @@ function updateImageSummary() {
   // The inline editor is not modal. Lock the step list from the start of
   // decoding through close, including keyboard shortcuts and saving.
   stepNavigation.inert = imageDialog.open || editorViewStates.has(selectedStepId);
-  document.querySelector("#reviewCount").textContent = pending ? "準備中 " + pending + "件" : "画像確認 " + reviewed + " / " + total;
+  const count = document.querySelector("#reviewCount");
+  const label = pending ? "準備中 " : "画像確認 ";
+  const value = pending ? pending + "件" : reviewed + " / " + total;
+  if (count.textContent !== label + value) {
+    const number = document.createElement("span");
+    number.textContent = value;
+    count.replaceChildren(label, number);
+  }
   refreshOutputReturn();
   document.querySelector("#stepCount").textContent = draft.steps.length;
   cleanup.refresh();
   draftCopy.refresh();
   writing.refresh();
   updateHistoryButtons();
+  refreshStepFinder();
   if (outputGate.open) renderOutputSummary();
 }
 function button(text, action, className = "secondary") {
@@ -395,6 +450,8 @@ function openPanel(name, trigger) {
 }
 
 function releasePreview(canvas) {
+  const zoom = document.querySelector("#readerZoom");
+  if (zoom.open && zoom.hasAttribute("data-inspecting")) zoom.close();
   previewObserver.unobserve(canvas);
   canvas.__screenshot = null;
   canvas.width = 1;
@@ -419,8 +476,15 @@ let activeImageEditor = null;
 let persistQueue = Promise.resolve();
 let queuedWrites = 0;
 
+function syncTitleDisplay() {
+  // Keep the native input as the sole editable control, including for IME and undo.
+  document.querySelector(".title-summary").textContent = title.value;
+  document.querySelector(".settings-title").textContent = title.value.trim() || "無題の手順書";
+}
 title.value = draft.title;
 description.value = draft.description;
+syncTitleDisplay();
+title.addEventListener("input", syncTitleDisplay);
 
 async function refreshCloudReference(reference) {
   if (!reference && chrome.storage?.local?.get) {
@@ -432,15 +496,24 @@ async function refreshCloudReference(reference) {
     if (!draft.cloudRef?.updatedAt || Date.parse(reference.updatedAt) >= Date.parse(draft.cloudRef.updatedAt)) draft.cloudRef = structuredClone(reference);
   }
   const save = document.querySelector("#save");
-  const label = draft.cloudRef ? "クラウドへ更新" : "クラウドに保存";
+  // While image editing blocks output, title explains why the action is
+  // disabled. Keep the destination and its compact caption independent.
+  const action = draft.cloudRef ? "update" : "create";
+  save.dataset.saveAction = action;
+  const label = action === "update" ? "クラウドへ更新" : "クラウドに保存";
   if (save.textContent !== label) save.replaceChildren(icon("cloud"), label);
   save.setAttribute("aria-label", label);
-  save.title = label;
+  if (!save.disabled) save.title = label;
   const version = ++cloudStateVersion;
   if (!cloudSaveState) return;
-  if (!draft.cloudRef) { cloudSaveState.textContent = "クラウド未保存"; return; }
+  if (!draft.cloudRef) {
+    cloudSaveState.dataset.state = "local";
+    cloudSaveState.textContent = "クラウド未保存";
+    return;
+  }
   const saved = draft.cloudRef.savedFingerprint === await fingerprintDraft(draft);
   if (version !== cloudStateVersion) return;
+  cloudSaveState.dataset.state = saved ? "synced" : "changed";
   cloudSaveState.textContent = saved ? "クラウドに保存済み" : "クラウド未反映の変更あり";
 }
 
@@ -688,6 +761,9 @@ function persistCandidate(candidate, message = "この端末に保存しまし�
         || title.value !== candidate.title
         || description.value !== candidate.description;
       const merged = hasPendingEdits ? mergePendingCandidate(draftBeforePersist, candidate, draft) : candidate;
+      // Commit one image history entry only after the write succeeds. The
+      // draft still contains any newer edits, just before applying the image.
+      remember();
       Object.assign(draft, merged);
       status.textContent = message;
       localWriteFailed = false; document.querySelector("#retrySave").hidden = true; setSaveState(pendingImages.size ? "画像を保存中…" : "端末に保存済み", pendingImages.size ? "saving" : "saved");
@@ -730,11 +806,14 @@ function hasPendingReplacement(step) {
 
 function syncImageReview(canvas) {
   const area = canvas?.closest(".screenshot-area");
-  const guidance = area?.querySelector("[data-review-guidance]");
-  if (!guidance) return;
+  if (!area) return;
   const step = draft.steps.find((entry) => entry.id === canvas.dataset.stepId);
   if (!step) return;
   const waiting = hasPendingReplacement(step);
+  const inspect = area.querySelector("[data-inspect-image]");
+  if (inspect) inspect.disabled = waiting || canvas.dataset.previewRendered !== "true" || canvas.width < 2 || canvas.height < 2;
+  const guidance = area.querySelector("[data-review-guidance]");
+  if (!guidance) return;
   const message = !waiting ? guidance.dataset.reviewGuidance : pendingImages.has(step.id)
     ? "画像を差し替え中です。保存後に新しい画像を確認してください。"
     : "同じ画像を使う別の手順で差し替え中です。完了後にこの画像を確認してください。";
@@ -746,14 +825,13 @@ function syncImageReview(canvas) {
 
 async function drawPreview(canvas, screenshot) {
   try {
-    const image = new Image(); image.src = screenshot.dataUrl; await image.decode();
+    await paintReaderImage(canvas, screenshot, () => canvas.isConnected);
     if (!canvas.isConnected) return;
-    assertImageDimensions(image.width, image.height);
-    const context = canvas.getContext("2d"); drawScreenshot(context, image, screenshot);
     const step = draft.steps.find((entry) => entry.id === canvas.dataset.stepId);
     if (step && shownReplacements.has(step.id)) {
-      context.save(); context.strokeStyle = "#1768c4"; context.lineWidth = Math.max(2, image.width / 500); context.setLineDash([8, 5]);
-      for (const region of replacementRegions(step)) context.strokeRect(region.x * image.width, region.y * image.height, region.width * image.width, region.height * image.height);
+      const context = canvas.getContext("2d");
+      context.save(); context.strokeStyle = "#1768c4"; context.lineWidth = Math.max(2, canvas.width / 500); context.setLineDash([8, 5]);
+      for (const region of replacementRegions(step)) context.strokeRect(region.x * canvas.width, region.y * canvas.height, region.width * canvas.width, region.height * canvas.height);
       context.restore();
     }
     canvas.style.visibility = "visible"; canvas.dataset.previewRendered = "true";
@@ -773,17 +851,30 @@ async function openImageEditor(step, initialTool = "select") {
   if (!screenshot || pendingImages.has(step.id) || displayFailures.has(step.id)) return;
   imageDialog.querySelector(".advanced-tools").open = ["crop", "rectangle", "mask", "ellipse"].includes(initialTool);
   closePanels(); activeImageEditor?.dispose();
+  const opener = document.activeElement;
   const editorBitmap = { id: screenshot.id, dataUrl: screenshot.dataUrl };
   const syntheticPerson = replacementPeople.get(screenshot.id) || syntheticPersonForReplacementAnnotations(screenshot.annotations, createSyntheticPerson());
   replacementPeople.set(screenshot.id, syntheticPerson);
   const editor = createImageEditor({ dialog: imageDialog, canvas: document.querySelector("#imageEditorCanvas"), screenshot,
     inline: true, initialTool, syntheticPerson,
-    onStateChange: (state) => { for(const id of ["save","share","mobileShare","exportPdf","exportWord","exportPowerPoint"]){const action=document.getElementById(id);if(action){action.disabled=state!=="closed";action.title=state!=="closed"?"画像の変更を適用してから保存・共有・書き出しへ進めます":"";}} if(state==="closed")editorViewStates.delete(step.id);else editorViewStates.set(step.id,state);renderListOnly(); },
+    onStateChange(state) {
+      const editing = state !== "closed";
+      for (const id of ["save", "share", "mobileShare", "exportPdf", "exportWord", "exportPowerPoint"]) {
+        const action = document.getElementById(id);
+        if (!action) continue;
+        action.disabled = editing;
+        if (editing) action.title = "画像の変更を適用してから保存・共有・書き出しへ進めます";
+        else if (id === "save") action.title = action.getAttribute("aria-label");
+        else action.removeAttribute("title");
+      }
+      if (editing) editorViewStates.set(step.id, state);
+      else editorViewStates.delete(step.id);
+      renderListOnly();
+    },
     onSave: async (next) => {
       const currentStep = draft.steps.find((entry) => entry.id === step.id);
       const currentScreenshot = screenshotFor(currentStep);
       if (!currentStep || !currentScreenshot || currentScreenshot.id !== editorBitmap.id || currentScreenshot.dataUrl !== editorBitmap.dataUrl) return false;
-      const before = snapshot();
       const result = await persistCandidate(() => {
         const candidate = structuredClone(draft);
         const candidateScreenshot = candidate.screenshots.find((item) => item.id === editorBitmap.id);
@@ -807,12 +898,22 @@ async function openImageEditor(step, initialTool = "select") {
         return candidate;
       }, "画像を更新して、この端末に保存しました。");
       if (!result.ok) return false;
-      undoStack.push(before); redoStack.length = 0; historyGroup = null;
       const renderedStep = draft.steps.find((entry) => entry.id === step.id);
       if (renderedStep) { renderStepArticle(renderedStep); updateContextTools(renderedStep); }
       updateHistoryButtons();
       return detail.querySelector(".image-edit-button");
-    }, onClose: () => { workSurface.hidden = false; contextTools.hidden = false; updateImageSummary(); }
+    },
+    onClose(reason) {
+      workSurface.hidden = false;
+      contextTools.hidden = false;
+      updateImageSummary();
+      if (reason !== "cancel") return;
+      // Closing a drawer returns focus to its trigger. A breakpoint change
+      // can hide either that trigger or the original desktop tool.
+      if (selectedStepId !== step.id) return;
+      const canReturn = opener && opener !== document.body && !opener.disabled && opener.getClientRects().length;
+      focusInEditor(canReturn ? opener : detail.querySelector(".image-edit-button"));
+    }
   });
   editor.screenshotId = editorBitmap.id; editor.stepId = step.id; activeImageEditor = editor;
   workSurface.hidden = true; contextTools.hidden = true;
@@ -849,7 +950,25 @@ function renderScreenshot(step) {
   const actionRow = document.createElement("div"); actionRow.className = "image-action-row";
   const badge = document.createElement("span"); badge.className = "image-status"; badge.dataset.state = state === "protected" ? "review" : state; badge.textContent = imageLabel(step); actionRow.append(badge);
   if (visibleImage) {
-    const edit = button("画像を編集", () => openImageEditor(step), "image-edit-button quiet"); edit.prepend(icon("edit")); edit.dataset.editorTrigger = screenshot.id; edit.disabled = pendingImages.has(step.id); actionRow.append(edit);
+    const edit = button("画像を編集", () => openImageEditor(step), "image-edit-button quiet"); edit.setAttribute("aria-label", edit.textContent); edit.prepend(icon("edit")); edit.dataset.editorTrigger = screenshot.id; edit.disabled = pendingImages.has(step.id); actionRow.append(edit);
+    const inspectLabel = validPracticeRectangles(screenshot.annotations).length ? "操作箇所を拡大" : "拡大して確認";
+    const inspect = button("", () => {
+      const current = draft.steps.find(item => item.id === selectedStepId);
+      const canvas = area.querySelector(".screenshot-canvas");
+      if (!current || current.id !== step.id || !canvas?.isConnected || canvas.dataset.previewRendered !== "true" ||
+          hasPendingReplacement(current) || screenshotFor(current)?.id !== screenshot.id || document.querySelector("dialog[open]")) return;
+      // Only enlarge the already-composited pixels of this mounted step.
+      openZoom(canvas, current, screenshot, inspect);
+    }, "inspect-image quiet");
+    inspect.dataset.inspectImage = "";
+    inspect.disabled = true;
+    inspect.title = inspectLabel;
+    inspect.setAttribute("aria-label", inspectLabel);
+    inspect.setAttribute("aria-haspopup", "dialog");
+    const caption = document.createElement("span");
+    caption.textContent = inspectLabel;
+    inspect.append(icon("magnify"), caption);
+    actionRow.append(inspect);
     const zoom = document.createElement("div"); zoom.className = "zoom-controls";
     const label = document.createElement("span"); label.textContent = `${Math.round(previewZoom * 100)}%`;
     const updateZoom = (next) => {
@@ -858,6 +977,16 @@ function renderScreenshot(step) {
       preview.dataset.zoomed = String(previewZoom > 1);
       preview.style.setProperty("--preview-zoom", `${previewZoom * 100}%`);
       label.textContent = `${Math.round(previewZoom * 100)}%`;
+      // Moving between side-by-side review and a zoomed picture can place
+      // these controls above or below the visible part of the work surface.
+      const focused = zoom.querySelector(":focus");
+      if (focused) {
+        const bounds = workSurface.closest(".layout").getBoundingClientRect();
+        const control = focused.getBoundingClientRect();
+        if (control.top < bounds.top + 3 || control.bottom > bounds.bottom - 3) {
+          focused.scrollIntoView({ block: "end", inline: "nearest" });
+        }
+      }
       rememberView();
     };
     const minus = button("−", () => updateZoom(previewZoom - .25)); minus.setAttribute("aria-label", "表示を縮小");
@@ -882,7 +1011,7 @@ function renderScreenshot(step) {
       confirm.dataset.confirmImage = "";
       confirm.disabled = true;
       const guidance = document.createElement("span");
-      guidance.textContent = keepOriginal ? "差し替え前の画像を表示中です。" : "公開できない情報が写っていないか確認してください。";
+      guidance.textContent = keepOriginal ? "差し替え前の画像を表示中です。" : "個人情報や機密情報がないか確認してください。";
       guidance.dataset.reviewGuidance = guidance.textContent;
       guidance.setAttribute("role", "status");
       const actions = document.createElement("div");
@@ -926,7 +1055,7 @@ function createUploadPanel(renderedStep, screenshot) {
     const step = draft.steps.find((entry) => entry.id === renderedStep.id);
     const file = fileInput.files?.[0];
     if (!file || !step || step.screenshotId !== renderedStep.screenshotId || pendingImages.has(step.id)) return;
-    const before = snapshot(); const priorState = structuredClone(step.imageState);
+    const priorState = structuredClone(step.imageState);
     const version = (step.imageState?.version || 0) + 1;
     step.imageState = { status: "queued", reason: null, attempts: (step.imageState?.attempts || 0) + 1, version };
     uploadButton.disabled = true; message.hidden = false; message.dataset.state = "pending"; message.textContent = "画像を確認して端末に保存しています…";
@@ -963,22 +1092,29 @@ function createUploadPanel(renderedStep, screenshot) {
         if (!result.ok) throw new Error("IMAGE_PERSIST_FAILED");
         succeeded = true;
         shouldRestoreFocus = (activeImageEditor?.stepId === step.id && imageDialog.open) || [document.body, fileInput, uploadButton].includes(document.activeElement);
-        undoStack.push(before); redoStack.length = 0; historyGroup = null;
         uploadFailures.delete(step.id); displayFailures.delete(step.id);
         if (activeImageEditor?.stepId === step.id) { activeImageEditor.dispose(); activeImageEditor = null; workSurface.hidden = false; contextTools.hidden = false; }
       } catch (error) {
         if (!stillCurrent()) return;
         shouldRestoreFocus = [document.body, fileInput, uploadButton].includes(document.activeElement);
         const current = draft.steps.find((entry) => entry.id === step.id);
-        if (current) { current.imageState = { status: "failed", reason: null, attempts: current.imageState?.attempts || 1, version }; uploadFailures.set(step.id, { priorState, message: imageUploadError(error, Boolean(screenshot)) }); }
+        if (current) {
+          current.imageState = { status: "failed", reason: null, attempts: current.imageState?.attempts || 1, version };
+          const previousFailure = uploadFailures.get(step.id);
+          uploadFailures.set(step.id, { priorState: previousFailure ? previousFailure.priorState : priorState, message: imageUploadError(error, Boolean(screenshot)) });
+        }
         message.textContent = imageUploadError(error, Boolean(screenshot)); message.hidden = false; message.dataset.state = "error";
         status.textContent = "画像欄の案内を確認してください。元の画像は保持しています。";
         await persist("画像を準備できませんでした。画像欄から再試行できます。");
       } finally {
         clearTimeout(timer);
-        if (pendingImages.get(step.id)?.version === version) pendingImages.delete(step.id);
-        resolvePending(); fileInput.value = ""; uploadButton.disabled = false;
         const current = draft.steps.find((entry) => entry.id === step.id);
+        if (pendingImages.get(step.id)?.version === version) {
+          const failed = current?.imageState?.version === version && current.imageState.status === "failed";
+          settleUploadHistory(step.id, version, priorState, failed ? current.imageState : null);
+          pendingImages.delete(step.id);
+        }
+        resolvePending(); fileInput.value = ""; uploadButton.disabled = false;
         if (current && selectedStepId === step.id) { renderStepArticle(current); if (shouldRestoreFocus) detail.querySelector(succeeded ? ".image-edit-button" : ".image-upload-panel button")?.focus({ preventScroll: true }); }
         else if (screenshot && draft.steps.some((entry) => entry.id === selectedStepId && entry.screenshotId === screenshot.id)) {
           syncImageReview(detail.querySelector(".screenshot-canvas"));
@@ -1032,7 +1168,7 @@ async function confirmImage(step, advance = false) {
   renderListOnly();
   if (restoreFocus) {
     if (saved && !resumeOutput.hidden && !resumeOutput.disabled) resumeOutput.focus();
-    else detail.querySelector(".next-review, .next-step:not(:disabled), textarea")?.focus();
+    else focusInEditor(detail.querySelector(".next-review") ?? detail.querySelector(".next-step:not(:disabled), textarea"));
   }
 }
 async function makeTextOnly(step) {
@@ -1105,41 +1241,17 @@ function placeSuggestions() {
 placeSuggestions();
 shortDesktop.addEventListener("change", placeSuggestions);
 matchMedia("(max-width: 768px)").addEventListener("change", placeSuggestions);
+// Portrait and landscape can use different scroll containers.
+window.addEventListener("resize", () => {
+  document.activeElement?.closest(".instruction-label")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+});
 // Arrow keys can move focus to a row before Enter commits the selection.
 new ResizeObserver(() => revealStepRow(steps.querySelector("button:focus"))).observe(steps);
 
-function renderListOnly() {
-  const previous = document.activeElement?.closest("#steps button")?.dataset.stepId;
-  const scrollTop = steps.scrollTop;
-  steps.replaceChildren();
-  for (const step of draft.steps) {
-    const item = document.createElement("li");
-    const select = button("", () => selectStep(step.id)); select.dataset.stepId = step.id;
-    select.setAttribute("aria-controls", "workSurface"); select.setAttribute("aria-current", step.id === selectedStepId ? "step" : "false");
-    const number = document.createElement("span"); number.className = "step-number"; number.textContent = step.order;
-    const name = document.createElement("span"); name.className = "step-name"; name.textContent = step.instruction?.trim().split(/\r?\n/)[0] || "（説明なし）";
-    const state = document.createElement("span"); state.className = "step-image-status"; state.dataset.state = imageStatus(step) === "protected" ? "review" : imageStatus(step); state.textContent = imageLabel(step);
-    select.title = step.instruction || "説明なし";
-    const notice = document.createElement("span");
-    notice.className = "step-indicator";
-    notice.dataset.state = state.dataset.state;
-    notice.setAttribute("aria-hidden", "true");
-    if (["ready", "review"].includes(state.dataset.state)) notice.append(icon(state.dataset.state === "ready" ? "check" : "eye"));
-    else notice.textContent = ({ queued: "…", capturing: "…", none: "T" })[state.dataset.state] || "!";
-    state.classList.add("sr-only");
-    select.append(number, name, state, notice); item.append(select); steps.append(item);
-    select.addEventListener("keydown", (event) => {
-      if (!["ArrowUp", "ArrowDown"].includes(event.key)) return;
-      event.preventDefault();
-      if (event.altKey) { reorderStep(step, event.key === "ArrowUp" ? "up" : "down", true); return; }
-      const index = draft.steps.findIndex((entry) => entry.id === step.id) + (event.key === "ArrowUp" ? -1 : 1);
-      steps.querySelectorAll("button")[Math.max(0, Math.min(draft.steps.length - 1, index))]?.focus();
-    });
-  }
-  steps.scrollTop = scrollTop;
-  if (previous) steps.querySelector(`[data-step-id="${CSS.escape(previous)}"]`)?.focus({ preventScroll: true });
+function renderListOnly(changedId) {
+  stepList.render(selectedStepId, changedId);
   updateImageSummary();
-  revealStepRow();
+  if (!changedId) revealStepRow(steps.querySelector("button:focus"));
 }
 function selectStep(stepId) {
   if (imageDialog.open) { status.textContent = "画像の変更を適用するか、閉じてから手順を移動してください。"; return; }
@@ -1152,14 +1264,39 @@ function selectStep(stepId) {
   workSurface.closest(".layout").scrollTop = 0;
   rememberView();
 }
-async function reorderStep(step, direction, focusList = false) {
+async function reorderStep(stepId, direction, focusList = false) {
   if (imageDialog.open || stepNavigation.inert) return;
-  remember(); moveStep(draft, step.id, direction); selectedStepId = step.id; render();
-  if (focusList) steps.querySelector(`[data-step-id="${CSS.escape(step.id)}"]`)?.focus({ preventScroll: true });
-  else detail.querySelector(".step-menu summary")?.focus({ preventScroll: true });
-  await persist("手順の順序を変更して、この端末に保存しました。");
+  const moved = stepList.moveWithFeedback(stepId, direction, () => {
+    remember();
+    moveStep(draft, stepId, direction);
+    selectedStepId = stepId;
+    render();
+    if (focusList) steps.querySelector('[aria-current="step"]')?.focus({ preventScroll: true });
+    else detail.querySelector(".step-menu summary")?.focus({ preventScroll: true });
+  });
+  if (moved) await persist("手順の順序を変更して、この端末に保存しました。");
 }
+// Keep single-step editing available even beside a wide copy proposal.
+// Move the existing multi-step command, including its disabled state, into
+// the step menu only when the heading cannot fit all 44px targets.
+const headingSize = new ResizeObserver(([entry]) => {
+  const row = entry.target;
+  if (!row.isConnected) return;
+  const command = row.querySelector("#editWording");
+  const compact = entry.contentRect.width < 360;
+  if (compact === (command.parentElement !== row)) return;
+  const active = document.activeElement === command;
+  const menu = row.querySelector(".step-menu");
+  if (compact) menu.querySelector(".step-controls").prepend(command);
+  else row.insertBefore(command, menu);
+  writing.refresh();
+  if (active) {
+    menu.open = false;
+    focusInEditor(compact ? menu.querySelector("summary") : command);
+  }
+});
 function render() {
+  headingSize.disconnect();
   detail.querySelectorAll(".screenshot-canvas").forEach(releasePreview);
   detail.replaceChildren();
   const step = draft.steps.find((entry) => entry.id === selectedStepId) || draft.steps[0]; selectedStepId = step?.id;
@@ -1182,7 +1319,10 @@ function render() {
   contextTools.hidden = imageDialog.open;
   const article = document.createElement("article"); article.className = "step-article"; article.id = `step-${step.id}`; article.dataset.stepId = step.id;
   const headingRow = document.createElement("div"); headingRow.className = "step-heading";
-  const heading = document.createElement("h3"); const count = document.createElement("span"); count.textContent = `手順 ${step.order} / ${draft.steps.length}`; heading.append(count);
+  const heading = document.createElement("h3");
+  const count = document.createElement("span");
+  count.textContent = `${step.order} / ${draft.steps.length}`;
+  heading.append("手順 ", count);
   function adjacent(direction, label, glyph) {
     const control = button("", () => {
       const index = draft.steps.findIndex((current) => current.id === step.id);
@@ -1200,9 +1340,9 @@ function render() {
   }
   const previous = adjacent(-1, "前の手順", "prev");
   const next = adjacent(1, "次の手順", "next");
-  const menu = document.createElement("details"); menu.className = "step-menu"; const summary = document.createElement("summary"); summary.append(icon("more")); summary.title = "並べ替え・複製・削除"; summary.setAttribute("aria-label", "手順の操作");
+  const menu = document.createElement("details"); menu.className = "step-menu"; const summary = document.createElement("summary"); summary.append(icon("more")); summary.setAttribute("aria-label", "手順の操作");
   const controls = document.createElement("div"); controls.className = "step-controls";
-  for (const [text, direction, disabled] of [["前へ移動", "up", step.order === 1], ["後へ移動", "down", step.order === draft.steps.length]]) { const move = button(text, () => reorderStep(step, direction)); move.disabled = disabled; controls.append(move); }
+  for (const [text, direction, disabled] of [["前へ移動", "up", step.order === 1], ["後へ移動", "down", step.order === draft.steps.length]]) { const move = button(text, () => reorderStep(step.id, direction)); move.disabled = disabled; controls.append(move); }
   const duplicate = button("複製", async () => {
     const position = draft.steps.findIndex((entry) => entry.id === step.id);
     if (position < 0 || draft.steps.length >= 200 || pendingImages.has(step.id)) return;
@@ -1233,25 +1373,97 @@ function render() {
   tools.prepend(icon("edit"));
   tools.setAttribute("aria-controls", "contextTools");
   tools.setAttribute("aria-expanded", "false");
-  menu.append(summary, controls); headingRow.append(previous, heading, next, menu, tools); article.append(headingRow, renderScreenshot(step));
-  const improve = button("", () => writing.open(improve), "text-button");
+  const position = document.createElement("div");
+  position.className = "step-position";
+  position.append(previous, heading, next);
+  menu.append(summary, controls);
+  headingRow.append(position, menu, tools);
+  article.append(headingRow, renderScreenshot(step));
+  const improve = button("", () => {
+    menu.open = false;
+    writing.open(improve);
+  }, "text-button");
   improve.id = "editWording";
-  improve.setAttribute("aria-label", "操作文を整える");
   improve.setAttribute("aria-haspopup", "dialog");
+  improve.setAttribute("aria-controls", "writingDialog");
   const long = document.createElement("span"), short = document.createElement("span");
   long.className = "long-label"; long.textContent = "操作文を整える";
-  short.className = "short-label"; short.textContent = "文案";
-  improve.append(icon("edit"), long, short);
+  short.className = "short-label"; short.textContent = "操作文";
+  const candidates = document.createElement("span");
+  candidates.className = "writing-candidates";
+  improve.append(long, short, candidates);
   headingRow.insertBefore(improve, menu);
-  const label = document.createElement("label"); label.className = "instruction-label"; label.textContent = "操作の説明";
+  const field = document.createElement("div");
+  field.className = "instruction-label";
+  const label = document.createElement("label");
+  label.textContent = "操作の説明";
   const instruction = document.createElement("textarea");
+  instruction.id = "stepInstruction";
+  label.id = "instructionLabel";
+  label.htmlFor = instruction.id;
+  instruction.setAttribute("aria-labelledby", label.id);
+  function editInstruction() {
+    menu.open = false;
+    // Keep the same textarea and caret. The picture may fill
+    // the whole work surface in a short window.
+    instruction.focus({ preventScroll: true });
+    field.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+  const editText = button("説明", editInstruction, "text-button edit-instruction");
+  const verb = document.createElement("span");
+  verb.className = "edit-verb";
+  verb.textContent = "を編集";
+  // Keep user text separate from command labels, even if the
+  // instruction itself says "削除" or another command name.
+  const excerpt = document.createElement("label");
+  excerpt.className = "instruction-summary";
+  excerpt.htmlFor = instruction.id;
+  excerpt.setAttribute("aria-hidden", "true");
+  excerpt.textContent = step.instruction;
+  excerpt.addEventListener("click", event => {
+    event.preventDefault();
+    editInstruction();
+  });
+  editText.append(verb);
+  editText.prepend(icon("type"));
+  editText.setAttribute("aria-label", "説明を編集");
+  editText.title = "手順" + step.order + "の説明を編集";
+  editText.setAttribute("aria-description", "手順" + step.order + "の入力欄へ移動します。");
+  editText.setAttribute("aria-controls", instruction.id);
+  improve.before(excerpt, editText);
+  function returnToStep() {
+    focusInEditor(editText);
+  }
+  const back = button("手順" + step.order + "の先頭へ", returnToStep, "text-button return-to-step");
+  back.prepend(icon("back"));
+  back.title = "入力を残して手順の先頭に戻る（Esc）";
+  instruction.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+    event.preventDefault();
+    returnToStep();
+  });
   instruction.placeholder = "例）カレンダーで予約を選びます。";
   instruction.rows = 2;
   instruction.value = step.instruction; instruction.setAttribute("aria-description", "500文字以内");
-  const updateInstruction = (event) => { if (event.isComposing) return; remember(`instruction:${step.id}`); instruction.value = Array.from(instruction.value).slice(0, 500).join(""); updateStepInstruction(draft, step.id, instruction.value); persist(); renderListOnly(); };
+  const updateInstruction = (event) => {
+    if (event.isComposing) return;
+    remember(`instruction:${step.id}`);
+    instruction.value = Array.from(instruction.value).slice(0, 500).join("");
+    updateStepInstruction(draft, step.id, instruction.value);
+    excerpt.textContent = instruction.value;
+    persist();
+    renderListOnly(step.id);
+  };
   instruction.addEventListener("input", updateInstruction); instruction.addEventListener("compositionend", updateInstruction);
   instruction.addEventListener("blur", () => { historyGroup = null; });
-  label.append(instruction); article.append(label); const uploadDetails=article.querySelector(".image-file-actions");if(uploadDetails)article.append(uploadDetails); detail.append(article); updateContextTools(step); applyBranding();
+  field.append(label, back, instruction);
+  article.append(field);
+  const uploadDetails = article.querySelector(".image-file-actions");
+  if (uploadDetails) article.append(uploadDetails);
+  detail.append(article);
+  headingSize.observe(headingRow);
+  updateContextTools(step);
+  applyBranding();
   writing.refresh();
 }
 function notifyEditorReady() { if (typeof chrome !== "undefined") chrome.runtime?.sendMessage?.({ type: "editor:ready", draftId: id, ready: true }, () => void globalThis.chrome?.runtime?.lastError); }
@@ -1282,7 +1494,7 @@ document.addEventListener("keydown", (event) => {
   }
   if (panelTrigger && event.key === "Tab") {
     const open = document.querySelector("[data-panel-open]");
-    const buttons = [...open.querySelectorAll("button:not(:disabled), summary")].filter((node) => node.getClientRects().length);
+    const buttons = [...open.querySelectorAll('button:not(:disabled, [tabindex="-1"]), summary')].filter((node) => node.getClientRects().length);
     const start = buttons[0], end = buttons.at(-1);
     if (event.shiftKey && document.activeElement === start) { event.preventDefault(); end?.focus(); }
     if (!event.shiftKey && document.activeElement === end) { event.preventDefault(); start?.focus(); }

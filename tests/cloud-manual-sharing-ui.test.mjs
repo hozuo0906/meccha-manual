@@ -61,7 +61,7 @@ test("cloud manual sharing requires confirmation, keeps token in memory, and sto
           check.bottom <= issue.top && issue.bottom <= innerHeight + 1;
       }), width + "pxでも注意書き、確認欄、作成ボタンが順に収まる");
     }
-    await page.getByLabel("パスコード（12〜128文字）").fill("十分に長い共有用コードです");
+    await page.getByLabel("パスコード（必須・12〜128文字）", { exact: true }).fill("十分に長い共有用コードです");
     await page.getByRole("button", { name: "共有リンクを作成" }).click();
     await page.locator("#cloud-message").filter({hasText:"共有内容と期限を確認してから作成してください。"}).waitFor();
     assert.equal(createBodies.length, 0);
@@ -92,7 +92,7 @@ test("cloud manual sharing requires confirmation, keeps token in memory, and sto
     assert.equal((await revokeResponse).status(), 200);
     assert.deepEqual(revokeBody, { shareLinkId: "share-1" });
     failPostOnce = true;
-    await page.getByLabel("パスコード（12〜128文字）").fill("十分に長い共有用コードです");
+    await page.getByLabel("パスコード（必須・12〜128文字）", { exact: true }).fill("十分に長い共有用コードです");
     await page.getByLabel("共有する内容と有効期限を確認しました").check();
     await page.getByRole("button", { name: "共有リンクを作成" }).click();
     await page.locator("#cloud-message").filter({hasText:"共有リンクの作成結果を確認できません"}).waitFor();

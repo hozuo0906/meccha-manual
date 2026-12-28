@@ -1,5 +1,6 @@
 import { drawScreenshot } from "./image-renderer.js";
 import { assertImageDimensions } from "./image-import.js";
+import { validPracticeRectangles } from "./reader-practice.js";
 
 // The reader and wording dialog must both apply masks and replacements
 // before enlarging an image. Never fall back to displaying the raw asset.
@@ -25,32 +26,97 @@ export function createReaderZoom() {
   const get = (id) => dialog.querySelector("#" + id);
   const view = get("zoomViewport");
   const canvas = get("zoomCanvas");
+  const outline = document.createElement("span");
+  outline.className = "inspect-outline";
+  outline.setAttribute("aria-hidden", "true");
+  outline.hidden = true;
+  view.append(outline);
   const lower = get("zoomSmaller");
   const higher = get("zoomBigger");
+  const targetGroup = get("inspectTargets");
+  const targetButton = document.createElement("button");
+  targetButton.type = "button";
+  targetButton.id = "zoomTarget";
+  targetButton.className = "secondary";
+  targetButton.hidden = true;
+  get("dismissZoom").before(targetButton);
   let factor = 1;
   let drag;
   let prior;
   const fit = () => Math.min(view.clientWidth / canvas.width, view.clientHeight / canvas.height, 4);
-  function zoom(next, focus) {
-    const old = canvas.getBoundingClientRect();
-    const rect = view.getBoundingClientRect();
-    const x = focus?.x ?? (rect.left + view.clientWidth / 2 - old.left) / old.width;
-    const y = focus?.y ?? (rect.top + view.clientHeight / 2 - old.top) / old.height;
+  function center() {
+    return {
+      x: (view.scrollLeft + view.clientWidth / 2) / Math.max(view.clientWidth, canvas.offsetWidth),
+      y: (view.scrollTop + view.clientHeight / 2) / Math.max(view.clientHeight, canvas.offsetHeight)
+    };
+  }
+  function zoom(next, focus = center(), mode = "manual") {
     const min = Math.min(1, fit());
     factor = Math.max(min, Math.min(4, next));
     const width = Math.max(1, Math.floor(canvas.width * factor));
     const height = Math.max(1, Math.floor(canvas.height * factor));
+    outline.hidden = true;
     canvas.style.width = width + "px";
     canvas.style.height = height + "px";
-    view.scrollLeft = width * x - view.clientWidth / 2;
-    view.scrollTop = height * y - view.clientHeight / 2;
+    view.scrollLeft = width * focus.x - view.clientWidth / 2;
+    view.scrollTop = height * focus.y - view.clientHeight / 2;
+    // Several marked actions can fit on screen at once. Keep the active one
+    // identifiable without changing the canvas or covering the marked text.
+    if (mode === "target" && dialog.hasAttribute("data-inspecting")) {
+      const rect = prior.target;
+      outline.style.left = (canvas.offsetLeft + rect.x * width) + "px";
+      outline.style.top = (canvas.offsetTop + rect.y * height) + "px";
+      outline.style.width = (width * rect.width) + "px";
+      outline.style.height = (height * rect.height) + "px";
+      outline.hidden = false;
+    }
+    prior.mode = mode;
+    prior.center = center();
+    prior.width = view.clientWidth;
+    prior.height = view.clientHeight;
     get("actualZoom").textContent = Math.round(factor * 100) + "%";
     lower.disabled = factor <= min;
     higher.disabled = factor >= 4;
+    if (document.activeElement?.disabled) view.focus({ preventScroll: true });
   }
+  function focusTarget() {
+    const target = prior.target;
+    if (!target) return;
+    const around = Math.min(2, (view.clientWidth - 36) / (target.width * canvas.width),
+      (view.clientHeight - 48) / (target.height * canvas.height));
+    zoom(Math.max(fit(), around), { x: target.x + target.width / 2, y: target.y + target.height / 2 }, "target");
+  }
+  const fitAll = () => zoom(fit(), { x: .5, y: .5 }, "fit");
+  // Distinguish a pan from a resize or a programmatic scroll. After rotating,
+  // refit an overview, follow the selected frame, or keep the reader's place.
+  view.addEventListener("scroll", () => {
+    if (!dialog.open || prior.width !== view.clientWidth || prior.height !== view.clientHeight) return;
+    const point = center();
+    if (point.x !== prior.center?.x || point.y !== prior.center?.y) {
+      prior.mode = "manual";
+      prior.center = point;
+    }
+  }, { passive: true });
+  window.addEventListener("resize", () => {
+    if (!dialog.open || !prior) return;
+    if (prior.mode === "fit") fitAll();
+    else if (prior.mode === "target") focusTarget();
+    else zoom(factor, prior.center);
+  });
+  function moveTarget(delta) {
+    if (!prior || targetGroup.hidden) return;
+    const marks = prior.marks;
+    prior.index = (prior.index + delta + marks.length) % marks.length;
+    prior.target = marks[prior.index];
+    targetButton.textContent = "操作箇所 " + (prior.index + 1) + " / " + marks.length;
+    focusTarget();
+  }
+  get("inspectPrevious").onclick = () => moveTarget(-1);
+  get("inspectNext").onclick = () => moveTarget(1);
+  targetButton.onclick = focusTarget;
   lower.onclick = () => zoom(factor / 1.5);
   higher.onclick = () => zoom(factor * 1.5);
-  get("zoomFit").onclick = () => zoom(fit(), { x: .5, y: .5 });
+  get("zoomFit").onclick = fitAll;
   get("zoomNatural").onclick = () => zoom(1);
   get("dismissZoom").onclick = () => dialog.close();
   dialog.addEventListener("keydown", (event) => {
@@ -77,10 +143,18 @@ export function createReaderZoom() {
     canvas.width = canvas.height = 1;
     canvas.removeAttribute("style");
     get("zoomHeading").textContent = "";
+    outline.hidden = true;
+    outline.removeAttribute("style");
+    delete dialog.dataset.inspecting;
+    targetGroup.hidden = true;
+    targetButton.hidden = true;
+    targetButton.textContent = "";
     const trigger = prior?.trigger;
     const focusAtOpen = prior?.focusAtOpen;
     prior = null;
-    const scroll = trigger?.closest("#readerScroll, #writingList");
+    const scroll = trigger?.matches("[data-inspect-image]")
+      ? trigger.closest(matchMedia("(max-width:768px)").matches ? ".layout" : "#workSurface")
+      : trigger?.closest("#readerScroll, #writingList");
     // Native close restores focus before dispatching the close event.
     // Respect a field the user has already reached, including during IME.
     const active = document.activeElement;
@@ -99,9 +173,18 @@ export function createReaderZoom() {
     if (button.bottom > viewport.bottom - clearance) scroll.scrollTop += button.bottom - viewport.bottom + clearance;
     else if (button.top < viewport.top + clearance) scroll.scrollTop += button.top - viewport.top - clearance;
   });
-  return (source, step, screenshot, trigger, pointer) => {
+  return (source, step, screenshot, trigger, pointer, activeIndex = 0) => {
     if (dialog.open || source.width < 2 || source.height < 2 || !painted.has(source)) return;
-    prior = { trigger, focusAtOpen: document.activeElement };
+    const marks = validPracticeRectangles(screenshot.annotations);
+    const inspecting = Boolean(trigger?.matches("[data-inspect-image]"));
+    dialog.toggleAttribute("data-inspecting", inspecting);
+    targetGroup.hidden = !inspecting || marks.length < 2;
+    if (targetGroup.hidden) get("dismissZoom").before(targetButton);
+    else get("inspectNext").before(targetButton);
+    targetButton.setAttribute("aria-live", "polite");
+    prior = { trigger, focusAtOpen: document.activeElement, target: marks[activeIndex], marks, index: activeIndex };
+    targetButton.hidden = !prior.target;
+    targetButton.textContent = "操作箇所" + (marks.length > 1 ? " " + (activeIndex + 1) + " / " + marks.length : "");
     canvas.width = source.width;
     canvas.height = source.height;
     canvas.getContext("2d").drawImage(source, 0, 0);
@@ -109,15 +192,9 @@ export function createReaderZoom() {
     canvas.setAttribute("aria-label", label + "の画像");
     get("zoomHeading").textContent = label + "　" + (step.instruction || "").split(/\r?\n/)[0];
     dialog.showModal();
-    const target = screenshot.annotations?.find((item) => item.type === "rectangle");
     if (pointer) {
       zoom(Math.max(1, fit() * 1.5), pointer);
-    } else if (target) {
-      const around = Math.min(2, (view.clientWidth - 36) / (target.width * canvas.width),
-        (view.clientHeight - 80) / (target.height * canvas.height));
-      zoom(Math.max(fit(), around), { x: target.x + target.width / 2, y: target.y + target.height / 2 });
-    } else {
-      zoom(fit(), { x: .5, y: .5 });
-    }
+    } else if (prior.target) focusTarget();
+    else fitAll();
   };
 }

@@ -158,6 +158,7 @@ test("unauthenticated sample edits only in memory, resets fixture and sends zero
       await page.locator(".share-form").dispatchEvent("submit");
       assert.equal(await page.locator(".share-form button[type=submit]").isDisabled(), true);
       assert.equal(await page.locator(".manual-share-drawer").isVisible(), false);
+      assert.equal(await page.locator("[data-save-for-print]").count(), 0, "unregistered samples have no cloud save shortcut");
       for (const name of ["PDF・印刷プレビュー", "Wordで書き出す", "PowerPointで書き出す", "チームの見た目", "矢印・文字を追加", "切り抜き", "画像を差し替える"]) {
         await openTools();
         const button = page.getByRole("button", { name, exact: true });
@@ -251,6 +252,14 @@ test("cloud sample entry appears only in the unfiltered zero-manual state", { ti
       if (state === "empty") {
         await entry.waitFor();
         assert.equal(await entry.getAttribute("href"), "/manuals/sample");
+        const sample = page.locator(".cloud-empty-library").getByRole("button", { name: "サンプルを自分のワークスペースに入れる", exact: true });
+        const hint = locator => locator.evaluate(node => {
+          const text = document.getElementById(node.getAttribute("aria-describedby"));
+          return text?.getClientRects().length ? text.innerText : "";
+        });
+        assert.match(await hint(entry), /保存されません/);
+        assert.match(await hint(sample), /保存して編集/);
+        assert.equal(await page.getByRole("heading", { name: "備品貸出のサンプル", exact: true }).isVisible(), true);
       } else {
         if (state === "failed") await page.getByRole("button", { name: "もう一度読み込む", exact: true }).waitFor();
         else await page.locator(".cloud-list-button").waitFor();

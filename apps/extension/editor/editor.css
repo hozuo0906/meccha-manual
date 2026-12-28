@@ -1,13 +1,13 @@
 :root {
   color-scheme:light;
-  --ink:#202124;
+  --ink:#182d31;
   --muted:#53656a;
-  --border:#dbe3e4;
+  --border:#dbe5e6;
   --teal:#08645f;
   --teal-dark:#054d4a;
   --soft:#e9f8f0;
   --blue:#eaf8fb;
-  --paper:#f5f8f8;
+  --paper:#f3f7f8;
   --warning:#82520c;
   --focus:#1264bb;
   --shadow:0 12px 42px #1930391c,0 2px 8px #1930390a;
@@ -52,16 +52,37 @@ textarea:focus,input:focus { border-color:var(--teal);box-shadow:0 0 0 3px #d3ed
 .hint,.editor-help { font-size:13px;line-height:1.7;color:var(--muted) }
 .eyebrow { font-size:12px;color:var(--muted) }
 .editor-header {
-  display:flex;align-items:center;flex:none;min-height:76px;padding:8px 22px;gap:12px;
+  display:flex;align-items:center;flex:none;min-height:76px;padding:4px 22px;gap:12px;
   background:white;border-bottom:1px solid var(--border);position:relative;z-index:6;
 }
 .brand-mark { object-fit:contain;flex:none }
 .header-fields { min-width:0;flex:1;display:grid;gap:2px }
-#title { border:1px solid transparent;font-size:18px;letter-spacing:.005em;font-weight:700;min-height:34px;line-height:1.4;padding:2px 7px;text-overflow:ellipsis }
+.title-entry { position:relative;display:block;min-width:0;cursor:text }
+.title-entry>.ui-icon { position:absolute;top:50%;left:6px;transform:translateY(-50%);color:var(--muted);width:17px;height:17px }
+.title-entry:focus-within>.ui-icon { color:var(--teal) }
+#title { border:1px solid transparent;font-size:18px;letter-spacing:.005em;font-weight:700;min-height:44px;line-height:1.4;padding:2px 7px 2px 29px;text-overflow:ellipsis }
 #title:hover,#title:focus { border-color:#82999b }
-.save-feedback { display:flex;gap:10px;align-items:center;min-width:0;margin-left:8px;font-size:12px;color:var(--muted) }
+#title:focus-visible { outline-offset:-3px }
+/* A two-line reading view keeps similar draft names distinguishable without
+   making the toolbar grow. Editing still uses the original one-line field. */
+.title-summary { display:none }
+@media (max-width:768px) {
+  #title:not(:focus):not(:placeholder-shown) + .title-summary:not(:empty) {
+    display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;
+    pointer-events:none;user-select:none;position:absolute;inset-inline:22px 3px;top:50%;transform:translateY(-50%);
+    padding-inline:2px 0;background:white;font-size:16px;line-height:20px;font-weight:700;letter-spacing:.005em;
+    text-wrap:balance;word-break:auto-phrase;white-space:pre-wrap
+  }
+}
+.settings-title { white-space:pre-wrap; color:var(--muted);font-size:14px;overflow-wrap:anywhere;margin-top:-8px }
+.save-feedback { display:flex;gap:12px;align-items:center;min-width:0;margin-left:8px;font-size:12.5px;color:var(--muted) }
 .save-state { display:inline-flex;align-items:center;gap:6px;font-weight:600;color:var(--teal);white-space:nowrap }
-#saveState::before { content:"";width:7px;height:7px;border-radius:50%;background:currentColor }
+#saveState::before { content:"";width:8px;height:8px;border-radius:50%;background:currentColor }
+#saveState[data-state=saved]::before { width:11px;height:7px;transform:translateY(-1px) rotate(-45deg);border:solid currentColor;border-width:0 0 2px 2px;background:none;border-radius:0 }
+#saveState[data-state=saving]::before { background:transparent;border:2px dotted currentColor;width:10px;height:10px }
+#saveState[data-state=error]::before { content:"!";color:white;background:#992b20;text-align:center;line-height:15px;width:15px;height:15px;flex:none }
+#cloudSaveState { border-left:1px solid #afc0c2;padding-left:12px }
+#cloudSaveState[data-state=changed] { color:#835209;font-weight:650 }
 .save-state[data-state=error],#retrySave { color:#992b20 }
 .save-state[data-state=saving] { color:#53656a }
 #cloudSaveState { white-space:nowrap;overflow:hidden;text-overflow:ellipsis }
@@ -69,6 +90,11 @@ textarea:focus,input:focus { border-color:var(--teal);box-shadow:0 0 0 3px #d3ed
 .header-actions>button,.header-actions summary { white-space:nowrap }
 .header-actions>button:not(.quiet) { margin-left:5px }
 #share { min-width:94px }
+#share,#mobileShare { color:var(--teal-dark);border-color:#8a9f9f }
+#previewManual:not(:disabled) { background:var(--teal);color:white;box-shadow:0 1px 2px #07372c29 }
+#previewManual:enabled:hover { background:var(--teal-dark) }
+@media (min-width:941px) { #previewManual { padding-inline:15px } }
+@media (min-width:1151px) { .header-actions>button,.header-actions>details>summary { font-size:15px } }
 #save { color:var(--teal);border-color:#6b9390 }
 .description-details,.header-office-actions,.step-menu { position:relative }
 .description-popover,.header-office-menu,.step-controls {
@@ -92,11 +118,23 @@ textarea:focus,input:focus { border-color:var(--teal);box-shadow:0 0 0 3px #d3ed
 .layout>nav { grid-column:1;border-right:1px solid var(--border) }
 .section-heading { display:flex;flex:none;align-items:center;gap:6px;min-height:66px;padding:12px 18px 8px 22px }
 .section-heading h2 { margin-right:auto;white-space:nowrap }
-#stepCount { font-size:13px;margin-left:4px;color:var(--muted);font-weight:550 }
+#stepNavigation .section-heading { padding-inline:18px 14px;gap:4px }
+#stepCount { display:inline-block;padding:1px 6px;font-size:13px;margin-left:1px;color:#385856;font-weight:650;border-radius:6px;background:#e9f2f1;font-variant-numeric:tabular-nums }
+#findSteps { color:#325a5b }
+#findSteps span { display:none }
+@media (min-width:1280px), (min-width:360px) and (max-width:768px) {
+  #findSteps { width:auto;gap:5px;padding-inline:9px }
+  #findSteps span { display:inline }
+}
+@media (min-width:769px) and (max-width:940px) {
+  #stepNavigation .section-heading { padding-inline:11px 7px;gap:2px }
+  #stepNavigation h2 { font-size:15px }
+  #stepCount { font-size:12px;padding-inline:4px }
+}
 #addStep { width:44px;height:44px;padding:0;background:var(--soft);color:var(--teal);border:none }
 #addStep:hover:enabled { background:#d1eee2 }
 .panel-close,.mobile-actions,.step-heading .inline-tools { display:none }
-.review-progress { padding:0 20px 18px }
+.review-progress { padding:0 18px 12px }
 #quickCopy { margin-top:12px;width:100%;gap:8px;font-size:14px }
 #quickCopy:not([hidden]) + #organizeSteps { margin-top:4px;background:transparent;border-color:transparent }
 #quickCopy:not([hidden]) + #organizeSteps:hover { background:var(--soft) }
@@ -197,20 +235,34 @@ textarea:focus,input:focus { border-color:var(--teal);box-shadow:0 0 0 3px #d3ed
 #zoomViewport:active { cursor:grabbing }
 #zoomCanvas { margin:auto;max-width:none;max-height:none;display:block;user-select:none }
 .review-progress>div:first-child { display:flex;align-items:center;justify-content:space-between;min-height:44px;gap:4px }
-#reviewCount { font-size:13px;font-weight:600;color:var(--muted) }
-#jumpReview { margin-right:-5px }
+#reviewCount { font-size:13px;font-weight:600;color:#405558;line-height:1.4;word-break:keep-all }
+#reviewCount span,.step-heading h3 span { font-family:Arial,system-ui,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap }
+.review-progress[data-complete=true] #reviewCount { color:var(--teal-dark) }
+.review-progress[data-complete=true]>div:first-child::after { content:"確認完了";font-size:12px;color:var(--teal);font-weight:700 }
+.review-progress[data-complete=true] #reviewProgress::-webkit-progress-value { background:#0d7b69 }
+#jumpReview { margin-right:-5px;flex:none;white-space:nowrap }
 #reviewProgress { appearance:none;display:block;width:100%;height:5px;overflow:hidden;border-radius:9px;border:0;accent-color:var(--teal);background:#e9eeee }
 #reviewProgress::-webkit-progress-bar { background:#e9eeee }
 #reviewProgress::-webkit-progress-value { background:var(--teal);border-radius:9px;transition:width .18s ease-out }
-#steps { list-style:none;padding:6px 12px;margin:0;overflow:auto;overscroll-behavior:contain;flex:1;scroll-padding:10px;scrollbar-width:thin }
+#steps { list-style:none;padding:8px 10px;margin:0;overflow:auto;overscroll-behavior:contain;flex:1;scroll-padding:10px;scrollbar-width:thin;overflow-anchor:none }
 #steps li+li { margin-top:4px }
+#steps li { position:relative }
+/* Connect the numbered rows behind the buttons, including during a move. */
+#steps li::before { content:"";position:absolute;inset:-2px auto -2px 24px;width:2px;background:#d6e6e3;pointer-events:none }
+#steps li:first-child::before { top:50% }
+#steps li:last-child::before { bottom:50% }
 /* Anchor the offscreen status to its own row, inside the rail's scroll area. */
 #steps button { position:relative;display:grid;grid-template-columns:30px minmax(0,1fr) 17px;gap:10px;align-items:center;min-height:56px;width:100%;color:var(--ink);background:transparent;text-align:left;padding:10px 9px;border:1px solid transparent;font-weight:500 }
 #steps button:hover { background:#f2f7f7 }
-#steps button[aria-current=step] { background:#e5f6ef;color:#054d4a;font-weight:700;border-color:#c6e8dd }
-.step-number { display:grid;place-items:center;font-weight:650;width:30px;height:30px;color:var(--muted);background:var(--paper);font-size:13px;border-radius:50% }
-[aria-current=step] .step-number { color:white;background:var(--teal) }
-.step-name { font-size:14px;line-height:1.55;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere }
+#steps button[aria-current=step] { background:#e5f5ef;color:#064743;font-weight:700;border-color:#abd6ca;box-shadow:inset 3px 0 var(--teal) }
+#steps button:focus-visible { outline-offset:1px }
+#steps button[aria-current=step]:hover { background:#daf1e9 }
+#steps button { transition:background-color .14s,border-color .14s,box-shadow .14s }
+.step-indicator .just-reviewed { animation:check-in .17s ease-out }
+@keyframes check-in { from { opacity:.4;transform:scale(.65) } to { opacity:1;transform:scale(1) } }
+.step-number { display:grid;place-items:center;width:30px;height:30px;color:#345150;background:#eaf2f3;font:700 14px Arial,system-ui,sans-serif;border-radius:50%;box-shadow:0 0 0 3px white }
+[aria-current=step] .step-number { color:white;background:var(--teal);box-shadow:none }
+.step-name { font-size:14px;line-height:1.55;word-break:auto-phrase;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere }
 .step-indicator { color:var(--warning);display:grid;place-items:center;font-weight:700;font-size:12px }
 .step-indicator .ui-icon { width:16px;height:16px }
 .step-indicator[data-state=ready] { color:#08756a }
@@ -218,17 +270,34 @@ textarea:focus,input:focus { border-color:var(--teal);box-shadow:0 0 0 3px #d3ed
 .nav-footer { padding:9px 13px 14px;border-top:1px solid var(--border) }
 .history-actions { display:grid;grid-template-columns:1fr 1fr;gap:4px }
 .history-actions button { font-size:13px;padding:6px;white-space:nowrap }
-.nav-footer .hint { text-align:center;font-size:12px }
+.nav-footer .hint { display:flex;justify-content:center;flex-wrap:wrap;gap:0 10px;font-size:12px }
+#stepKeys span { white-space:nowrap }
+@media (min-width:769px) and (max-width:1150px) { #stepKeys span:first-child { display:none } }
+.editor-shortcuts { display:none }
+@media (min-width:941px) and (min-height:560px) and (pointer:fine) {
+  main:not(:has(.image-editor-dialog[open])) #status:empty { display:none }
+  main:not(:has(.image-editor-dialog[open])) #status:empty + .editor-shortcuts {
+    display:flex;flex:none;align-items:center;justify-content:center;gap:26px;font-size:12px;color:var(--muted);
+    border-top:1px solid var(--border);min-height:28px;background:white
+  }
+  .editor-shortcuts kbd { font:inherit;font-weight:600;line-height:1;padding:0 3px;border:1px solid var(--border);border-radius:4px;background:var(--paper) }
+}
 #workSurface { grid-column:2;grid-row:1;overflow:auto;min-width:0;padding:14px clamp(16px,2vw,38px) 24px;scroll-padding:18px }
 #detail { max-width:1200px;margin:auto }
 .step-article { min-width:0;animation:step-in .15s ease-out }
 .step-heading { display:flex;align-items:center;gap:6px;margin-bottom:12px }
 .step-heading button,.step-menu summary { width:44px;padding:0 }
-.step-heading h3 { font-weight:700;font-size:15px;line-height:1.5;letter-spacing:.02em }
-.step-menu { margin-left:auto }
+.step-heading h3 { font-weight:700;font-size:15px;line-height:1.5;letter-spacing:.02em;border-radius:5px;white-space:nowrap }
+.step-position { display:contents }
+.step-position button { flex:none;border-radius:50% }
+.step-position button:enabled { background:white;color:var(--teal-dark);border:1px solid #789099 }
+.step-position button:enabled:hover { background:var(--soft);border-color:var(--teal) }
+@media (min-width:941px) { .step-heading h3 { font-size:16px;margin-inline:4px } }
+.step-menu { flex:none }
+.step-menu:not([open]) .step-controls { display:none }
 .step-menu summary .ui-icon { stroke-width:3.8;width:23px;height:23px }
 .step-controls { width:184px;gap:2px;padding:6px;max-height:calc(100dvh - 166px) }
-.step-controls button { justify-content:flex-start;background:white;color:var(--ink);font-weight:550 }
+.step-controls button { width:100%;padding:8px 12px;justify-content:flex-start;background:white;color:var(--ink);font-weight:550 }
 .step-controls button:hover:enabled { color:var(--teal);background:var(--soft) }
 .step-controls button:disabled { color:#77878c }
 .step-controls .danger { color:#a03127 }
@@ -238,7 +307,7 @@ textarea:focus,input:focus { border-color:var(--teal);box-shadow:0 0 0 3px #d3ed
 .screenshot-preview {
   width:min(100%,max(320px,calc((100dvh - 354px) * 16 / 9)));aspect-ratio:16/9;
   margin:0 auto;display:flex;align-items:center;justify-content:center;overflow:auto;
-  background:#edf1f2;box-shadow:0 3px 15px #14362f09,0 1px 2px #19303914;
+  background:#e5edee;box-shadow:0 6px 20px #1a41420a,0 1px 3px #183f4524;
   border:1px solid #ccdadd;border-radius:12px;
 }
 .screenshot-canvas { width:100%;height:100%;max-width:100%;max-height:100%;object-fit:contain;cursor:crosshair }
@@ -247,21 +316,46 @@ textarea:focus,input:focus { border-color:var(--teal);box-shadow:0 0 0 3px #d3ed
 .screenshot-preview[data-zoomed=true] .screenshot-canvas { width:var(--preview-zoom);height:auto;max-width:none;max-height:none }
 .image-action-row,.zoom-controls,.image-state-actions { display:flex;flex-wrap:wrap;align-items:center;gap:6px }
 .image-action-row { margin:7px 0;min-height:44px }
+@media (min-width:941px) {
+  .image-action-row { background:white;border-radius:10px;box-shadow:0 1px 3px #1432320a }
+  .image-action-row>.image-status { padding-left:8px }
+  .image-action-row>.zoom-controls { padding-right:4px }
+}
 .image-action-row button { font-size:13px }
 .image-action-row .image-edit-button { font-size:14px;color:var(--teal);padding:7px 8px }
+.image-action-row .inspect-image {
+  gap:6px;min-width:44px;min-height:44px;padding:7px 8px;color:var(--teal-dark);font-size:14px
+}
+.image-action-row .inspect-image:disabled { color:var(--muted) }
+.image-action-row .inspect-image:hover:enabled { background:var(--soft) }
+@media (max-width:940px), (min-width:1151px) and (max-width:1250px) {
+  .image-action-row .inspect-image span { display:none }
+}
+@media (max-width:420px) {
+  .image-action-row .image-edit-button { gap:4px;padding:4px;font-size:13px }
+  .image-action-row .image-edit-button .ui-icon { display:none }
+  .image-action-row .inspect-image { padding:2px 3px;flex-direction:column;gap:0 }
+  .image-action-row .inspect-image::after { content:"拡大";font-size:12px }
+}
 .image-status { font-size:13px;color:var(--muted);display:flex;align-items:center;gap:6px }
 .image-status[data-state=failed],.image-status[data-state=review] { color:var(--warning) }
 .image-status[data-state=review]::before { content:"";height:7px;width:7px;border-radius:50%;background:#d79122 }
 .zoom-controls { margin-left:auto;gap:1px;font-size:13px;color:var(--muted) }
 .zoom-controls button { padding:0 6px;min-width:44px;border-color:transparent;color:var(--muted);background:transparent }
+.zoom-controls>span { min-width:46px;text-align:center;font-variant-numeric:tabular-nums }
 .zoom-controls .ui-icon { width:16px;height:16px }
-.next-review { order:0 }
+.next-review { order:0;scroll-margin-block:6px }
+.zoom-controls button { scroll-margin-block:6px }
 .image-state-actions { border-radius:10px;background:var(--blue);padding:8px 12px;gap:12px;margin:2px 0 10px;color:#31545d;font-size:13px }
 .image-state-actions>span { flex:1;min-width:145px }
 .confirm-image { color:white;white-space:nowrap }
 .review-actions { display:flex;align-items:center;gap:8px;flex-wrap:wrap }
 .review-actions button { padding-inline:12px;white-space:nowrap }
-.instruction-label { display:grid;gap:7px;margin-top:10px;font-size:14px;font-weight:650 }
+.instruction-label { display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:3px 8px;font-size:14px;font-weight:650 }
+.instruction-label label { cursor:text }
+.instruction-label textarea { grid-column:1/-1 }
+.return-to-step { font-size:13px;gap:5px }
+.return-to-step .ui-icon { width:16px;height:16px;transform:rotate(90deg) }
 .instruction-label textarea { padding:10px 14px;font-weight:500;line-height:1.6;min-height:74px;font-size:17px;field-sizing:content;max-height:clamp(156px,40dvh,320px) }
 .advanced-actions>summary,.advanced-tools>summary { justify-content:flex-start;padding:8px 0;font-size:13px }
 .advanced-actions>summary::after,.advanced-tools>summary::after { content:"";width:7px;height:7px;border-bottom:1.7px solid currentColor;border-right:1.7px solid currentColor;transform:rotate(45deg) translateY(-2px) }
@@ -284,6 +378,12 @@ details[open].advanced-actions>summary::after,details[open].advanced-tools>summa
 .tool-section button { justify-content:flex-start }
 .tool-section .quiet { color:var(--ink);gap:11px;font-size:14px;padding:8px 4px }
 .tool-section .quiet .ui-icon { color:var(--teal) }
+.quick-tools button { background:#f3f8f7;border-color:#dbe8e6 }
+.quick-tools .ui-icon { color:#08645f }
+.quick-tools button:hover:enabled { background:var(--soft);border-color:#83bfb4 }
+#privacySummary { font-size:13.5px;line-height:1.75 }
+#privacyDetail:not([hidden]) { animation:reveal .14s ease-out }
+#contextTools .section-heading h2 { letter-spacing:.02em }
 #privacySummary { margin-top:8px }
 #privacyDetail { padding:10px 12px;border-radius:8px;background:var(--paper) }
 .replacement-list { padding-left:18px;overflow-wrap:anywhere }
@@ -322,13 +422,17 @@ dialog::backdrop { background:#172d3666 }
 
 /* Read the actual composed images, with editable controls outside the page. */
 /* Wording review uses the existing local draft. Keep the current step on screen. */
-#resumeOutput { margin:0 auto 9px;width:100%;max-width:1200px;gap:9px;font-size:14px;background:var(--soft);color:var(--teal-dark);border:1px solid #72a7a0 }
+#resumeOutput { margin:0 auto 9px;width:100%;max-width:1200px;gap:9px;font-size:14px;background:var(--soft);color:var(--teal-dark);border:1px solid #688982 }
 #resumeOutput:not([hidden]) { display:flex;justify-content:center }
 #resumeOutput:hover:enabled { background:#d1eee2 }
-.step-heading #editWording { width:auto;margin-left:auto;padding:6px 10px;white-space:nowrap;gap:6px;font-size:14px;color:var(--teal);background:var(--soft) }
+.step-heading #editWording { width:auto;min-width:44px;padding:6px 10px;white-space:nowrap;gap:6px;font-size:14px;color:var(--teal);background:var(--soft) }
 .step-heading #editWording:hover:enabled { background:#d7f1e3 }
-#editWording:not([hidden]) + .step-menu { margin-left:0 }
 #editWording .short-label { display:none }
+.writing-candidates {
+  background:var(--teal-dark);color:white;border-radius:6px;
+  font-size:12px;line-height:1.5;padding:1px 5px;font-weight:650
+}
+#editWording:disabled .writing-candidates { background:var(--muted) }
 #writingFromOutput { justify-content:flex-start;padding-inline:10px;gap:8px;background:var(--soft);color:var(--teal-dark);font-size:14px;flex:none }
 #writingDialog { border:none;background:white;color:var(--ink);border-radius:18px;padding:0;box-shadow:var(--shadow);width:min(620px,94vw);max-width:none;max-height:calc(100dvh - 36px) }
 #writingDialog[open] { display:flex;flex-direction:column;animation:sheet-in .16s ease-out }
@@ -344,11 +448,26 @@ dialog::backdrop { background:#172d3666 }
 #writingList li label { grid-column:1;font-size:15px;line-height:1.7;font-weight:700 }
 .writing-step { display:inline-block;font-size:12px;line-height:1.45;vertical-align:1px;color:var(--teal-dark);background:var(--soft);border-radius:5px;margin-right:9px;padding:3px 7px }
 #writingList li button { grid-column:2;white-space:nowrap }
-#writingList li :is(input,p,small) { grid-column:1/-1;white-space:pre-wrap;overflow-wrap:anywhere;min-width:0 }
+#writingList li :is(input,small,.writing-example) { grid-column:1/-1;white-space:pre-wrap;overflow-wrap:anywhere;min-width:0 }
 #writingList li input { width:100%;font-size:16px;padding:9px 12px;line-height:1.6 }
 #writingList li small { font-size:13px;color:var(--muted) }
-.writing-preview { color:#364e52;line-height:1.7;background:var(--paper);border-radius:7px;padding:10px 12px;font-size:14px }
-.writing-preview[data-changed=true] { background:var(--blue);color:var(--teal-dark) }
+.writing-example {
+  display:flex;align-items:flex-start;gap:10px;line-height:1.6;
+  padding:9px 12px;background:var(--paper);color:#364e52;border-radius:7px;font-size:14px
+}
+.writing-example>span {
+  flex:none;min-width:3em;color:var(--muted);line-height:1.8;
+  font-weight:700;font-size:12px;white-space:nowrap
+}
+.writing-example[data-changed=true] { color:var(--teal-dark);background:var(--blue) }
+.writing-example[data-changed=true]>span { color:var(--teal-dark) }
+.writing-preview { min-width:0 }
+@media (prefers-reduced-motion:no-preference) {
+  .writing-example { transition:background-color .14s,color .14s }
+}
+@media (forced-colors:active) {
+  .writing-example[data-changed=true],.writing-candidates { outline:1px solid ButtonText;outline-offset:-1px }
+}
 #writingOther summary { width:100%;display:flex;justify-content:space-between;padding-inline:4px }
 #writingOther summary::after { content:"＋" }
 #writingOther[open] summary::after { content:"−" }
@@ -357,7 +476,7 @@ dialog::backdrop { background:#172d3666 }
 #writingCount { font-size:14px;line-height:1.5;color:var(--teal);font-weight:650;margin-right:auto }
 #writingDialog footer button { flex:none }
 @media (max-width:460px), (min-width:769px) and (max-width:840px) {
-  #editWording .long-label,#editWording .ui-icon { display:none }
+  #editWording .long-label { display:none }
   #editWording .short-label { display:inline }
   .step-heading #editWording { padding:4px 8px;font-size:13px }
 }
@@ -373,6 +492,8 @@ dialog::backdrop { background:#172d3666 }
 @media (max-height:360px) {
   #writingDialog header,#writingDialog footer { padding-block:5px }
   #writingHint { margin-top:0;line-height:1.45 }
+  #writingList li { padding-block:5px 9px }
+  .writing-example { padding:5px 8px;gap:6px }
 }
 
 #manualPreview { width:100%;height:100dvh;max-height:none;max-width:none;margin:0;padding:0;border:0;background:var(--paper);color:var(--ink) }
@@ -420,7 +541,7 @@ dialog::backdrop { background:#172d3666 }
 #manualPreview[data-single=true] .reader-visual { max-height:clamp(200px,calc(100dvh - 370px),65dvh) }
 
 /* Local practice uses the same painted screenshot as the reader. */
-#readerPractice { gap:6px }
+#readerPractice { gap:6px;min-width:44px }
 #readerPractice[aria-pressed="true"] { background:var(--soft);color:var(--teal-dark);border-color:var(--teal) }
 #manualPreview[data-practice=true] .reader-visual { position:relative }
 #practiceHint { display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;margin-bottom:18px;color:var(--muted);font-size:14px;line-height:1.65 }
@@ -454,7 +575,7 @@ dialog::backdrop { background:#172d3666 }
   #readerPractice[aria-pressed=false] span,.reader-bar:has(#readerPractice:not([hidden])) .reader-back-label { display:none }
   #readerPractice[aria-pressed=false]::after { content:"練習" }
   #readerPractice[data-resume]::after { content:"再開" }
-  .reader-bar:has(#readerPractice:not([hidden])) #backToEdit::after { content:"戻る" }
+  .reader-bar:has(#readerPractice:not([hidden])) #backToEdit::after { content:"編集へ" }
   #manualPreview[data-practice=true] .reader-footer button { padding:6px }
 }
 @media (max-width:440px) {
@@ -483,7 +604,7 @@ dialog::backdrop { background:#172d3666 }
   #openTools { color:var(--teal);background:white;border:1px solid #729b97;padding:6px 10px }
   #openNavigation,#mobileShare { display:none }
   .header-actions { gap:4px }
-  .editor-header { padding:8px 14px;gap:10px }
+  .editor-header { padding:4px 14px;gap:10px }
   .header-actions button,.header-actions summary { padding:8px 10px }
   .header-actions .description-details>summary span { display:none }
   .description-popover { position:fixed;top:73px;left:50% }
@@ -508,9 +629,10 @@ dialog::backdrop { background:#172d3666 }
   .step-heading { gap:1px }
 }
 @media (max-width:768px) {
-  .editor-header { min-height:76px;padding:8px 12px;gap:5px }
+  .editor-header { min-height:76px;padding:4px 12px;gap:5px }
   .header-fields { min-width:0 }
-  #title { font-size:16px;padding-inline:3px }
+  .title-entry>.ui-icon { left:3px;width:15px;height:15px }
+  #title { font-size:16px;padding-inline:23px 3px }
   .brand-mark,.header-actions>#share { display:none }
   .header-actions { gap:0 }
   .header-actions #save { width:44px;min-width:44px;padding:0;font-size:0;gap:0;margin-left:1px }
@@ -524,6 +646,7 @@ dialog::backdrop { background:#172d3666 }
   .header-actions .description-details>summary::after { content:"設定" }
   .header-actions .header-office-actions>summary::after { content:"出力" }
   .header-actions #save::after { content:"保存" }
+  .header-actions #save[data-save-action=update]::after { content:"更新" }
   .header-actions #save .ui-icon { width:18px;height:18px }
   .save-feedback { margin-left:4px;gap:8px }
   .editor-header:has(#retrySave:not([hidden])) { display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 5px;padding-block:4px }
@@ -578,10 +701,33 @@ dialog::backdrop { background:#172d3666 }
   #previewLogo { max-width:75px }
 }
 @media (max-width:480px) {
-  #cloudSaveState { display:none }
+  .editor-header:not(:has(#retrySave:not([hidden]))) {
+    display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto;gap:2px 5px;
+    min-height:76px;padding-block:5px
+  }
+  .editor-header .header-fields { display:contents }
+  .editor-header .header-actions { grid-area:1/2 }
+  .editor-header .save-feedback { grid-area:2/1/3/-1;gap:10px;font-size:12px }
+  #cloudSaveState { padding-left:9px }
+  .editor-header:has(#retrySave:not([hidden])) #cloudSaveState { display:none }
   #save { background:var(--soft);border-color:transparent }
-  #save[title="クラウドへ更新"] { background:#eaf8fb }
+  #save[data-save-action=update] { background:#eaf8fb }
   #readerPosition { font-size:12px }
+}
+@media (max-width:520px) and (min-height:540px), (max-width:415px) and (min-height:480px) {
+  /* Put the title on its own line to distinguish similar manuals. */
+  .editor-header:not(:has(#retrySave:not([hidden]))) {
+    display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 4px;padding-block:1px;min-height:96px
+  }
+  .editor-header:has(#retrySave[hidden]) .header-fields { display:contents }
+  .editor-header:has(#retrySave[hidden]) .title-entry { grid-area:1/1/2/-1 }
+  .editor-header:has(#retrySave[hidden]) .header-actions { grid-area:2/2 }
+  .editor-header:has(#retrySave[hidden]) .save-feedback {
+    grid-area:2/1;display:grid;justify-items:start;grid-template-columns:minmax(0,1fr);gap:1px;font-size:12px
+  }
+  #cloudSaveState { border:0;padding-left:0;white-space:normal;overflow-wrap:anywhere;line-height:1.35 }
+  #saveState { white-space:normal }
+  .description-popover,.header-office-menu { top:96px;max-height:calc(100dvh - 112px) }
 }
 @media (max-width:360px) {
   .zoom-controls button:last-child { display:none }
@@ -606,8 +752,12 @@ dialog::backdrop { background:#172d3666 }
 @media (forced-colors:active) {
   #steps button[aria-current=step],#readerToc button[aria-current] { outline:2px solid Highlight;outline-offset:-2px }
   button,summary { border:1px solid ButtonText }
+  #steps button:focus-visible { outline:3px solid Highlight;outline-offset:1px }
+  #steps button[aria-current=step] .step-number { background:Highlight;color:HighlightText;forced-color-adjust:none }
 }
 #quickCopy { display:grid;grid-template-columns:auto auto;gap:2px 8px;padding:7px 6px }
+#quickCopy:enabled { color:var(--teal-dark);background:var(--soft);border-color:#688982;text-align:left }
+#quickCopy:enabled:hover { background:#d1eee2;border-color:var(--teal) }
 #quickCopy .ui-icon { grid-row:1/3 }
 #quickCopy small,#quickCopyCompact small { font-size:12px;font-weight:500 }
 #quickCopy small strong,#quickCopyCompact small strong { display:block;line-height:1.55;font-weight:700 }
@@ -622,7 +772,7 @@ dialog::backdrop { background:#172d3666 }
 @media (max-width:768px) {
   #quickCopyCompact {
     display:flex;flex-wrap:wrap;gap:2px 6px;width:100%;margin-bottom:4px;padding:5px 8px;
-    background:var(--soft);color:var(--teal-dark);border:1px solid #72a7a0;
+    background:var(--soft);color:var(--teal-dark);border:1px solid #688982;
   }
   #quickCopyCompact small { margin-left:auto }
   #quickCopyCompact:enabled:hover { background:#d1eee2 }
@@ -631,7 +781,7 @@ dialog::backdrop { background:#172d3666 }
 }
 @media (max-width:360px) {
   #quickCopyCompact { font-size:13px;padding-inline:5px;gap:2px 4px }
-  #quickCopyCompact .ui-icon { width:16px }
+  #quickCopyCompact .ui-icon { display:none }
 }
 #recordingSuggestions { display:contents }
 #workSurface>#recordingSuggestions:has(button:not([hidden])) {
@@ -642,6 +792,183 @@ dialog::backdrop { background:#172d3666 }
 #workSurface #quickCopy small { text-align:right;margin-left:auto }
 #workSurface #organizeSteps { background:white;border:1px solid var(--border);padding-inline:10px }
 #workSurface #organizeSteps:hover:enabled { background:var(--soft) }
+/* Leave room for full-width Japanese and a classic scrollbar. Keep the
+   fraction together if the step heading wraps between its two controls. */
+@media (max-width:540px) {
+  .step-heading h3 { min-width:0;white-space:normal;word-break:keep-all;text-align:center;line-height:1.4 }
+}
+@media (min-width:361px) and (max-width:389px) {
+  .zoom-controls button:last-child { width:44px;padding:2px 6px;text-wrap:balance }
+}
+@media (min-width:769px) and (max-width:840px) {
+  #workSurface #quickCopy { padding-inline:7px;gap:4px;font-size:13px }
+  #workSurface #quickCopy .ui-icon { display:none }
+}
+/* The copy proposal changes parents on rotation. Do not let the browser
+   scroll a focused picture under the header to preserve its old position. */
+.layout:has(.screenshot-canvas:focus),#workSurface:has(.screenshot-canvas:focus) { overflow-anchor:none }
+/* Keep the picture and the decision together at short window heights.
+   An enlarged picture keeps its full row for panning. */
+@media (max-width:768px) and (max-height:690px) {
+  #workSurface { padding-top:5px }
+  #quickCopyCompact { padding-block:3px }
+  .step-heading { margin-bottom:4px }
+  .image-action-row { margin:4px 0 }
+  .image-state-actions:has(.review-actions) { padding:5px 8px;gap:4px;margin-top:4px }
+  .image-state-actions:has(.review-actions)>span { flex-basis:100% }
+  .review-actions { margin-left:auto }
+  .layout .screenshot-area:has(.confirm-image) .screenshot-preview:not([data-zoomed=true]) {
+    width:min(100%,max(205px,calc((100dvh - 414px) * 16 / 9)))
+  }
+}
+@media (max-width:479px) {
+  #workSurface { padding-inline:8px }
+  .image-state-actions:has(.review-actions) { padding-inline:4px }
+}
+@media (max-width:479px) and (max-height:539px) {
+  .mobile-actions { padding-block:3px max(3px,env(safe-area-inset-bottom)) }
+  #status { min-height:22px;padding-block:1px }
+  .editor-header:not(:has(#retrySave:not([hidden]))) { padding-block:1px;min-height:0 }
+  .header-actions #previewManual,.header-actions details>summary,.header-actions #save { height:44px }
+  #workSurface { padding-top:3px }
+  #quickCopyCompact,.step-heading { margin-bottom:2px }
+  .image-action-row { margin-block:2px }
+  .image-state-actions:has(.review-actions) { padding-block:2px;gap:2px;margin-top:2px }
+  .layout .screenshot-area:has(.confirm-image) .screenshot-preview:not([data-zoomed=true]) {
+    width:min(100%,max(176px,calc((100dvh - 381px) * 16 / 9)))
+  }
+}
+@media (min-width:416px) and (max-width:768px) and (max-height:600px) {
+  #workSurface:has(#resumeOutput[hidden]) #quickCopyCompact {
+    float:right;width:auto;display:grid;grid-template-columns:auto auto;gap:0 4px;padding:3px 8px;margin:0 0 4px 8px;font-size:13px
+  }
+  #quickCopyCompact .ui-icon { grid-area:1/1/3/2 }
+  #quickCopyCompact small { margin:auto }
+  #quickCopyCompact small strong { display:none }
+  #editWording .long-label { display:none }
+  #editWording .short-label { display:inline }
+  .step-heading #editWording { padding:4px 8px;font-size:13px }
+}
+@media (min-width:416px) and (max-width:768px) and (max-height:600px), (min-width:769px) and (max-height:515px) {
+  .screenshot-area:has(>.screenshot-preview[data-zoomed=false]):has(.review-actions) {
+    display:grid;clear:both;gap:4px 8px;align-items:center;justify-content:center;
+    grid-template-columns:minmax(0,max(164px,calc((100dvh - 228px) * 16 / 9))) 52px clamp(212px,39%,300px);
+    grid-template-rows:1fr 1fr auto;
+    &>.image-action-row { display:contents }
+    & .image-status,& .inspect-image span { display:none }
+    & .image-edit-button,& .inspect-image {
+      grid-column:2;grid-row:1;align-self:end;flex-direction:column;gap:0;
+      padding:2px 0;font-size:0;border:1px solid #789099;background:white
+    }
+    & .inspect-image { grid-row:2;align-self:start }
+    & .inspect-image:enabled { background:var(--soft);border-color:var(--teal);color:var(--teal-dark) }
+    & .image-edit-button::after { content:"編集";font-size:12px }
+    & .inspect-image::after { content:"拡大";font-size:12px }
+    & .image-action-row>button:enabled:hover { background:var(--soft);color:var(--teal-dark);border-color:currentColor }
+    & .zoom-controls { grid-area:3/1/4/-1;margin:10px auto 0 }
+    &>.image-state-actions {
+      grid-area:1/3/3/4;display:grid;justify-items:center;gap:6px;padding:7px 5px;margin:0
+    }
+  }
+  .layout .screenshot-area:has(.review-actions) .screenshot-preview[data-zoomed=false] { grid-area:1/1/3/2;width:100% }
+  .review-actions { gap:4px;margin-inline:auto;justify-content:center }
+  .review-actions button { padding-inline:4px;font-size:13px;gap:3px }
+  .image-state-actions:has(.review-actions)>span { font-size:13px;line-height:1.5;min-width:0;text-align:center;text-wrap:balance;word-break:auto-phrase }
+}
+@media (min-width:416px) and (max-width:479px) and (max-height:600px) {
+  #workSurface:has(#resumeOutput[hidden]) #quickCopyCompact {
+    grid-template-columns:auto;padding-inline:4px
+  }
+  #quickCopyCompact .ui-icon { display:none }
+}
+@media (min-width:416px) and (max-width:540px) and (max-height:600px) {
+  .step-heading h3 { font-size:14px;letter-spacing:normal }
+  .step-heading h3 span { word-spacing:-.12em }
+  .step-heading #editWording { padding-inline:4px }
+  #workSurface:has(#resumeOutput[hidden]) #quickCopyCompact { margin-left:4px }
+}
+@media (min-width:769px) and (max-height:340px) {
+  .editor-header { min-height:70px;padding-block:2px }
+  #workSurface { padding-top:2px }
+  #workSurface #quickCopy { padding-block:2px }
+  #workSurface>#recordingSuggestions:has(button:not([hidden])) { margin-bottom:4px }
+  .step-heading { margin-bottom:2px }
+  #status { min-height:22px;padding-block:1px }
+}
+/* Use the space left by adjacent panels and any floated copy proposal. */
+.step-heading { container:step-heading / inline-size }
+.step-heading>button { flex:none }
+.step-heading>button:focus-visible,.step-position button:focus-visible,.step-menu>summary:focus-visible { outline-offset:-3px }
+.instruction-label { scroll-margin-block:6px }
+.instruction-label:focus-within label { color:var(--teal) }
+.step-heading:has(.step-menu[open]) { position:relative;z-index:3 }
+.step-heading .edit-instruction {
+  margin-left:auto;min-width:44px;width:auto;padding:4px 10px;gap:0;
+  font-size:14px;white-space:nowrap
+}
+.edit-instruction .ui-icon { margin-right:6px }
+.instruction-summary { display:none }
+@container step-heading (min-width:620px) {
+  .step-position { display:flex;align-items:center;background:white;gap:2px;flex:none;border-radius:10px;box-shadow:inset 0 0 0 1px #789099 }
+  .step-position h3 { font-size:14px;margin:0;letter-spacing:normal }
+  .step-position button,.step-position button:enabled { background:transparent;border-color:transparent;border-radius:10px }
+  .step-heading .edit-instruction { font-size:13px }
+  .instruction-summary {
+    display:block;flex:1 1 0%;min-width:0;padding:10px 4px 10px 12px;line-height:24px;
+    font-size:16px;font-weight:700;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;cursor:text
+  }
+  .instruction-summary:hover { color:var(--teal) }
+  .edit-instruction .ui-icon { margin-right:4px;width:16px }
+}
+@media (min-width:769px) and (max-width:1150px) {
+  .step-heading>#editWording .long-label { display:none }
+  .step-heading>#editWording .short-label { display:inline }
+}
+@container step-heading (width < 682px) {
+  .step-heading #editWording .long-label { display:none }
+  .step-heading #editWording .short-label { display:inline }
+  .step-heading #editWording { padding-inline:8px;gap:4px }
+}
+@container step-heading (width < 560px) {
+  .step-heading .edit-instruction,.step-heading #editWording { padding-inline:6px;font-size:13px }
+  .edit-instruction .edit-verb { display:none }
+  .step-heading h3 { font-size:13px;line-height:1.3;letter-spacing:normal;min-width:0;white-space:normal;word-break:keep-all;text-align:center }
+  .step-heading h3 span { font-size:14px;word-spacing:-.12em }
+}
+@media (max-width:768px) {
+  @container step-heading (min-width:282px) and (width < 560px) {
+    .edit-instruction .edit-verb { display:inline }
+  }
+}
+@container step-heading (min-width:360px) and (width < 620px) {
+  .step-heading h3 { margin-inline:4px }
+}
+@container step-heading (width < 620px) {
+  .edit-instruction .ui-icon { display:none }
+}
+/* Allow for a three-digit step number, a three-digit proposal count and
+   the image tools on small laptops. Keep the same command in the tab order. */
+@media (min-width:769px) and (max-width:1150px) {
+  @container step-heading (width < 620px) {
+    .step-heading .inline-tools .ui-icon { display:none }
+  }
+}
+@container step-heading (width < 420px) {
+  .step-heading>#editWording { flex-direction:column;gap:0;padding:2px 6px;font-size:13px }
+  .step-heading>#editWording .writing-candidates { padding:0 4px }
+}
+/* Reserve the space even before the resize observer moves the command.
+   A focused command stays focusable until the transfer to the menu. */
+@container step-heading (width < 360px) {
+  .step-heading>#editWording:not(:focus) { display:none }
+}
+.step-controls #editWording { width:100%;padding-inline:8px;justify-content:space-between }
+.step-heading .step-controls #editWording { font-size:13px }
+.step-heading .step-controls #editWording .long-label { display:inline }
+.step-heading .step-controls #editWording .short-label { display:none }
+@media (max-height:420px) {
+  .instruction-label textarea { min-height:72px;max-height:clamp(75px,calc(100dvh - 232px),156px);padding-block:7px }
+}
 #stepNavigation[inert] { background:var(--paper);color:var(--muted) }
 #stepNavigation[inert] button { cursor:default;pointer-events:none }
 @media (max-height:560px) {

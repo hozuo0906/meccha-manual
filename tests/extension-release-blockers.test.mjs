@@ -169,8 +169,9 @@ test("finish keeps a saved draft when opening the editor tab fails", async () =>
   assert.equal(editorOpenFailed.elements.get("#finish").hidden, true, "saved finish must leave the recording controls idle");
   assert.equal(editorOpenFailed.elements.get("#recentDraft").value, "saved-draft");
   assert.match(editorOpenFailed.elements.get("#status").textContent, /保存しましたが、編集画面を開けませんでした/);
-  assert.match(editorOpenFailed.elements.get("#status").textContent, /下書き一覧から開いてください/);
-  await editorOpenFailed.elements.get("#openDraft").listeners.click();
+  assert.match(editorOpenFailed.elements.get("#status").textContent, /もう一度開いてください/);
+  assert.equal(editorOpenFailed.elements.get("#openRecording").hidden, false);
+  await editorOpenFailed.elements.get("#openRecording").listeners.click();
   assert.equal(editorOpenFailed.finishCalls, 1);
   assert.equal(editorOpenFailed.tabCreateCalls, 2, "saved draft CTA should open the editor directly");
 
@@ -198,7 +199,8 @@ test("finish keeps a saved draft when opening the editor tab fails", async () =>
         if (restoreNeeded) {
           assert.match(outcome.elements.get("#status").textContent, /もう一度復元してください/);
         } else if (!tabOpened && listAvailable) {
-          assert.match(outcome.elements.get("#status").textContent, /下書き一覧から開いてください/);
+          assert.match(outcome.elements.get("#status").textContent, /もう一度開いてください/);
+          assert.equal(outcome.elements.get("#openRecording").hidden, false);
         } else if (!tabOpened) {
           assert.match(outcome.elements.get("#status").textContent, /編集画面と下書き一覧を表示できませんでした/);
           assert.doesNotMatch(outcome.elements.get("#status").textContent, /下書き一覧から開いてください/);
@@ -215,6 +217,23 @@ test("finish keeps a saved draft when opening the editor tab fails", async () =>
   await emptyDraftList.elements.get("#finish").listeners.click();
   assert.match(emptyDraftList.elements.get("#status").textContent, /もう一度この画面を開いて確認してください/);
   assert.doesNotMatch(emptyDraftList.elements.get("#status").textContent, /下書き一覧から開いてください/);
+
+  let requestedUrl;
+  const otherDraftOnly = await createPopup({
+    finishResponse: { value: { draftId: "saved-draft", restorePending: false } },
+    drafts: [{ id: "another", title: "別の下書き" }],
+    createTab: async ({ url }) => {
+      requestedUrl = url;
+      throw new Error("tabs unavailable");
+    }
+  });
+  await otherDraftOnly.elements.get("#finish").listeners.click();
+  assert.equal(requestedUrl, "chrome-extension://test/editor/editor.html#saved-draft");
+  assert.equal(otherDraftOnly.elements.get("#openRecording").hidden, true);
+  assert.equal(otherDraftOnly.elements.get("#jumpDrafts").hidden, false);
+  assert.match(otherDraftOnly.elements.get("#status").textContent, /この下書きが一覧にありません/);
+  await otherDraftOnly.elements.get("#openRecording").listeners.click();
+  assert.equal(otherDraftOnly.tabCreateCalls, 1, "an unrelated draft must never become the recording shortcut");
 });
 
 test("sidepanel closes only after the editor ready acknowledgement", async () => {

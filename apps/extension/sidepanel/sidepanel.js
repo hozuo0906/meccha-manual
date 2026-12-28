@@ -6,6 +6,8 @@ const mode = document.querySelector("#mode");
 const modeBadge = document.querySelector("#modeBadge");
 const recordingState = document.querySelector("#introTitle");
 const start = document.querySelector("#start");
+const openRecording = document.querySelector("#openRecording");
+const heading = document.querySelector(".intro h1");
 const finish = document.querySelector("#finish");
 const pause = document.querySelector("#pause");
 const resume = document.querySelector("#resume");
@@ -29,13 +31,23 @@ const emptyDraftHint = document.querySelector("#emptyDraftHint");
 const liveCurrentStep = document.querySelector("#liveCurrentStep");
 const liveCurrentStatus = document.querySelector("#liveCurrentStatus");
 const liveImageSummary = document.querySelector("#liveImageSummary");
+const liveImagePriority = document.querySelector("#liveImagePriority");
 const failedDisplayImages = new Set();
 const stepRenderKeys = new WeakMap();
 const liveLatest = document.querySelector("#liveLatest");
+const latestLabel = document.querySelector("#latestLabel");
 const liveProgress = document.querySelector("#liveProgress");
 const draftSection = document.querySelector("#draftSection");
 const drafts = document.querySelector("#drafts");
 const draftCount = document.querySelector("#draftCount");
+const jumpDrafts = document.querySelector("#jumpDrafts");
+const backToRecord = document.querySelector("#backToRecord");
+const draftFinder = document.querySelector("#draftFinder");
+const draftSearch = document.querySelector("#draftSearch");
+const clearSearch = document.querySelector("#clearSearch");
+const draftResult = document.querySelector("#draftResult");
+const draftOpenError = document.querySelector("#draftOpenError");
+const noDrafts = document.querySelector("#noDrafts");
 const emptyState = document.querySelector("#emptyState");
 const controls = document.querySelector(".controls");
 const SEMANTIC_LABELS = new Set(["ボタン", "リンク", "メニュー", "入力欄", "選択欄", "ファイル選択", "保護された入力欄", "操作対象"]);
@@ -108,8 +120,10 @@ function setText(element, text) {
   if (element.textContent !== text) element.textContent = text;
 }
 
-function showStatus(text, tone = "info") {
+function showStatus(text, tone = "info", saved = false) {
   status.setAttribute?.("data-tone", tone);
+  status.setAttribute?.("data-saved", String(saved));
+  if (saved) setText(recordingState, "下書き保存済み");
   setText(status, text);
 }
 
@@ -178,19 +192,38 @@ function imageSummaryFor(events, imageEntries, imageRefs) {
     else if (["unavailable", "failed"].includes(state)) counts.missing += 1;
     else counts.pending += 1;
   }
-  return [
-    `画像あり ${counts.ready + counts.protected}/${events.length}`,
-    counts.pending ? `準備中 ${counts.pending}` : null,
-    counts.missing ? `取得できず ${counts.missing}` : null,
-    counts.protected ? `要確認 ${counts.protected}` : null,
-    counts.none ? `説明のみ ${counts.none}` : null,
-    counts.displayFailed ? `表示できず ${counts.displayFailed}` : null,
-    counts.readFailed ? `読み込めず ${counts.readFailed}` : null
-  ].filter(Boolean).join("・");
+  const saved = `画像あり ${counts.ready + counts.protected}/${events.length}`;
+  const pending = counts.pending && `準備中 ${counts.pending}`;
+  const missing = counts.missing && `取得できず ${counts.missing}`;
+  const review = counts.protected && `要確認 ${counts.protected}`;
+  const none = counts.none && `説明のみ ${counts.none}`;
+  const displayFailed = counts.displayFailed && `表示できず ${counts.displayFailed}`;
+  const readFailed = counts.readFailed && `読み込めず ${counts.readFailed}`;
+  return {
+    full: [saved, pending, missing, review, none, displayFailed, readFailed].filter(Boolean).join("・"),
+    priority: [missing, readFailed, displayFailed, review, pending, none, saved].filter(Boolean)
+  };
 }
 
 function updateLiveLatestVisibility() {
-  liveLatest.hidden = followLiveTail || !liveSteps.children.length;
+  const total = liveSteps.children.length;
+  if (followLiveTail || !total) {
+    if (readingSince === null && liveLatest.hidden) return;
+    readingSince = null;
+    liveLatest.hidden = true;
+    liveProgress.setAttribute("aria-live", "polite");
+    return;
+  }
+  // Incoming operations must not interrupt a person re-reading an earlier
+  // step. Only the explicit jump reports how many steps have arrived.
+  if (readingSince === null) liveProgress.setAttribute("aria-live", "off");
+  readingSince = Math.min(readingSince ?? total, total);
+  const count = total - readingSince;
+  const label = count > 0 ? "新着 " + count + "件" : "最新へ";
+  if (!liveLatest.hidden && latestLabel.textContent === label) return;
+  setText(latestLabel, label);
+  liveLatest.setAttribute("aria-label", latestLabel.textContent + "　最新の手順を見る");
+  liveLatest.hidden = false;
 }
 
 function usesLiveScroller() {
@@ -227,6 +260,7 @@ function isLiveTailVisible() {
 }
 
 function captureLiveScrollAnchor() {
+  if (usesLiveScroller() && liveSection.scrollTop < 1) return null;
   const viewport = usesLiveScroller() ? liveSection.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
   const anchor = [...liveSteps.children].find((item) => {
     const rect = item.getBoundingClientRect();
@@ -350,7 +384,15 @@ function renderLiveSteps(events = [], imageEntries = [], imageRefs = []) {
   const scrollAnchor = followLiveTail ? null : captureLiveScrollAnchor();
   const previousCount = liveSteps.children.length;
   setText(liveCount, String(events.length));
-  setText(liveImageSummary, events.length ? imageSummaryFor(events, imageEntries, imageRefs) : "");
+  const summary = events.length ? imageSummaryFor(events, imageEntries, imageRefs) : { full: "", priority: [] };
+  if (liveImageSummary.textContent !== summary.full) {
+    liveImageSummary.textContent = liveImagePriority.title = summary.full;
+    liveImagePriority.replaceChildren(...summary.priority.map(label => {
+      const item = document.createElement("span");
+      item.textContent = label;
+      return item;
+    }));
+  }
   liveImageSummary.hidden = events.length === 0;
   const images = new Map(imageEntries.map((entry) => [entry.eventId, entry]));
   // Keep unchanged screenshots and keyboard focus in place as the queue advances.
@@ -483,52 +525,190 @@ const draftTime = new Intl.DateTimeFormat("ja-JP", {
   year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23"
 });
 
-function renderDrafts(items = []) {
-  const focusedDraftId = document.activeElement?.dataset?.draftId || "";
-  drafts.replaceChildren();
-  draftCount.textContent = String(items.length);
-  draftSection.hidden = items.length === 0;
-  for (const draft of items) {
-    const card = document.createElement("article");
-    card.className = "draft-card";
-    const icon = document.createElement("span");
-    icon.className = "draft-icon";
-    icon.setAttribute("aria-hidden", "true");
-    const content = document.createElement("div");
-    const title = document.createElement("h3");
-    title.textContent = draft.title || "無題の手順書";
-    const detail = document.createElement("p");
-    const updatedAt = Date.parse(draft.updatedAt);
-    detail.textContent = `${draft.stepCount}手順` + (Number.isFinite(updatedAt) ? ` · ${draftTime.format(updatedAt)}` : "");
-    const open = document.createElement("button");
-    open.type = "button";
-    open.dataset.draftId = draft.id;
-    open.textContent = "開く";
-    open.setAttribute("aria-label", `「${title.textContent}」を開く`);
-    open.addEventListener("click", () => withError(() => reopenDraft(draft.id),
-      "編集画面を開けませんでした。手順書はこの端末に残っています。もう一度開いてください。", open, "開く…"));
-    content.append(title, detail);
-    card.append(icon, content, open);
-    drafts.append(card);
+// The search is local to this panel. During IME composition, polling must
+// continue to use the committed query, not the unfinished text in the field.
+let draftQuery = "";
+function filterDrafts() {
+  const terms = draftQuery.trim().split(/\s+/u).filter(Boolean);
+  let matches = 0;
+  for (const [i, card] of [...drafts.children].entries()) {
+    const item = localDrafts[i];
+    const name = (item.title || "無題の手順書").normalize("NFKC").toLowerCase();
+    card.hidden = !terms.every(term => /^\d+手順$/.test(term)
+      ? term === item.stepCount + "手順" : name.includes(term));
+    if (!card.hidden) matches++;
   }
-  if (focusedDraftId) {
-    const focused = [...drafts.querySelectorAll("button[data-draft-id]")]
-      .find((button) => button.dataset.draftId === focusedDraftId);
-    focused?.focus();
+  const total = localDrafts.length;
+  const filtered = terms.length > 0;
+  setText(draftCount, filtered ? matches + " / " + total : String(total));
+  setText(draftResult, filtered ? "検索結果 " + matches + "件" : "下書き " + total + "件");
+  noDrafts.hidden = !filtered || matches > 0;
+  clearSearch.hidden = !draftQuery;
+}
+
+function searchDrafts(value) {
+  clearDraftError();
+  draftQuery = value.normalize("NFKC").toLowerCase();
+  filterDrafts();
+  // This list can span many screens. Filtering from the bottom should show
+  // the first match while leaving the keyboard and caret in the search field.
+  if (Math.abs(draftSection.getBoundingClientRect().top) > 1) draftSection.scrollIntoView({ block: "start" });
+}
+
+jumpDrafts.addEventListener("click", () => {
+  draftSection.scrollIntoView({ block: "start" });
+  const target = draftFinder.hidden ? drafts.querySelector("button") : draftSearch;
+  target?.focus({ preventScroll: true });
+});
+backToRecord.addEventListener("click", () => {
+  // On an editor failure the draft list is promoted above the start form.
+  if (draftSection.dataset.recovery === "true") mode.scrollIntoView({ block: "center" });
+  else window.scrollTo({ top: 0 });
+  mode.focus({ preventScroll: true });
+});
+draftSearch.addEventListener("input", event => {
+  if (!event.isComposing) searchDrafts(draftSearch.value);
+});
+draftSearch.addEventListener("compositionend", () => searchDrafts(draftSearch.value));
+draftSearch.addEventListener("keydown", event => {
+  if (event.isComposing || event.keyCode === 229) return;
+  if (event.key === "Escape" && draftSearch.value) {
+    event.preventDefault();
+    clearSearch.click();
+  } else if (event.key === "ArrowDown" || event.key === "Enter") {
+    event.preventDefault();
+    drafts.querySelector("article:not([hidden]) button")?.focus();
+  }
+});
+clearSearch.addEventListener("click", () => {
+  draftSearch.value = "";
+  draftSearch.focus({ preventScroll: true });
+  searchDrafts("");
+});
+
+// A list choice is independent of the just-finished recording. Keep its
+// feedback and retry on the same keyed card even when polling reorders it.
+let failedDraftButton = null;
+function clearDraftError() {
+  failedDraftButton?.removeAttribute("aria-describedby");
+  failedDraftButton = null;
+  draftOpenError.hidden = true;
+}
+
+function showDraftError(button, message) {
+  clearDraftError();
+  if (button.getClientRects().length) {
+    failedDraftButton = button;
+    button.parentElement.append(draftOpenError);
+    button.setAttribute("aria-describedby", "draftOpenError");
+    draftOpenError.textContent = message;
+  } else {
+    draftSection.before(draftOpenError);
+    draftOpenError.textContent = button.isConnected ? "選んだ下書きが検索結果にありません。検索し直してください。"
+      : "選んだ下書きが一覧にありません。" + (draftSection.hidden ? "" : "別の下書きを選んでください。");
+  }
+  draftOpenError.hidden = false;
+}
+
+// Holding Enter must not activate the newly focused shortcut or reopen a tab.
+for (const control of [finish, openRecording, drafts]) {
+  control.addEventListener("keydown", event => {
+    if (event.key === "Enter" && event.repeat && !event.isComposing) event.preventDefault();
+  });
+}
+
+// Only track the active retry. Keep the button and the explanation together
+// below the search bar, which can wrap or become sticky after a resize.
+function keepDraftRetryVisible() {
+  if (draftOpenError.hidden) return;
+  if (document.activeElement === draftOpenError) draftOpenError.scrollIntoView({ block: "nearest" });
+  if (!failedDraftButton || document.activeElement !== failedDraftButton) return;
+  const toolbar = draftSection.querySelector(".draft-toolbar");
+  const inset = getComputedStyle(toolbar).position === "sticky" ? toolbar.offsetHeight : 0;
+  const top = failedDraftButton.getBoundingClientRect().top;
+  const bottom = draftOpenError.getBoundingClientRect().bottom;
+  if (top < inset + 8 || bottom > window.innerHeight - 8) {
+    window.scrollBy({ top: Math.min(top - inset - 8, (top + bottom - inset - window.innerHeight) / 2) });
+  }
+}
+window.addEventListener("resize", keepDraftRetryVisible);
+
+function createDraftCard(id) {
+  const card = document.createElement("article");
+  card.className = "draft-card";
+  card.dataset.draftId = id;
+  const icon = document.createElement("span");
+  icon.className = "draft-icon";
+  icon.setAttribute("aria-hidden", "true");
+  const content = document.createElement("div");
+  content.append(document.createElement("h3"), document.createElement("p"));
+  const open = document.createElement("button");
+  open.type = "button";
+  open.dataset.draftId = id;
+  open.textContent = "開く";
+  open.addEventListener("click", () => withError(() => reopenDraft(id),
+    "開けませんでした。下書きはこの端末に残っています。もう一度「開く」を押してください。", open, "開く…"));
+  card.append(icon, content, open);
+  return card;
+}
+
+function renderDrafts(items = []) {
+  const previous = new Map([...drafts.children].map(card => [card.dataset.draftId, card]));
+  // While a button is busy it may still be active in Chromium. Let withError
+  // finish the retry, never move Enter to the next draft if this one disappears.
+  const active = document.activeElement;
+  const focused = active?.dataset?.draftId && !active.disabled ? active : null;
+  const toolbarBottom = Math.max(0, draftFinder.getBoundingClientRect().bottom);
+  const anchor = focused || (window.scrollY > 0 ? [...previous.values()].find(card => {
+    const bounds = card.getBoundingClientRect();
+    return !card.hidden && bounds.bottom > toolbarBottom && bounds.top < window.innerHeight;
+  }) : null);
+  const top = anchor?.getBoundingClientRect().top;
+  draftSection.hidden = jumpDrafts.hidden = !items.length;
+  setText(document.querySelector("#jumpCount"), String(items.length));
+  // Keep the first one to three recent drafts one click away.
+  draftFinder.hidden = backToRecord.hidden = items.length < 4 && !draftQuery && document.activeElement !== draftSearch;
+  for (const [index, draft] of items.entries()) {
+    const card = previous.get(draft.id) || createDraftCard(draft.id);
+    previous.delete(draft.id);
+    const [, content, open] = card.children;
+    const [title, detail] = content.children;
+    const updatedAt = Date.parse(draft.updatedAt);
+    setText(title, draft.title || "無題の手順書");
+    setText(detail, draft.stepCount + "手順" + (Number.isFinite(updatedAt) ? " · " + draftTime.format(updatedAt) : ""));
+    open.setAttribute("aria-label", `「${title.textContent}」を開く（${detail.textContent}）`);
+    if (!drafts.children[index]) drafts.append(card);
+    else if (drafts.children[index] !== card) drafts.insertBefore(card, drafts.children[index]);
+  }
+  for (const removed of previous.values()) removed.remove();
+  filterDrafts();
+  if (failedDraftButton && !failedDraftButton.getClientRects().length) {
+    const retryFocused = focused === failedDraftButton;
+    showDraftError(failedDraftButton);
+    if (retryFocused) return draftOpenError.focus();
+  }
+  // Another editor can reorder or rename a draft between polls. Keep the
+  // focused button or the row being read at its existing screen position.
+  if (anchor?.getClientRects().length) {
+    focused?.focus({ preventScroll: true });
+    window.scrollBy({ top: anchor.getBoundingClientRect().top - top });
+  } else if (focused) {
+    (draftSection.hidden ? mode : draftFinder.hidden ? drafts.querySelector("button") : draftSearch)?.focus();
   }
 }
 
 function syncDraftRecoveryPlacement(recovery = false) {
   const promote = recovery && !draftSection.hidden;
   draftSection.setAttribute?.("data-recovery", String(promote));
-  if (promote && draftSection.previousElementSibling !== status) status.insertAdjacentElement?.("afterend", draftSection);
-  else if (!promote && draftSection.previousElementSibling === status) emptyState.insertAdjacentElement?.("beforebegin", draftSection);
+  if (promote && draftSection.previousElementSibling !== openRecording) openRecording.insertAdjacentElement?.("afterend", draftSection);
+  else if (!promote && draftSection.previousElementSibling === openRecording) emptyState.insertAdjacentElement?.("beforebegin", draftSection);
 }
 
 function showCaptureGuidance(state, waitingForRestore, active) {
   // Polling must not collapse the pending status or blur a user reading it.
   if (operationInFlight && !statusOverride && !draftListUnavailable && !liveImagesUnavailable) return;
   if (statusOverride) return showStatus(statusOverride, "error");
+  if (waitingForRestore && finishedRecording) return showStatus("記録は保存済みです。画面をもう一度復元してから続けてください。", "warning");
   if (waitingForRestore) return showStatus(state.finishFailed
     ? "記録の終了結果を確認できません。画面を元に戻してから、もう一度終了してください。"
     : "画面を元に戻せません。対象タブを確認して、もう一度復元してください。", "warning");
@@ -546,7 +726,9 @@ function showCaptureGuidance(state, waitingForRestore, active) {
     : "保存済みの手順書一覧を読み込めませんでした。端末の下書きは変更していません。自動で再確認します。", "warning");
   if (state.phase === "paused") return showStatus(outsideRecordingTab(state)
     ? "戻ってから「再開」を押してください。" : "記録を始めたタブで「再開」を押してください。");
-  if (!active && status.getAttribute?.("data-tone") === "success") return;
+  if (!active && finishedRecording) return showStatus(finishedRecording.message, finishedRecording.tone, true);
+  // A partial recording needs attention even after the next status poll.
+  if (!active && (status.getAttribute?.("data-tone") === "success" || status.getAttribute?.("data-saved") === "true")) return;
   showStatus(active ? "画像は未加工です。編集時に個人情報が写っていないか確認してください。" : "");
 }
 
@@ -558,6 +740,10 @@ function renderStatus(state = {}, imageEntries = []) {
   captureStateAvailable = true;
   const waitingForRestore = Boolean(state.restorePending || state.phase === "starting" || state.phase === "restore_pending");
   const statePhase = waitingForRestore ? "restore_pending" : state.phase || "idle";
+  if (statePhase !== "idle" && (!waitingForRestore || state.sessionId !== finishedRecording?.id)) {
+    if (finishedRecording) statusOverride = "";
+    finishedRecording = null;
+  }
   const startFailed = Object.values(START_FAILURES).includes(statusOverride);
   if (startFailed && statePhase !== "idle") statusOverride = "";
   const phase = statePhase === "idle" && statusOverride
@@ -565,14 +751,14 @@ function renderStatus(state = {}, imageEntries = []) {
       : statusOverride.includes("編集画面") ? "editor_failed" : "action_failed"
     : statePhase;
   const starting = phase === "idle" && start.getAttribute?.("aria-busy") === "true";
-  setText(recordingState, starting ? "開始中" : ({
+  const saved = phase === "idle" && Boolean(finishedRecording);
+  setText(recordingState, starting ? "開始中" : saved ? "下書き保存済み" : ({
     start_failed: "開始できません", editor_failed: "編集待ち", action_failed: "要確認",
     recording: outside ? (state.targetUnavailable ? "記録先が不明です" : "別タブを記録中") : "操作を記録中",
     paused: "一時停止中", finish_failed: "終了を再試行",
     reinjection_failed: "再開が必要です", cancel_failed: "取消を再試行", restore_pending: "復元が必要です"
   })[phase] || "準備完了");
   recordingState.setAttribute?.("data-phase", starting ? "starting" : phase);
-  syncDraftRecoveryPlacement(phase === "editor_failed");
   setText(liveTitle, state.phase === "recording" && !state.targetUnavailable ? "記録中の手順" : "ここまでの手順");
   setText(liveProgressLabel, state.phase === "recording" ? "現在の手順" : "最後に記録した手順");
   if (!operationInFlight) {
@@ -580,6 +766,7 @@ function renderStatus(state = {}, imageEntries = []) {
     cancel.setAttribute?.("aria-haspopup", state.phase === "cancel_failed" ? "false" : "dialog");
   }
   if ((state.sessionId ?? null) !== liveSessionId) {
+    clearDraftError();
     if (discardDialog.open) discardDialog.close("keep");
     coverSessionId = null;
     liveSessionId = state.sessionId ?? null;
@@ -588,6 +775,11 @@ function renderStatus(state = {}, imageEntries = []) {
     failedDisplayImages.clear();
     liveSteps.replaceChildren();
     lastLiveKey = "";
+    // A previous filter must never hide a newly recorded draft on recovery.
+    if (state.sessionId && draftQuery) {
+      draftQuery = draftSearch.value = "";
+      filterDrafts();
+    }
   }
   const active = ["recording", "paused", "finish_failed", "reinjection_failed", "cancel_failed"].includes(state.phase);
   if (state.mode) {
@@ -608,7 +800,8 @@ function renderStatus(state = {}, imageEntries = []) {
   cancel.hidden = !active && !waitingForRestore;
   restore.hidden = !waitingForRestore;
   syncControlAvailability();
-  emptyState.hidden = active || waitingForRestore || Boolean(state.hasDrafts) || draftListUnavailable;
+  syncDraftRecoveryPlacement(phase === "editor_failed" && openRecording.hidden);
+  emptyState.hidden = active || waitingForRestore || Boolean(state.hasDrafts) || draftListUnavailable || Boolean(finishedRecording);
   const liveKey = JSON.stringify({
     readUnavailable: liveImagesUnavailable,
     events: state.events || [],
@@ -652,11 +845,9 @@ function finishFailureMessage(state, statusAvailable, draftsState) {
 }
 
 function savedDraftOpenMessage(draftsState) {
-  return draftsState?.available && draftsState.count > 0
-    ? "記録は保存しましたが、編集画面を開けませんでした。下書き一覧から開いてください。"
-    : draftsState?.available
-      ? "記録は保存しましたが、編集画面を開けませんでした。もう一度この画面を開いて確認してください。"
-      : "記録は保存しましたが、編集画面と下書き一覧を表示できませんでした。もう一度この画面を開いて確認してください。";
+  if (!draftsState.available) return "記録は保存しましたが、編集画面と下書き一覧を表示できませんでした。下のボタンでも開けない場合は、もう一度この画面を開いて確認してください。";
+  if (openRecording.hidden) return "記録は保存しましたが、編集画面を開けませんでした。この下書きが一覧にありません。もう一度この画面を開いて確認してください。";
+  return "記録は保存しましたが、編集画面を開けませんでした。もう一度開いてください。";
 }
 
 let refreshInFlight = null;
@@ -814,6 +1005,13 @@ function syncControlAvailability() {
   for (const button of [start, pause, finish, resume, cancel, restore]) button.disabled = operationInFlight || !captureStateAvailable;
   start.disabled = operationInFlight || active || unavailable || !captureStateAvailable;
   mode.disabled = start.disabled;
+  // Only the finish reply identifies this recording. Sorting, filtering or
+  // reopening the panel must never turn an unrelated latest draft into it.
+  openRecording.hidden = !finishedRecording || active || unavailable ||
+    (!draftListUnavailable && !localDrafts.some(item => item.id === finishedRecording.id));
+  openRecording.disabled = operationInFlight;
+  setText(heading, openRecording.hidden || recordingState.getAttribute?.("data-phase") === "start_failed" ? "操作を記録" : "記録完了");
+  if (!operationInFlight) setText(start, openRecording.hidden ? "記録を開始" : "新しい記録を開始");
   const outside = outsideRecordingTab(currentCaptureState);
   const missing = currentCaptureState.targetUnavailable;
   targetNotice.hidden = !captureStateAvailable || !outside;
@@ -830,6 +1028,8 @@ function syncControlAvailability() {
 
 async function withError(action, fallback, button, pendingLabel) {
   if (operationInFlight) return;
+  clearDraftError();
+  const fromList = Boolean(button?.dataset?.draftId);
   operationInFlight = true;
   const actionSessionId = liveSessionId;
   const switchingWindow = button === returnToTab && currentCaptureState.targetInOtherWindow;
@@ -841,19 +1041,27 @@ async function withError(action, fallback, button, pendingLabel) {
     button.setAttribute?.("aria-busy", "true");
   }
   syncControlAvailability();
-  statusOverride = "";
-  showStatus(pendingLabel);
+  if (!fromList) {
+    statusOverride = "";
+    showStatus(pendingLabel);
+  }
   try { await action(); }
   catch (error) {
     if (!error?.captureStatusUnavailable) {
       // The worker may have saved the new phase before its reply was lost.
       // Show recovered controls and guidance, never an error for a completed action.
-      await refresh(true).catch(() => undefined);
+      const refreshed = await refresh(true).then(() => true, () => false);
       const phase = currentCaptureState.phase;
+      if (fromList) {
+        if (liveSection.hidden) showDraftError(button, refreshed && !draftListUnavailable ? fallback
+          : "編集画面を開けませんでした。この下書きをもう一度開いてください。");
+        return;
+      }
       const recovered = button === start && startSection.hidden
         || button === pause && phase === "paused"
         || button === resume && (phase === "recording" || outsideRecordingTab(currentCaptureState))
         || button === returnToTab && (returnToTab.hidden || liveSessionId !== actionSessionId)
+        || button === openRecording && !finishedRecording
         || button === cancel && phase === "cancel_failed";
       if (captureStateAvailable && !recovered) {
         if (button === start && error?.message === "RESPONSIVE_VIEWPORT_UNAVAILABLE") statusOverride = START_FAILURES.resize;
@@ -869,17 +1077,31 @@ async function withError(action, fallback, button, pendingLabel) {
       button.removeAttribute?.("aria-busy");
     }
     syncControlAvailability();
-    if (captureStateAvailable && (status.textContent === pendingLabel || statusOverride)) renderStatus(currentCaptureState, liveImages);
+    if (!fromList && captureStateAvailable && (status.textContent === pendingLabel || statusOverride)) renderStatus(currentCaptureState, liveImages);
     const focusUnclaimed = !document.activeElement || document.activeElement === document.body || document.activeElement === button;
-    if (hadFocus && focusUnclaimed && button?.dataset?.draftId && statusOverride) {
+    if (hadFocus && focusUnclaimed && fromList) {
+      if (!liveSection.hidden) liveSection.focus();
+      else if (button.getClientRects().length) {
+        button.focus({ preventScroll: true });
+        keepDraftRetryVisible();
+      } else if (!draftOpenError.hidden) draftOpenError.focus();
+    } else if (hadFocus && focusUnclaimed && button === openRecording && statusOverride) {
       status.focus?.();
     } else if (hadFocus && focusUnclaimed && (!switchingWindow || statusOverride)) {
       const target = !button.hidden && !button.disabled && button.getClientRects?.().length
-        ? button : [returnToTab, pause, resume, restore, start, finish].find((candidate) => !candidate.hidden && !candidate.disabled && candidate.getClientRects?.().length);
-      target?.focus({ preventScroll: true });
+        ? button : [returnToTab, pause, resume, restore, openRecording, start, finish].find((candidate) => !candidate.hidden && !candidate.disabled && candidate.getClientRects?.().length);
+      target?.focus({ preventScroll: target !== openRecording });
     }
   }
 }
+
+openRecording.addEventListener("click", () => {
+  if (!finishedRecording || openRecording.hidden) return;
+  const { id } = finishedRecording;
+  return withError(() => reopenDraft(id),
+    "編集画面を開けませんでした。下書きは端末に保存済みです。もう一度開いてください。",
+    openRecording, "下書きを開いています…");
+});
 
 start.addEventListener("click", () => withError(async () => {
   setText(recordingState, "開始中");
@@ -897,6 +1119,7 @@ finish.addEventListener("click", async () => {
   operationInFlight = true;
   const originalLabel = finish.textContent;
   const hadFocus = document.activeElement === finish;
+  const sessionId = liveSessionId;
   statusOverride = "";
   finish.textContent = "保存中…";
   finish.setAttribute?.("aria-busy", "true");
@@ -905,10 +1128,10 @@ finish.addEventListener("click", async () => {
   try {
     const result = await send({
       type: "capture:finish",
-      sessionId: liveSessionId ?? undefined,
+      sessionId: sessionId ?? undefined,
       ...(coverSessionId && coverSessionId === eligibleCoverSession() ? { coverSessionId } : {})
     });
-    if (!result?.draftId) {
+    if (typeof result?.draftId !== "string" || !result.draftId.trim()) {
       await showFinishFailureOutcome();
       return;
     }
@@ -929,6 +1152,15 @@ finish.addEventListener("click", async () => {
     const draftsState = refreshError
       ? await refreshDraftsOnly()
       : { available: !draftListUnavailable, count: localDrafts.length };
+    // Another window may have started a recording while the editor loaded.
+    if (!refreshError && liveSessionId && liveSessionId !== sessionId && liveSessionId !== result.draftId) return;
+    let message = result.missingImageCount
+      ? `${result.imageCount || 0}件の画像を保存しました。${result.missingImageCount}件は画像を記録できませんでした。`
+      : result.imageCount ? "画像付きの手順を保存しました。" : "下書きを端末に保存しました。";
+    if (result.reviewImageCount) message += `編集画面で${result.reviewImageCount}件の画像を確認してください。`;
+    else if (!editorOpenError && !sidePanelClosed) message += "編集画面を開きました。";
+    if (refreshError) message += "下書き一覧の更新は次回表示時に確認してください。";
+    finishedRecording = { id: result.draftId, message, tone: result.missingImageCount || refreshError ? "warning" : "success" };
     renderStatus({
       phase: result.restorePending ? "restore_pending" : null,
       restorePending: Boolean(result.restorePending),
@@ -939,23 +1171,16 @@ finish.addEventListener("click", async () => {
     }, []);
     statusOverride = "";
     if (result.restorePending) {
-      statusOverride = "記録は保存済みです。画面をもう一度復元してから続けてください。";
       restore.hidden = false;
-      showStatus(statusOverride, "warning");
+      showStatus("記録は保存済みです。画面をもう一度復元してから続けてください。", "warning");
     } else if (editorOpenError) {
       statusOverride = savedDraftOpenMessage(draftsState);
       recordingState.textContent = "編集待ち";
       recordingState.setAttribute?.("data-phase", "editor_failed");
       showStatus(statusOverride, "error");
-      syncDraftRecoveryPlacement(true);
+      syncDraftRecoveryPlacement(openRecording.hidden);
     } else {
-      let message = result.missingImageCount
-        ? `記録できました。${result.imageCount || 0}件の画像を保存しました。${result.missingImageCount}件は画像を記録できませんでした。`
-        : result.imageCount ? "記録できました。画像付きの手順を保存しました。" : "手順書の下書きを端末に保存しました。";
-      if (result.reviewImageCount) message += `編集画面で${result.reviewImageCount}件の画像を確認してください。`;
-      if (refreshError) message += "下書き一覧の更新は次回表示時に確認してください。";
-      if (!sidePanelClosed) message += "記録パネルを自動で閉じられませんでした。手動で閉じてください。";
-      showStatus(message, result.missingImageCount || refreshError ? "warning" : "success");
+      showStatus(message, finishedRecording.tone, true);
     }
   } catch {
     await showFinishFailureOutcome();
@@ -968,9 +1193,10 @@ finish.addEventListener("click", async () => {
     syncControlAvailability();
     const focusUnclaimed = !document.activeElement || document.activeElement === document.body || document.activeElement === finish;
     if (hadFocus && focusUnclaimed) {
-      if (!finish.hidden && !finish.disabled) finish.focus({ preventScroll: true });
+      if (liveSessionId && liveSessionId !== sessionId && !liveSection.hidden) liveSection.focus({ preventScroll: true });
+      else if (!finish.hidden && !finish.disabled) finish.focus({ preventScroll: true });
       else if (statusOverride.includes("編集画面を開けません")) status.focus?.();
-      else [restore, start, resume, pause].find((target) => !target.hidden && !target.disabled && target.getClientRects?.().length)?.focus({ preventScroll: true });
+      else [restore, openRecording, jumpDrafts, start, resume, pause].find((target) => !target.hidden && !target.disabled && target.getClientRects?.().length)?.focus();
     }
   }
 });
@@ -1041,6 +1267,7 @@ restore.addEventListener("click", () => withError(async () => {
 }, "画面を復元できませんでした。復元情報は残っています。", restore, "画面を復元しています…"));
 
 let finishInFlight = false;
+let finishedRecording = null;
 let operationInFlight = false;
 let currentCaptureState = {};
 let captureStateAvailable = false;
@@ -1058,6 +1285,7 @@ let liveSessionId = null;
 let panelWindowId;
 let coverSessionId = null;
 let followLiveTail = true;
+let readingSince = null;
 let programmaticFollowPending = false;
 
 function updateLiveTailPosition() {

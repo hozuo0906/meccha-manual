@@ -2,6 +2,16 @@
 
 Status: Accepted
 
+## 2026-12-27 限定配布版 0.2.1 と Web の一覧・検索・練習（DEC-124）
+
+| 要求／判断 | 実装・契約 | 検証 |
+|---|---|---|
+| FR-007、011、022、NFR-003～005、007 | [記録・下書き検索](../05-api/extension-recording-and-review.md)、開始前の流れ、表示モードの縦横と文字拡大、状態の動き、履歴の位置保持・新着と画像欠落の表示、記録終了時の ID 照合、長い下書き名と画面回転時の再試行、行の消失と検索へのフォーカス移動、Enter 長押しの抑止 | extension-sidepanel-browser、extension-recording-quality-browser、extension-sidepanel、extension-release-blockers |
+| FR-004、005、009、022、NFR-004、006、007、ADR-0040 | [手順検索と目次](../02-ux/experience-principles.md)、入力中の行保持、画像保存後の再編集と移動、画像処理中に別の編集をした場合の取り消し・失敗からの復帰、画像確認の二重入力対策、操作文への移動・選択範囲の維持・戻り先、記録文の候補数と反映対象、入力中の変更案と件数通知、表示名と読み上げ名、画像の適用・中止前後の保存と更新、画面幅を変更した後の画像編集の戻り先、200手順、動き軽減 | extension-editor-browser、extension-cloud-claim、extension-office-wiring |
+| FR-001、004、005、012～014、024、NFR-001、007 | [Web 一覧・手順・出力](../05-api/api-contracts.md)、更新日時と表示中の識別、取得済み範囲の絞り込み、空の一覧、黒塗り後の PNG の直接検査、狭い画面での出力、保存後の PDF 復帰と競合案内、説明と共有の入力名 | cloud-manual-sharing-ui、cloud-manual-uiux-browser、cloud-manual-tools-browser、sample-manual-import-browser、manual-sample-browser、cloud-office-export-browser |
+| FR-002～005、012、014、024、NFR-007、DEC-121 | [保存結果の再確認](../05-api/guest-onboarding-and-claim-api.md)。再試行直後の表示と連打抑止、401 からの復帰、403・404 の区別、結果が未確定のときの送信抑止 | onboarding-share-browser、onboarding-ui-browser |
+| FR-004、013、016、NFR-004、006、007、DEC-122、123 | [操作箇所の拡大と残りの練習](../09-delivery/business-editing-2026-12-27.md)、横長の枠の拡大位置と進捗の分離、目印の移動と動き軽減、中断・終了の区別、練習と再開の操作領域、画面回転、最後の手順の未操作、画像エラー時の移動と再読込、権限喪失時の表示解除 | extension-reader-ux-browser、extension-editor-browser、share-viewer-browser |
+
 ## 2026-12-27 限定配布版 0.2.0 の記録・確認・閲覧（DEC-119～121）
 
 | 要求／判断 | 実装・契約 | 検証 |

@@ -539,13 +539,13 @@ async function withSyntheticPanel(run) {
     // replies, concurrent sessions and a delayed editor-ready handshake.
     await page.route("**/*", (route) => {
       const { pathname } = new URL(route.request().url());
-      if (!/^\/(sidepanel|assets|capture|storage)\/[\w.-]+\.(js|html|css|png)$/.test(pathname)) return route.abort();
+      if (!/^\/(sidepanel|popup|assets|capture|storage)\/[\w.-]+\.(js|html|css|png)$/.test(pathname)) return route.abort();
       return route.fulfill({ path: join(extensionRoot, pathname) });
     });
     await page.addInitScript(() => {
       const listeners = new Set();
       const fixture = window.panelFixture = {
-        state: { phase: "recording", events: [], sessionId: "one", coverSessionId: "first" },
+        state: location.pathname.includes("/popup/") ? { phase: null } : { phase: "recording", events: [], sessionId: "one", coverSessionId: "first" },
         finishes: [], returns: [], closeCalls: 0, requests: 0, failOpen: true
       };
       window.chrome = {
@@ -568,6 +568,10 @@ async function withSyntheticPanel(run) {
             }
             if (message.type === "capture:finish") {
               fixture.finishes.push(message);
+              if (fixture.saved) {
+                fixture.state = { phase: null };
+                return { ok: true, value: fixture.saved };
+              }
               fixture.state.phase = "finish_failed";
               return { ok: false };
             }
@@ -590,6 +594,186 @@ async function withSyntheticPanel(run) {
     await browser.close();
   }
 }
+
+test("long local draft lists keep the committed Japanese search and the focused draft across updates", { timeout: 35_000 }, async () => {
+  await withSyntheticPanel(async (page) => {
+    await page.setViewportSize({ width: 280, height: 420 });
+    await page.evaluate(async () => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      for (let i = 0; i < 28; i++) {
+        await draftStore.put({
+          id: "draft-" + i, title: i < 2 ? "TSM 予約を確定する" : "月次集計の確認 " + i,
+          steps: Array(i ? 18 : 8).fill({}), updatedAt: new Date(Date.UTC(2026, 11, 27, 8, 30 - i)).toISOString(),
+          screenshots: [{ id: "hidden", dataUrl: "data:image/png;base64,UNREVIEWED" }]
+        });
+      }
+      panelFixture.state = { phase: null };
+    });
+    const search = page.locator("#draftSearch");
+    assert.ok((await search.getAttribute("aria-label")).includes(await search.getAttribute("placeholder")));
+    const shown = page.locator("#drafts article:not([hidden])");
+    await page.locator("#jumpDrafts").click();
+    assert.equal(await page.locator("#draftSearch:focus").count(), 1);
+    assert.equal(await shown.count(), 28);
+    assert.equal(await page.locator("#draftSection img").count(), 0);
+    assert.doesNotMatch(await page.locator("#draftSection").innerHTML(), /UNREVIEWED/);
+    await search.fill("ｔｓｍ　８手順");
+    assert.equal(await shown.count(), 1, "8手順 must not match 18手順");
+    assert.match(await shown.innerText(), /8手順/);
+    await search.evaluate(node => {
+      node.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+      node.value = "月次";
+      node.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true }));
+      node.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, isComposing: true }));
+    });
+    await page.evaluate(async () => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      const draft = await draftStore.get("draft-21");
+      await draftStore.put({ ...draft, updatedAt: "2026-12-28T00:00:00.000Z" });
+      panelFixture.state.phase = "idle";
+    });
+    await page.waitForFunction(() => document.querySelector("#drafts button")?.dataset.draftId === "draft-21");
+    assert.equal(await page.locator("#draftSearch:focus").count(), 1);
+    assert.equal(await shown.count(), 1, "polling keeps the committed query until composition ends");
+    await search.evaluate(node => node.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true })));
+    assert.equal(await shown.count(), 26);
+    await search.press("ArrowDown");
+    const focused = page.locator("#drafts button:focus");
+    assert.equal(await focused.getAttribute("data-draft-id"), "draft-21");
+    for (let i = 0; i < 8; i++) await page.keyboard.press("Tab");
+    const before = await focused.evaluate(node => ({ id: node.dataset.draftId, y: node.getBoundingClientRect().top }));
+    await page.evaluate(async () => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      const draft = await draftStore.get("draft-27");
+      await draftStore.put({ ...draft, updatedAt: "2026-12-29T00:00:00.000Z" });
+      panelFixture.state.phase = null;
+    });
+    await page.waitForFunction(() => document.querySelector("#drafts button")?.dataset.draftId === "draft-27");
+    assert.equal(await focused.getAttribute("data-draft-id"), before.id);
+    assert.ok(Math.abs((await focused.boundingBox()).y - before.y) < 2);
+    assert.ok(await focused.evaluate(node => {
+      const rect = node.getBoundingClientRect();
+      return [rect.top + 2, rect.bottom - 2].every(y => document.elementFromPoint(rect.left + 12, y) === node);
+    }));
+    await search.press("Escape");
+    assert.equal(await shown.count(), 28);
+    await search.fill("該当しないもの");
+    assert.equal(await page.locator("#noDrafts").isVisible(), true);
+    const hint = page.locator("#draftSearchExample");
+    assert.equal(await search.getAttribute("aria-describedby"), "draftSearchExample");
+    assert.match(await hint.innerText(), /スペース.*\n例\s+予約 8手順/u);
+    assert.ok(await hint.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight;
+    }));
+    await search.fill("予約 8手順");
+    assert.equal(await shown.count(), 1);
+    assert.equal(await shown.locator("h3").innerText(), "TSM 予約を確定する");
+    assert.match(await shown.locator("p").innerText(), /^8手順/u);
+    assert.ok(await page.locator("#noDrafts").isHidden());
+    await search.fill("該当しないもの");
+    await page.locator("#clearSearch").click();
+    assert.equal(await shown.count(), 28);
+    assert.equal(await page.locator("#draftSearch:focus").count(), 1);
+    await page.locator("#backToRecord").click();
+    assert.equal(await page.locator("#mode:focus").count(), 1);
+    assert.equal(await page.evaluate(() => scrollY), 0);
+    await page.setViewportSize({ width: 360, height: 600 });
+    await page.goto("http://127.0.0.1/popup/popup.html");
+    await page.waitForFunction(() => document.querySelector("#recentDraft").options.length === 28);
+    assert.match(await page.locator('#recentDraft option[value="draft-0"]').textContent(), /^8手順/);
+    assert.match(await page.locator('#recentDraft option[value="draft-1"]').textContent(), /^18手順/);
+    assert.match(await page.locator("#recentDetails").textContent(), /更新/);
+    assert.ok(await page.locator("#openDraft").evaluate(node => node.getBoundingClientRect().bottom <= innerHeight));
+    await page.locator("#recentDraft").selectOption("draft-0");
+    assert.match(await page.locator("#recentDetails").textContent(), /2026\/12\/27/);
+  });
+});
+
+test("reading previous steps silences live announcements and keeps a compact, reachable jump to new steps", { timeout: 25_000 }, async () => {
+  await withSyntheticPanel(async (page) => {
+    await page.setViewportSize({ width: 320, height: 384 });
+    await page.evaluate(() => {
+      panelFixture.state.events = Array.from({ length: 22 }, (_, i) => ({ kind: "click", label: "一覧を確認", eventId: "e" + i, at: i }));
+    });
+    const list = page.locator("#liveSection");
+    const latest = page.locator("#liveLatest");
+    await page.waitForFunction(() => document.querySelector("#liveSection").scrollTop > 0);
+    await list.focus();
+    await list.evaluate(node => node.scrollTop = 250);
+    await latest.waitFor();
+    const anchor = page.locator('#liveSteps [data-event-id="e3"]');
+    const y = (await anchor.boundingBox()).y;
+    assert.equal(await page.locator("#liveProgress").getAttribute("aria-live"), "off");
+    await page.evaluate(() => {
+      panelFixture.state.events.push({ kind: "click", label: "最後に" + "長い操作の説明".repeat(5), eventId: "e22", at: 22 });
+      panelFixture.state.stepImageRefs = [{ eventId: "e22", version: 1, status: "unavailable" }];
+    });
+    await page.waitForFunction(() => document.querySelector("#latestLabel").textContent === "新着 1件");
+    assert.ok(Math.abs((await anchor.boundingBox()).y - y) < 2);
+    assert.equal(await page.locator("#liveSection:focus").count(), 1);
+    assert.equal(await page.locator(".is-arriving").count(), 0);
+    assert.ok((await latest.boundingBox()).height >= 44);
+    await page.emulateMedia({ reducedMotion: "reduce", forcedColors: "active" });
+    await latest.press("Enter");
+    await page.waitForFunction(() => document.querySelector("#liveLatest").hidden);
+    assert.equal(await page.locator("#liveProgress").getAttribute("aria-live"), "polite");
+    assert.equal(await page.locator("#liveSection:focus").count(), 1);
+    await page.evaluate(() => panelFixture.state.phase = "paused");
+    await page.locator("#resume").waitFor();
+    assert.equal(await page.locator("#resume").evaluate(node => getComputedStyle(node).animationName), "none");
+    assert.ok(await page.locator("#introTitle").evaluate(node => node.getBoundingClientRect().top >= 0));
+    assert.ok(await page.locator("#finish").evaluate(node => node.getBoundingClientRect().bottom <= innerHeight));
+  });
+});
+
+test("a saved recording with a missing image retains its warning across the next status poll", { timeout: 15_000 }, async () => {
+  await withSyntheticPanel(async (page) => {
+    await page.evaluate(async () => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      await draftStore.put({ id: "draft", title: "画像の確認", steps: [{}], screenshots: [] });
+      panelFixture.saved = { draftId: "draft", imageCount: 0, missingImageCount: 1 };
+      panelFixture.failOpen = false;
+    });
+    await page.locator("#finish").click();
+    await page.waitForFunction(() => Boolean(panelFixture.ready));
+    await page.evaluate(() => panelFixture.ready());
+    await page.waitForSelector('#status[data-saved="true"]');
+    const count = await page.evaluate(() => panelFixture.requests);
+    await page.waitForFunction(before => panelFixture.requests > before, count);
+    assert.match(await page.locator("#status").innerText(), /1件は画像を記録できませんでした/);
+    assert.match(await page.locator("#introTitle").innerText(), /下書き保存済み/);
+    assert.equal(await page.locator("#drafts button").count(), 1);
+    assert.ok(await page.locator("#openRecording").isVisible());
+    assert.equal(await page.evaluate(() => panelFixture.finishes.length), 1);
+  });
+});
+
+test("another recording takes priority over a late finish receipt and its shortcut", { timeout: 20_000 }, async () => {
+  await withSyntheticPanel(async (page) => {
+    await page.evaluate(async () => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      await draftStore.put({ id: "draft", title: "完了した下書き", steps: [{}], screenshots: [] });
+      panelFixture.saved = { draftId: "draft", imageCount: 1 };
+      panelFixture.failOpen = false;
+    });
+    await page.locator("#finish").press("Enter");
+    await page.waitForFunction(() => Boolean(panelFixture.ready));
+    await page.evaluate(() => {
+      panelFixture.state = { phase: "recording", sessionId: "two", events: [] };
+      panelFixture.ready();
+    });
+    await page.waitForSelector("#finish:enabled:not([aria-busy])");
+    assert.ok(await page.locator("#openRecording").isHidden());
+    assert.ok(await page.locator("#liveSection:focus").count(), "Enter must not stop the newer session");
+    await page.keyboard.press("Enter");
+    assert.equal(await page.evaluate(() => panelFixture.finishes.length), 1);
+    await page.evaluate(() => { panelFixture.state = { phase: null }; });
+    await page.waitForSelector("#start:enabled");
+    assert.ok(await page.locator("#openRecording").isHidden());
+    assert.ok(await page.locator("#jumpDrafts").isVisible());
+  });
+});
 
 test("narrow sidepanel keeps cover consent scoped to a single recording and leaves recovery controls available", { timeout: 40_000 }, async () => {
   await withSyntheticPanel(async (page) => {
@@ -651,10 +835,9 @@ test("narrow sidepanel keeps cover consent scoped to a single recording and leav
     });
     const reopen = page.locator("#drafts button");
     await reopen.click();
-    await page.waitForSelector("#introTitle[data-phase=editor_failed]");
-    assert.equal(await page.evaluate(() => document.activeElement.id), "status");
-    assert.match(await page.locator("#status").innerText(), /この端末に残って/);
-    await page.keyboard.press("Tab");
+    await page.waitForSelector('#drafts button[aria-describedby="draftOpenError"]:focus');
+    assert.match(await page.locator("#drafts #draftOpenError").innerText(), /この端末に残って/);
+    assert.doesNotMatch(await page.locator("#status").innerText(), /開けません/);
     assert.ok(await reopen.evaluate((button) => document.activeElement === button));
     await page.evaluate(() => { panelFixture.failOpen = false; });
     await page.keyboard.press("Enter");

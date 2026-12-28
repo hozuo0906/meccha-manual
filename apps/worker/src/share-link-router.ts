@@ -219,12 +219,23 @@ button:disabled {opacity:.5;cursor:not-allowed}
 .reader-document-header:has(.reader-team-logo) .reader-print {grid-row:2}
 .reader-print-note,.reader-document-header .share-image-error {grid-column:1/-1;margin:0;font-size:13px;color:var(--muted)}
 .reader-document-header .share-image-error {color:#a5352d}
+.reader-find-image {grid-column:1/-1;justify-self:start;color:var(--teal)}
 .reader-navigation {
   position:sticky;top:var(--sticky-top);z-index:3;background:white;
   display:flex;gap:8px;align-items:center;padding:8px 0 12px;
 }
-.reader-current {order:-1;margin-right:auto;font-weight:650;color:var(--muted);font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.reader-current {font-weight:650;font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .reader-navigation button {min-width:110px}
+.reader-navigation .reader-return {
+  order:-1;margin-right:auto;min-width:44px;padding-inline:6px;white-space:nowrap;
+  background:transparent;color:var(--teal);border-color:transparent
+}
+.reader-return::after {content:"";display:inline-block;margin:0 2px 0 8px;width:6px;height:6px;border:solid currentColor;border-width:2px 2px 0 0;transform:rotate(-45deg)}
+@media(min-width:390px) {.reader-return::before {content:"手順 "}}
+@media(forced-colors:active) {
+  .reader-navigation .reader-return {border-color:ButtonText}
+  .reader-toc a[aria-current=step],.reader-image-dialog button[aria-pressed=true] {outline:2px solid Highlight;outline-offset:-3px}
+}
 .reader-meter {display:block;position:absolute;bottom:0;left:0;width:100%;height:3px;accent-color:var(--teal);appearance:none;border:none;background:#deebea}
 .reader-meter::-webkit-progress-bar {background:#deebea}
 .reader-meter::-webkit-progress-value {background:var(--teal);transition:width 160ms}
@@ -364,7 +375,7 @@ button:disabled {opacity:.5;cursor:not-allowed}
 @media(prefers-reduced-motion:reduce) { .reader-meter::-webkit-progress-value {transition:none} }
 @media print {
   :root,body {background:white}
-  .share-brand,#share-message,#share-auth,.reader-toc,.reader-print,.reader-print-note,.reader-navigation,.reader-image-zoom,.reader-spots,.reader-image-dialog,.reader-access-retry,.share-image-empty {display:none!important}
+  .share-brand,#share-message,#share-auth,.reader-toc,.reader-print,.reader-print-note,.reader-find-image,.reader-navigation,.reader-image-zoom,.reader-spots,.reader-image-dialog,.reader-access-retry,.share-image-empty {display:none!important}
   .share-shell,.reader-document {margin:0;padding:0;max-width:none;background:white}
   .reader-document {border:0;border-top:4px solid var(--reader-accent,#08645f);border-radius:0;padding-top:12px;print-color-adjust:exact}
   .reader-layout,.reader-document-header {display:block}
@@ -438,8 +449,18 @@ const SHARE_JS = `(() => {
     content.dataset.printReady = String(!printButton.disabled);
     const note = content.querySelector('.reader-print-note');
     if (!note) return;
-    note.textContent = imageFailures ? '読み込めない画像があります。画像を確認してから印刷してください。'
-      : imagePending ? '印刷用の画像を読み込んでいます…' : '';
+    const actions = launch ? '練習と印刷' : '印刷';
+    const step = imageFailures && content.querySelector('.reader-image-frame img[data-failed="true"]')?.closest('.share-step');
+    const jump = content.querySelector('.reader-find-image');
+    jump.hidden = !step;
+    if (step) jump.textContent = '手順 ' + (Number(step.dataset.index) + 1) + ' の画像へ';
+    if (imageFailures) {
+      note.textContent = actions + 'は利用できません。' + (step
+        ? '手順 ' + (Number(step.dataset.index) + 1) + ' で「画像をもう一度読み込む」を押してください。'
+        : '元の共有リンクから開き直してください。');
+    } else {
+      note.textContent = imagePending ? actions + 'に使う画像を読み込んでいます…' : '';
+    }
     note.hidden = !printButton.disabled;
   }
   // All private assets use the same grant. A denied grant invalidates the entire
@@ -481,6 +502,21 @@ const SHARE_JS = `(() => {
   }
   // Only call this after the final, annotated object URL has decoded. A CSS
   // crop reuses its pixels, without another asset request or canvas per step.
+  // Looking around in a rehearsal must not change the selected crop in
+  // the document, or vice versa. Both cursors use the same approved frames.
+  function spotCursor(targets, index = 0, update) {
+    return {
+      current: () => targets[index],
+      count: () => targets.length > 1 ? ' ' + (index + 1) + ' / ' + targets.length : '',
+      multiple: targets.length > 1,
+      forPractice: active => spotCursor(targets, active),
+      advance() {
+        if (deadline <= Date.now()) { endAccess(true); return; }
+        index = (index + 1) % targets.length;
+        update?.();
+      }
+    };
+  }
   function addSpots(image, annotations, number, openZoom) {
     const targets = MecchaImageTools.validPracticeRectangles(annotations);
     if (!targets.length) return null;
@@ -489,15 +525,13 @@ const SHARE_JS = `(() => {
     const label = document.createElement('span'); label.className = 'reader-spot-label';
     const crop = document.createElement('span'); crop.className = 'reader-crop'; crop.setAttribute('aria-hidden', 'true');
     const change = document.createElement('button'); change.type = 'button'; change.className = 'reader-switch-spot'; change.textContent = '次の箇所';
-    change.setAttribute('aria-label', '手順 ' + number + ' の次の操作箇所を表示');
+    change.setAttribute('aria-label', '次の箇所を表示（手順 ' + number + '）');
     change.hidden = targets.length < 2;
     spot.append(label, crop); group.append(spot, change);
-    let index = 0;
-    const count = () => targets.length > 1 ? ' ' + (index + 1) + ' / ' + targets.length : '';
     const show = () => {
       const width = image.naturalWidth, height = image.naturalHeight;
-      const bounds = MecchaImageTools.readerDetailBounds(width, height, targets[index]);
-      label.textContent = (bounds ? '操作箇所を拡大' : '操作箇所を見る') + count();
+      const bounds = MecchaImageTools.readerDetailBounds(width, height, cursor.current());
+      label.textContent = (bounds ? '操作箇所を拡大' : '操作箇所を見る') + cursor.count();
       spot.setAttribute('aria-label', '手順 ' + number + ' の' + label.textContent);
       crop.hidden = !bounds;
       if (!bounds) return;
@@ -507,14 +541,11 @@ const SHARE_JS = `(() => {
       crop.style.backgroundSize = width / w * 100 + '% ' + height / h * 100 + '%';
       crop.style.backgroundPosition = x / Math.max(1, width - w) * 100 + '% ' + y / Math.max(1, height - h) * 100 + '%';
     };
-    function advance() {
-      if (deadline <= Date.now()) { endAccess(true); return; }
-      index = (index + 1) % targets.length; show();
-    }
-    change.addEventListener('click', advance);
+    const cursor = spotCursor(targets, 0, show);
+    change.addEventListener('click', cursor.advance);
     spot.addEventListener('click', () => openZoom(spot, 'spot'));
     show(); image.parentElement.after(group);
-    return { current: () => targets[index], count, advance, multiple: targets.length > 1 };
+    return cursor;
   }
   function render(data) {
     clearReader(); imageController = new AbortController(); const epoch = renderEpoch;
@@ -543,7 +574,11 @@ const SHARE_JS = `(() => {
     const navigation = document.createElement('nav'); navigation.className = 'reader-navigation'; navigation.setAttribute('aria-label', '手順の前後移動');
     const button = (text, className) => { const element = document.createElement('button'); element.type = 'button'; element.className = className; element.textContent = text; return element; };
     const previous = button('前の手順', 'reader-previous'), next = button('次の手順', 'reader-next');
-    const current = document.createElement('span'); current.className = 'reader-current'; current.setAttribute('role', 'status'); current.setAttribute('aria-live', 'polite'); navigation.append(previous, current, next);
+    const returnToStep = button('', 'reader-return');
+    returnToStep.title = 'この手順の先頭に戻る';
+    const current = document.createElement('span'); current.className = 'reader-current'; current.setAttribute('role', 'status'); current.setAttribute('aria-live', 'polite');
+    returnToStep.append(current);
+    navigation.append(returnToStep, previous, next);
     const meter = document.createElement('progress'); meter.className = 'reader-meter';
     meter.max = Math.max(steps.length, 1); meter.setAttribute('aria-label', '手順の進み具合');
     navigation.append(meter);
@@ -555,12 +590,14 @@ const SHARE_JS = `(() => {
         if (!checkAssetResponse(response, epoch)) return;
         const blob = await response.blob(); if (epoch !== renderEpoch) return;
         const url = URL.createObjectURL(blob); objectUrls.push(url); logo.src = url; await logo.decode(); if (epoch === renderEpoch) logo.hidden = false;
-      }).catch(() => { if (epoch !== renderEpoch) return; imageFailures++; const warning = document.createElement('p'); warning.className = 'share-image-error'; warning.textContent = 'チームのロゴを読み込めませんでした。手順書を開き直してください。'; documentHeader.append(warning); }).finally(() => { if (epoch === renderEpoch) { imagePending--; updatePrint(); } });
+      }).catch(() => { if (epoch !== renderEpoch) return; imageFailures++; const warning = document.createElement('p'); warning.className = 'share-image-error'; warning.textContent = 'チームのロゴを読み込めませんでした。'; documentHeader.append(warning); }).finally(() => { if (epoch === renderEpoch) { imagePending--; updatePrint(); } });
     }
     printButton = button('PDF / 印刷', 'reader-print'); printButton.disabled = true;
     printButton.addEventListener('click', () => { if (deadline <= Date.now()) { endAccess(true); return; } if (!content.hidden && !imagePending && !imageFailures) window.print(); });
     const actions = document.createElement('div'); actions.className = 'reader-actions'; actions.append(printButton);
-    const printNote = document.createElement('p'); printNote.className = 'reader-print-note'; printNote.setAttribute('role', 'status'); documentHeader.append(actions, printNote);
+    const printNote = document.createElement('p'); printNote.className = 'reader-print-note'; printNote.setAttribute('role', 'status'); const findImage = button('', 'reader-find-image');
+    findImage.hidden = true;
+    documentHeader.append(actions, printNote, findImage);
     if (data.description) { const description = document.createElement('p'); description.className = 'reader-description'; description.textContent = data.description; documentHeader.insertBefore(description, actions); }
     const dialog = document.createElement('dialog'); dialog.className = 'reader-image-dialog'; dialog.setAttribute('aria-labelledby', 'reader-zoom-title');
     const dialogTitle = document.createElement('h2'); dialogTitle.id = 'reader-zoom-title'; dialogTitle.textContent = '画像を拡大して確認';
@@ -574,9 +611,11 @@ const SHARE_JS = `(() => {
     const stage = document.createElement('div'); stage.className = 'reader-image-stage'; stage.tabIndex = 0; stage.setAttribute('aria-label', '拡大画像。矢印キーで表示位置を移動');
     const enlargedImage = document.createElement('img'); enlargedImage.className = 'reader-zoom-image'; enlargedImage.alt = '手順の拡大画像'; enlargedImage.draggable = false; stage.append(enlargedImage); dialog.append(zoomHeading, toolbar, hint, stage); document.body.append(dialog);
     let zoomTrigger = null, zoomSource = null, zoomSpots = null, drag = null;
-    const setZoom = (mode) => {
+    let zoomView = null;
+    const setZoom = (requested, center) => {
       if (!zoomSource || epoch !== renderEpoch) return;
       if (deadline <= Date.now()) { endAccess(true); return; }
+      let mode = requested;
       const target = zoomSpots?.current();
       spotZoom.hidden = !target; more.hidden = !zoomSpots?.multiple;
       if (target) spotZoom.textContent = '操作箇所' + zoomSpots.count();
@@ -598,10 +637,13 @@ const SHARE_JS = `(() => {
       enlarge.setAttribute('aria-pressed', String(mode === '200'));
       actual.setAttribute('aria-pressed', String(mode === 'actual'));
       spotZoom.setAttribute('aria-pressed', String(mode === 'spot'));
-      if (!overview && target && mode !== 'fit') {
+      if (center && mode !== 'fit') {
+        stage.scrollTo(center.x * width * ratio - stage.clientWidth / 2, center.y * height * ratio - stage.clientHeight / 2);
+      } else if (!overview && target && mode !== 'fit') {
         stage.scrollTo((target.x + target.width / 2) * width * ratio - stage.clientWidth / 2,
           (target.y + target.height / 2) * height * ratio - stage.clientHeight / 2);
       } else stage.scrollTo(0, 0);
+      zoomView = { requested, center, left: stage.scrollLeft, top: stage.scrollTop, width: stage.clientWidth, height: stage.clientHeight };
     };
     spotZoom.addEventListener('click', () => { if (zoomSpots) setZoom('spot'); });
     more.addEventListener('click', () => { if (zoomSpots) { zoomSpots.advance(); setZoom('spot'); } });
@@ -609,11 +651,27 @@ const SHARE_JS = `(() => {
     enlarge.addEventListener('click', () => setZoom('200'));
     actual.addEventListener('click', () => setZoom('actual'));
     close.addEventListener('click', () => dialog.close());
-    const resizeZoom = () => { if (dialog.open) setZoom(stage.dataset.zoom); };
+    dialog.addEventListener('keydown', event => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
+      const move = { ArrowLeft: [-90, 0], ArrowRight: [90, 0], ArrowDown: [0, 90], ArrowUp: [0, -90] }[event.key];
+      if (!move) return;
+      event.preventDefault();
+      stage.scrollBy(...move);
+    });
+    // Remember only the viewport coordinates of a manual pan. Recompute a
+    // fitted or untouched spot view from the source dimensions on rotation.
+    stage.addEventListener('scroll', () => {
+      if (!zoomView || !dialog.open || zoomView.width !== stage.clientWidth || zoomView.height !== stage.clientHeight) return;
+      if (stage.scrollLeft === zoomView.left && stage.scrollTop === zoomView.top) return;
+      zoomView.left = stage.scrollLeft; zoomView.top = stage.scrollTop;
+      zoomView.center = { x: (stage.scrollLeft + stage.clientWidth / 2) / stage.scrollWidth,
+        y: (stage.scrollTop + stage.clientHeight / 2) / stage.scrollHeight };
+    }, { passive: true });
+    const resizeZoom = () => { if (dialog.open && zoomView) setZoom(zoomView.requested, zoomView.center); };
     addEventListener('resize', resizeZoom, {signal:imageController.signal});
     dialog.addEventListener('close', () => {
       if (dialog.open || epoch !== renderEpoch) return;
-      document.body.classList.remove('reader-zoom-open'); enlargedImage.removeAttribute('src'); zoomSource = null; zoomSpots = null; drag = null;
+      document.body.classList.remove('reader-zoom-open'); enlargedImage.removeAttribute('src'); zoomSource = null; zoomSpots = null; drag = null; zoomView = null;
       if (!content.hidden && zoomTrigger?.isConnected) zoomTrigger.focus({ preventScroll: true });
     });
     stage.addEventListener('pointerdown', event => { if (stage.dataset.zoom === 'fit' || event.button !== 0 || event.pointerType === 'touch') return; drag = { x: event.clientX, y: event.clientY, left: stage.scrollLeft, top: stage.scrollTop }; stage.setPointerCapture(event.pointerId); event.preventDefault(); stage.focus(); });
@@ -625,6 +683,8 @@ const SHARE_JS = `(() => {
       currentIndex = Math.max(0, Math.min(index, steps.length - 1));
       if (currentIndex === lastIndex) return;
       current.textContent = steps.length ? (currentIndex + 1) + ' / ' + steps.length : '0 / 0';
+      returnToStep.disabled = !steps.length;
+      returnToStep.setAttribute('aria-label', '手順 ' + current.textContent + '。この手順の先頭に戻る');
       progress.textContent = '全 ' + steps.length + ' 手順';
       meter.value = steps.length ? currentIndex + 1 : 0;
       previous.disabled = !steps.length || currentIndex === 0; next.disabled = !steps.length || currentIndex === steps.length - 1;
@@ -658,6 +718,17 @@ const SHARE_JS = `(() => {
       }
       revealCurrentLink();
     };
+    findImage.addEventListener('click', () => {
+      if (epoch !== renderEpoch || content.hidden || dialog.open) return;
+      if (deadline <= Date.now()) { endAccess(true); return; }
+      const retry = documentBody.querySelector('.share-image-retry:not([hidden])');
+      if (!retry) return;
+      go(Number(retry.closest('.share-step').dataset.index));
+      retry.focus({ preventScroll: true });
+      retry.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+      targetY = scrollY;
+    });
+    returnToStep.addEventListener('click', () => go(currentIndex, true));
     previous.addEventListener('click', () => {
       go(currentIndex - 1, currentIndex === 1);
     });
@@ -693,10 +764,10 @@ const SHARE_JS = `(() => {
         const image = document.createElement('img'); image.alt = '手順 ' + number + ' の画像';
         image.addEventListener('click', () => zoom.click()); image.loading = 'eager'; frame.append(image);
         let spots = null;
-        const openZoom = (trigger, mode) => {
+        const openZoom = (trigger, mode, cursor = spots) => {
           if (deadline <= Date.now()) { endAccess(true); return; }
           if (content.hidden || zoom.disabled || dialog.open || epoch !== renderEpoch) return;
-          zoomTrigger = trigger; zoomSource = image; zoomSpots = spots;
+          zoomTrigger = trigger; zoomSource = image; zoomSpots = cursor;
           dialogTitle.textContent = '手順 ' + number + ' の画像';
           // Reuse only the already displayed, annotated image. No request for the source asset.
           enlargedImage.src = image.src;
@@ -704,14 +775,25 @@ const SHARE_JS = `(() => {
           setZoom(mode); close.focus();
         };
         zoom.addEventListener('click', () => openZoom(zoom, 'fit'));
-        zoomForStep[index] = trigger => openZoom(trigger, 'context');
+        zoomForStep[index] = (trigger, active) => openZoom(trigger, 'context', spots?.forPractice(active));
         const load = async () => {
+          // Keep keyboard focus in this card while its retry button is hidden.
+          // A slow response must not pull the reader back from another step.
+          if (document.activeElement === retry) {
+            card.tabIndex = -1;
+            card.focus({ preventScroll: true });
+          }
           await loadImage(image, step.assetId, status, error, retry, zoom, step.annotations || []);
-          if (epoch !== renderEpoch || image.hidden || zoom.disabled || !step.annotations?.length) return;
+          if (epoch !== renderEpoch) return;
+          if (document.activeElement === card) (retry.hidden ? zoom : retry).focus();
+          if (image.hidden || zoom.disabled || !step.annotations?.length) return;
           const keepHeading = index < currentIndex && targetY !== null && Math.abs(scrollY - targetY) < 1;
           spots = addSpots(image, step.annotations, number, openZoom);
           if (spots && keepHeading) go(currentIndex);
         };
+        retry.addEventListener('keydown', event => {
+          if (event.repeat && event.key === 'Enter') event.preventDefault();
+        });
         retry.addEventListener('click', load);
         const imageState = document.createElement('div'); imageState.className = 'reader-image-state'; imageState.append(status, error, retry);
         card.append(imageState, frame, zoom); item.append(card); void load();

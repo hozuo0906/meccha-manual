@@ -16,6 +16,10 @@ const directory='.artifacts/all-screen-quality/after';
 const records=[];
 async function checkpoint(page,id,kind='screen'){
   await page.evaluate(()=>document.fonts.ready);
+  // Loading screens keep their API request pending on purpose. Fonts can
+  // finish before the brand images arrive. Broken images still fail below.
+  await page.waitForFunction(() => [...document.images].every(image =>
+    !image.getBoundingClientRect().width || image.complete), undefined, { timeout: 5_000 });
   assert.equal(await page.evaluate(()=>[...document.images].filter(image=>image.getBoundingClientRect().width>0).every(image=>image.complete && image.naturalWidth>0)),true,`${id} includes its real brand imagery`);
   const full=await page.screenshot({path:`${directory}/${id}.png`,fullPage:true});
   const viewportShot=await page.screenshot({path:`${directory}/${id}-viewport.png`});
@@ -84,6 +88,12 @@ test('all-screen source render inventory covers public, library, authentication,
       for(const [label,extension] of [['Wordで書き出す','.docx'],['PowerPointで書き出す','.pptx']]){
         const action=page.getByRole('button',{name:label,exact:true});assert.equal(await action.isEnabled(),true);
         const [download]=await Promise.all([page.waitForEvent('download'),action.click()]);assert.ok(download.suggestedFilename().endsWith(extension));assert.equal(await download.failure(),null);
+        if (width <= 1100) {
+          const result = page.locator('.office-panel-result[data-kind=success]');
+          await result.waitFor({ state: 'visible' });
+          assert.ok((await result.innerText()).includes(label.split('で')[0]));
+          assert.equal(await action.evaluate(node => node === document.activeElement), true);
+        }
       }
       assert.equal(await page.getByRole('button',{name:'矢印・文字を追加',exact:true}).count(),0);
       await page.getByRole('button',{name:'PDF・印刷プレビュー',exact:true}).click();await page.locator('.manual-print-step').waitFor();await page.getByRole('button',{name:'編集に戻る',exact:true}).click();

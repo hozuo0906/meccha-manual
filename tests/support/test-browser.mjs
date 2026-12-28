@@ -18,6 +18,66 @@ export const chromium = new Proxy(playwrightChromium, {
   }
 });
 
+// The detail advances the exercise. Its neighbour only changes the crop.
+// Test the drawn boundaries against both adjacent opaque surfaces, and
+// match the printed action with the label exposed for voice input.
+export async function assertPracticeControl(locator) {
+  const state = await locator.evaluate(node => ({
+    visible: node.innerText.replace(/\s/g, ""), label: node.getAttribute("aria-label")
+  }));
+  assert.ok(state.visible && state.label?.replace(/\s/g, "").includes(state.visible), JSON.stringify(state));
+  await assertControlBoundary(locator);
+}
+
+// Both readers use the same normalized field even when the picture is
+// downsampled. Check the moving locator against the actual painted outline.
+export async function assertPracticeSlice(target, alignment) {
+  const slice = await target.locator(".reader-slice").evaluate(el => {
+    const box = el.getBoundingClientRect(), parent = el.parentElement.getBoundingClientRect();
+    return {
+      visible: box.width > 0 && box.height > 0 && box.width < parent.width,
+      outside: box.bottom <= parent.top || box.top >= parent.bottom,
+      pointer: getComputedStyle(el).pointerEvents, duration: getComputedStyle(el).transitionDuration,
+      start: box.left - parent.left, end: parent.right - box.right
+    };
+  });
+  assert.equal(slice.duration, "0s", "reduced motion places the marker immediately");
+  assert.ok(slice.visible && slice.outside && slice.pointer === "none", JSON.stringify(slice));
+  assert.ok(slice.start >= -1 && slice.end >= -1);
+  const offset = alignment === "left" ? slice.start : alignment === "right" ? slice.end : slice.start - slice.end;
+  assert.ok(Math.abs(offset) <= 1, alignment + " slice " + JSON.stringify(slice));
+}
+
+export async function assertControlBoundary(locator) {
+  const state = await locator.evaluate(node => {
+    const css = getComputedStyle(node);
+    let outside;
+    for (let p = node.parentElement; p && !outside; p = p.parentElement) {
+      const color = getComputedStyle(p).backgroundColor;
+      if (color !== "rgba(0, 0, 0, 0)") outside = color;
+    }
+    return {
+      label: node.id || node.getAttribute("aria-label"),
+      border: css.borderTopColor, width: parseFloat(css.borderTopWidth),
+      backgrounds: [css.backgroundColor, outside]
+    };
+  });
+  assert.ok(state.width >= 1);
+  const luminance = color => {
+    assert.match(color, /^rgb\(\d+, \d+, \d+\)$/);
+    const [r, g, b] = color.match(/\d+/g).map(value => {
+      const c = Number(value) / 255;
+      return c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4;
+    });
+    return .2126 * r + .7152 * g + .0722 * b;
+  };
+  for (const color of state.backgrounds) {
+    const border = luminance(state.border), fill = luminance(color);
+    const ratio = (Math.max(border, fill) + .05) / (Math.min(border, fill) + .05);
+    assert.ok(ratio >= 3, state.label + " has a " + ratio.toFixed(2) + ":1 boundary on " + color);
+  }
+}
+
 // Check the PNG embedded in the archive directly. A second canvas readback can
 // introduce its own rounding. Keep opacity exact even on Brave, where a canvas
 // export can shift a few color values by one level.

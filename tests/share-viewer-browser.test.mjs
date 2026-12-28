@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile, mkdir } from "node:fs/promises";
 import { createServer } from "node:http";
 import test from "node:test";
-import { chromium } from "./support/test-browser.mjs";
+import { chromium, assertPracticeControl, assertPracticeSlice } from "./support/test-browser.mjs";
 import { launchNativeVisibilityPage, waitForNativeVisibility } from "./support/native-visibility-browser.mjs";
 import { handleShareLinkRoute } from "../apps/worker/src/share-link-router.ts";
 
@@ -75,9 +75,9 @@ async function startViewerServer({ assetStatus = 200, assetStatuses = null, reso
   return { baseUrl: `http://127.0.0.1:${server.address().port}`, server, state };
 }
 
-async function launchPage() {
+async function launchPage({ hasTouch = false } = {}) {
   const channel = process.platform === "win32" ? "chrome" : "chromium";
-  const context = await chromium.launchPersistentContext("", { channel, headless: true, viewport: { width: 1280, height: 900 } });
+  const context = await chromium.launchPersistentContext("", { channel, headless: true, hasTouch, viewport: { width: 1280, height: 900 } });
   return { context, page: await context.newPage() };
 }
 
@@ -199,7 +199,7 @@ test("shared highlights magnify only the painted output, follow the selected fra
     await page.waitForFunction(() => document.activeElement === document.querySelector(".reader-spot"));
     assert.match(await spot.innerText(), /2\s*\/\s*2/u);
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.locator(".reader-switch-spot").click();
+    await page.getByRole("button", { name: "次の箇所を表示（手順 1）", exact: true }).click();
     await page.setViewportSize({ width: 844, height: 390 });
     const heading = await page.locator("#share-step-1").boundingBox(), frame = await page.locator("#reader-step-1 .reader-image-frame").boundingBox();
     assert.ok(heading.x + heading.width <= frame.x && Math.abs(heading.y - frame.y) <= 4, "keep the instruction alongside the image in landscape");
@@ -264,6 +264,7 @@ test("shared practice is optional, operates on painted pixels only and resets wi
     await next.click();
     assert.match(await exercise.innerText(), /本文のみで説明/);
     assert.equal(await exercise.locator(".practice-picture").isVisible(), false);
+    assert.equal(await next.innerText(), "結果を見る", "a text-only last step has no frame to skip");
     await next.click();
     assert.match(await exercise.innerText(), /まだ押していない/);
     assert.deepEqual(await exercise.evaluate(dialog => {
@@ -274,6 +275,7 @@ test("shared practice is optional, operates on painted pixels only and resets wi
     await launch.click();
     assert.match(await exercise.innerText(), /まだ押していない/);
     await exercise.locator(".practice-resume").click();
+    await assertPracticeControl(exercise.locator(".practice-detail"));
     await exercise.locator(".practice-detail").click();
     assert.match(await exercise.innerText(), /すべての枠を押しました/);
     assert.match(await exercise.innerText(), /2\s*\/\s*2/u);
@@ -295,6 +297,192 @@ test("shared practice is optional, operates on painted pixels only and resets wi
     assert.match(await exercise.locator(".practice-count").innerText(), /0\s*\/\s*2/u);
   } finally { await context?.close(); server.closeAllConnections?.(); await new Promise((resolve) => server.close(resolve)); }
 });
+test("shared practice can inspect a wide centered button without advancing and drops the detail on failure or access loss", { timeout: 35_000 }, async () => {
+  const marks = [
+    { id:"wide", type:"rectangle", x:.2, y:2/3, width:.6, height:.06, color:"#a14eba", strokeWidth:4 },
+    { id:"button", type:"rectangle", x:.6, y:.5, width:.1, height:.11, color:"#a14eba", strokeWidth:4 }
+  ];
+  const { baseUrl, server, state } = await startViewerServer({ multiImage:true, marks });
+  let context;
+  try {
+    const launched = await launchPage({ hasTouch:true }); context = launched.context; const page = launched.page;
+    await page.route(baseUrl + "/s/api/assets/asset-1", async route => {
+      const response = await route.fetch();
+      assert.ok(response.ok());
+      await route.fulfill({ response, body:`<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="600">
+        <rect width="1000" height="600" fill="#fff"/><rect x="200" y="400" width="600" height="36" fill="#086762"/>
+        <rect x="435" y="404" width="130" height="28" fill="#175181"/>
+        <text x="500" y="425" text-anchor="middle" font-size="17" fill="#fff">申請を確定</text></svg>` });
+    });
+    await page.route(baseUrl + "/s/api/content", async route => {
+      const response = await route.fetch();
+      if (!response.ok()) return route.fulfill({ response });
+      const payload = await response.json();
+      payload.steps[0].title = "「申請を確定」を押します。";
+      payload.steps[0].instruction = "「申請を確定」を押します。\n申請内容を確認して進みます。";
+      await route.fulfill({ response, json:payload });
+    });
+    await page.emulateMedia({ reducedMotion:"reduce" });
+    await page.setViewportSize({ width:320, height:568 });
+    await openReader(page, baseUrl);
+    await page.locator(".reader-practice").click();
+    const target = page.locator(".reader-target"), detail = page.locator(".practice-detail");
+    const view = page.locator(".practice-view-switch");
+    const prompt = page.locator(".practice-prompt");
+    for (const [width, height] of [[320, 568], [480, 320], [844, 390], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      assert.match(await prompt.innerText(), /枠の位置を押す[\s\S]*選択肢は開きません/);
+      assert.doesNotMatch(await prompt.innerText(), /欄/);
+      assert.match(await target.getAttribute("aria-describedby"), /practice-prompt/);
+      assert.match(await detail.innerText(), /左側の拡大図で進む/);
+      await assertPracticeSlice(target, "left");
+      await assertPracticeControl(detail);
+      await assertPracticeControl(view);
+      assert.ok(await detail.evaluate(button => {
+        const body = button.closest(".practice-body"), bounds = body.getBoundingClientRect();
+        const fit = canvas => Math.min(canvas.clientWidth / canvas.width, canvas.clientHeight / canvas.height);
+        return fit(button.querySelector("canvas")) >= 1.5 * fit(body.querySelector(".practice-picture canvas")) &&
+          body.scrollWidth <= body.clientWidth && body.querySelector(".practice-prompt").getBoundingClientRect().bottom <= bounds.bottom &&
+          [button, body.querySelector(".practice-view-switch"), body.querySelector(".reader-target")].every(el => {
+            const r = el.getBoundingClientRect();
+            return r.height >= 44 && r.width >= 44 && r.top >= bounds.top && r.bottom <= bounds.bottom &&
+              el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+          });
+      }), "visible crop and original location at " + width);
+      assert.equal(await view.getAttribute("aria-label"), "中央を見る");
+      await view.tap();
+      assert.match(await detail.innerText(), /中央の拡大/);
+      await assertPracticeSlice(target, "center");
+      // Sample a solid part of the synthetic center badge, away from the text.
+      const pixel = await detail.locator("canvas").evaluate(c => [...c.getContext("2d").getImageData(35, 42, 1, 1).data]);
+      assert.equal(pixel[3], 255);
+      assert.ok([23, 81, 129].every((expected, i) => Math.abs(pixel[i] - expected) <= 2));
+      await view.press("Enter");
+      assert.match(await detail.innerText(), /右側の拡大/);
+      await assertPracticeSlice(target, "right");
+      await view.press("Space");
+      assert.match(await detail.innerText(), /左側の拡大/);
+      assert.equal(await page.locator(".practice-progress").evaluate(el => el.value), 0);
+    }
+    assert.equal(await page.locator(".shared-practice select, .shared-practice input").count(), 0);
+    await page.emulateMedia({ media:"print" });
+    assert.equal(await detail.isVisible(), false);
+    await page.emulateMedia({ media:"screen" });
+    await page.evaluate(() => {
+      const draw = CanvasRenderingContext2D.prototype.drawImage;
+      CanvasRenderingContext2D.prototype.drawImage = function (...args) {
+        if (!this.canvas.closest(".practice-detail")) return draw.apply(this, args);
+        CanvasRenderingContext2D.prototype.drawImage = draw;
+        throw new Error("synthetic detail failure");
+      };
+    });
+    await detail.tap();
+    assert.match(await target.getAttribute("aria-label"), /2\s*\/\s*2/);
+    assert.equal(await detail.isVisible(), false);
+    assert.equal(await detail.locator("canvas").evaluate(canvas => canvas.width), 1);
+    assert.doesNotMatch(await prompt.innerText(), /枠の位置/);
+    assert.equal(await view.count(), 0);
+    assert.equal(await page.locator(".reader-slice").count(), 0);
+    await target.press("Enter");
+    await page.locator(".practice-prev").click();
+    await detail.waitFor();
+    await view.tap();
+    assert.match(await detail.innerText(), /中央の拡大/);
+    assert.equal(state.assetAttempts, 2, "no request for an original image or a field value");
+    const retainedCrop = await detail.locator("canvas").elementHandle();
+    const retainedSwitch = await view.elementHandle();
+    state.contentStatus = 401;
+    await page.evaluate(() => dispatchEvent(new PageTransitionEvent("pagehide", { persisted:true })));
+    assert.equal(await page.locator(".shared-practice, .reader-target, canvas").count(), 0);
+    await retainedSwitch.evaluate(button => button.click());
+    assert.deepEqual(await retainedCrop.evaluate(c => [c.isConnected, c.width, c.height]), [false, 1, 1],
+      "a detached view switch cannot restore the discarded pixels");
+    await retainedCrop.dispose();
+    await retainedSwitch.dispose();
+    await page.evaluate(() => dispatchEvent(new PageTransitionEvent("pageshow", { persisted:true })));
+    await page.waitForFunction(() => document.querySelector("#share-content").dataset.accessState === "unavailable");
+    assert.equal(await page.locator(".reader-practice, .shared-practice, .reader-target, canvas").count(), 0);
+  } finally {
+    await context?.close(); server.closeAllConnections?.(); await new Promise(resolve => server.close(resolve));
+  }
+});
+
+test("shared practice identifies the last skip until every frame in the last step is pressed", { timeout: 30_000 }, async () => {
+  const marks = [.05, .54].map((x, i) => ({
+    id: "mark-" + i, type: "rectangle", x, y: .3, width: .4, height: .1, color: "#a14eba", strokeWidth: 4
+  }));
+  const { baseUrl, server } = await startViewerServer({ multiImage: true, marks });
+  let context;
+  try {
+    const launched = await launchPage({ hasTouch: true }); context = launched.context; const page = launched.page;
+    await page.route(baseUrl + "/s/api/content", async route => {
+      const response = await route.fetch();
+      const payload = await response.json();
+      await route.fulfill({ response, json: { ...payload, steps: payload.steps.slice(0, 1) } });
+    });
+    await page.goto(`${baseUrl}/s/#token=${SHARE_TOKEN}`);
+    await page.locator("#share-passcode").fill("correct-passcode");
+    await page.locator("#share-submit").click();
+    await page.locator(".reader-practice").click();
+    const next = page.locator(".practice-next");
+    assert.equal(await next.innerText(), "飛ばして結果へ");
+    await page.locator(".reader-target").press("Enter");
+    for (const [width, height] of [[1366, 768], [844, 390], [480, 320], [390, 844], [320, 568]]) {
+      await page.setViewportSize({ width, height });
+      assert.equal(await next.innerText(), "飛ばして結果へ");
+      assert.ok(await next.evaluate(el => {
+        const r = el.getBoundingClientRect();
+        return r.width >= 44 && r.height >= 44 && r.right <= innerWidth && r.bottom <= innerHeight &&
+          el.parentElement.scrollWidth <= el.parentElement.clientWidth &&
+          el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+      }), "last skip remains accessible at " + width);
+    }
+    await next.tap();
+    assert.match(await page.locator(".practice-message").innerText(), /1 \/ 2/);
+    await page.locator(".practice-resume").press("Enter");
+    await page.locator(".practice-detail").tap();
+    assert.match(await page.locator(".practice-message").innerText(), /2 \/ 2/);
+    assert.ok(await page.locator(".practice-resume").isHidden());
+    await page.locator(".practice-close").click();
+    // Check the opening frames as well as the settled layout. Wider glyphs can
+    // add a line to the notice and move the button across a subpixel boundary.
+    for (const [width, height, spacing] of [[480, 320, "1.4px"], [470, 304, ""], [844, 390, ""]]) {
+      await page.setViewportSize({ width, height });
+      const clipped = await page.locator(".reader-practice").evaluate((launch, spacing) => {
+        launch.click();
+        const dialog = document.querySelector(".shared-practice");
+        const footer = dialog.querySelector(".practice-footer");
+        footer.style.fontFamily = spacing ? "sans-serif" : "";
+        const buttons = [...footer.querySelectorAll("button")];
+        for (const button of buttons) button.style.letterSpacing = spacing;
+        const opening = dialog.getAnimations();
+        for (const animation of opening) animation.pause();
+        const failures = [];
+        for (const ms of [0, 2, 16, 32, 64, 120, 160]) {
+          for (const animation of opening) animation.currentTime = ms;
+          for (const button of buttons) {
+            const r = button.getBoundingClientRect();
+            const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+            if (r.width < 44 || r.height < 44 || r.x < 0 || r.right > innerWidth || r.bottom > innerHeight - 6 ||
+                footer.scrollWidth > footer.clientWidth || !button.contains(hit)) {
+              failures.push({ ms, button:button.className, width:r.width, height:r.height, bottomGap:innerHeight - r.bottom });
+            }
+          }
+        }
+        for (const animation of opening) animation.finish();
+        return failures;
+      }, spacing);
+      assert.deepEqual(clipped, [], "practice buttons and focus rings stay in view while opening at " + width);
+      await page.locator(".practice-close").click();
+    }
+  } finally {
+    await context?.close();
+    server.closeAllConnections?.();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
 test("shared practice ignores a double tap on one detail and supports checking context during practice", { timeout: 25_000 }, async () => {
   const marks = [
     { id: "field", type: "rectangle", x: .05, y: .2, width: .14, height: .1, color: "#a14eba", strokeWidth: 4 },
@@ -326,6 +514,111 @@ test("shared practice ignores a double tap on one detail and supports checking c
     await page.waitForFunction(() => document.querySelector("#share-content").dataset.accessState === "expired");
     assert.equal(await page.locator("#share-content > *, .reader-image-dialog, .shared-practice, canvas").count(), 0);
     assert.equal(await page.evaluate(() => document.body.classList.length), 0);
+  } finally { await context?.close(); server.closeAllConnections?.(); await new Promise(resolve => server.close(resolve)); }
+});
+
+test("overlapping practice frames ignore a double tap but accept a separate point and replay", { timeout: 30000 }, async () => {
+  const marks = [.4, .401].map((x, i) => ({
+    id: "mark-" + i, type: "rectangle", x, y: .45, width: .16, height: .1, color: "#a14eba", strokeWidth: 4
+  }));
+  const { baseUrl, server, state } = await startViewerServer({ multiImage: true, marks });
+  let context;
+  try {
+    const launched = await launchPage(); context = launched.context; const page = launched.page;
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await openReader(page, baseUrl);
+    await page.locator(".reader-practice").click();
+    const target = page.locator(".reader-target");
+    const value = () => page.locator(".practice-progress").evaluate(el => el.value);
+    const box = await target.boundingBox();
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    await page.mouse.dblclick(x, y, { delay: 10 });
+    assert.equal(await value(), 1, "the second tap can land on a new button at the same point");
+    assert.match(await target.getAttribute("aria-label"), /2\s*\/\s*2/);
+    await page.mouse.click(x + 14, y);
+    assert.equal(await value(), 2);
+    await page.evaluate(() => {
+      document.querySelector(".practice-next").click();
+      document.querySelector(".practice-next").click();
+      document.querySelector(".practice-replay").click();
+    });
+    await page.mouse.click(x + 14, y);
+    assert.equal(await value(), 1, "a new rehearsal accepts the previous point immediately");
+    await target.press("Enter");
+    assert.equal(await value(), 2);
+    assert.equal(state.assetAttempts, 2);
+  } finally { await context?.close(); server.closeAllConnections?.(); await new Promise(resolve => server.close(resolve)); }
+});
+
+test("practice keeps the current frame, keyboard focus and zoom position separate from reading", { timeout: 35_000 }, async () => {
+  const marks = [
+    { type: "rectangle", id: "top", x: .05, y: .12, width: .13, height: .1, color: "#a14eba", strokeWidth: 4 },
+    { type: "rectangle", id: "bottom", x: .8, y: .7, width: .13, height: .1, color: "#a14eba", strokeWidth: 4 }
+  ];
+  const { baseUrl, server, state } = await startViewerServer({ multiImage: true, marks });
+  let context;
+  try {
+    const launched = await launchPage(); context = launched.context; const page = launched.page;
+    const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await page.setViewportSize({ width: 320, height: 680 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await openReader(page, baseUrl);
+    await page.waitForFunction(() => document.querySelector(".reader-practice")?.disabled === false);
+    const reading = page.locator(".reader-spot");
+    assert.match(await reading.innerText(), /1\s*\/\s*2/);
+    const storage = () => page.evaluate(() => [localStorage.length, sessionStorage.length]);
+    const before = await storage();
+    await page.locator(".reader-practice").click();
+    const detail = page.locator(".practice-detail"), target = page.locator(".reader-target");
+    assert.match(await page.locator(".practice-next").innerText(), /飛ばして次へ/);
+    await detail.press("Enter");
+    await detail.focus();
+    await page.setViewportSize({ width: 844, height: 390 });
+    await settle();
+    assert.equal(await target.evaluate(el => el === document.activeElement), true, "the corresponding mark replaces the hidden phone detail");
+    await page.keyboard.press("ArrowRight");
+    assert.equal(await page.locator(".practice-position").innerText(), "手順 2 / 3");
+    assert.equal(await page.locator(".practice-next").innerText(), "次へ");
+    assert.equal(await page.locator(".practice-caption").evaluate(el => el.getAnimations().length), 0);
+    await page.keyboard.press("ArrowLeft");
+    assert.match(await target.getAttribute("aria-label"), /2\s*\/\s*2/);
+    await page.locator(".practice-position").click();
+    assert.equal(await page.locator(".practice-caption").evaluate(el => el === document.activeElement), true);
+    await page.locator(".practice-zoom").click();
+    const jump = page.locator(".reader-zoom-spot");
+    assert.match(await jump.innerText(), /2\s*\/\s*2/);
+    await jump.click();
+    const stage = page.locator(".reader-image-stage");
+    assert.equal(await stage.evaluate(el => {
+      const b = el.getBoundingClientRect(), image = el.firstElementChild.getBoundingClientRect();
+      const x = image.left + .865 * image.width, y = image.top + .75 * image.height;
+      return x > b.left && x < b.right && y > b.top && y < b.bottom;
+    }), true, "the frame button locates the active exercise target");
+    const left = await stage.evaluate(el => el.scrollLeft);
+    await page.keyboard.press("ArrowLeft");
+    assert.ok(await stage.evaluate(el => el.scrollLeft) < left, "arrow keys pan while the zoom toolbar has focus");
+    await stage.evaluate(el => el.scrollTo(el.scrollWidth * .47 - el.clientWidth / 2, el.scrollHeight * .55 - el.clientHeight / 2));
+    await settle();
+    await page.setViewportSize({ width: 480, height: 320 });
+    await settle();
+    assert.equal(await stage.evaluate(el =>
+      Math.abs((el.scrollLeft + el.clientWidth / 2) / el.scrollWidth - .47) < .01 &&
+      Math.abs((el.scrollTop + el.clientHeight / 2) / el.scrollHeight - .55) < .01), true, "resizing keeps a manual pan");
+    await page.locator(".reader-zoom-more").click();
+    await page.locator(".reader-zoom-more").click();
+    await page.keyboard.press("Escape");
+    assert.match(await target.getAttribute("aria-label"), /2\s*\/\s*2/);
+    await page.emulateMedia({ forcedColors: "active", reducedMotion: "reduce" });
+    assert.equal(await target.evaluate(el => getComputedStyle(el.firstElementChild).outlineStyle), "double");
+    assert.equal(await page.locator(".shared-practice").evaluate(el =>
+      [...el.querySelectorAll("button")].filter(b => b.getClientRects().length)
+        .every(b => b.getBoundingClientRect().height >= 44 && b.getBoundingClientRect().width >= 44)), true);
+    await page.locator(".practice-close").click();
+    assert.match(await reading.innerText(), /1\s*\/\s*2/, "practice must not change the reader's frame selection");
+    await page.locator(".reader-return").click();
+    assert.equal(await page.locator("#share-step-1").evaluate(el => el === document.activeElement), true);
+    assert.equal(state.assetAttempts, 2);
+    assert.deepEqual(await storage(), before);
   } finally { await context?.close(); server.closeAllConnections?.(); await new Promise(resolve => server.close(resolve)); }
 });
 
@@ -498,6 +791,85 @@ test("share viewer keeps a failed image visible with a retry action when the app
   }
 });
 
+test("shared practice explains a pending image, the failing step and recovery without another grant", { timeout: 30_000 }, async () => {
+  const { baseUrl, server, state } = await startViewerServer({ multiImage: true });
+  const delayed = Promise.withResolvers();
+  let context;
+  try {
+    const launched = await launchPage(); context = launched.context; const page = launched.page;
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.route(baseUrl + "/s/api/assets/asset-2", async route => {
+      await delayed.promise;
+      await route.fulfill({ status: 503, json: { code: "ASSET_UNAVAILABLE" } });
+    }, { times: 1 });
+    await page.goto(`${baseUrl}/s/#token=${SHARE_TOKEN}`);
+    await page.locator("#share-passcode").fill("correct-passcode");
+    await page.locator("#share-submit").click();
+    const note = page.locator(".reader-print-note");
+    const launch = page.locator(".reader-practice");
+    await page.locator("#reader-step-1 img").waitFor();
+    assert.ok(await launch.isDisabled());
+    assert.match(await note.innerText(), /練習と印刷.*読み込んでいます/);
+    delayed.resolve();
+    const retry = page.locator("#reader-step-2 .share-image-retry");
+    await retry.waitFor();
+    assert.ok(await launch.isDisabled());
+    assert.ok(await page.locator(".reader-print").isDisabled());
+    assert.match(await note.innerText(), /練習と印刷.*手順 2 .*「画像をもう一度読み込む」/);
+    assert.ok(await note.evaluate(el => el.scrollWidth <= el.clientWidth));
+    const jump = page.getByRole("button", { name: "手順 2 の画像へ", exact: true });
+    assert.equal(await jump.count(), 1);
+    assert.ok((await jump.boundingBox()).height >= 44);
+    const attempts = state.assetAttempts;
+    await jump.press("Enter");
+    assert.equal(state.assetAttempts, attempts, "locating a missing picture must not fetch it");
+    assert.equal(await retry.evaluate(node => {
+      const r = node.getBoundingClientRect();
+      return node === document.activeElement && [r.top + 2, r.bottom - 2].every(y =>
+        node.contains(document.elementFromPoint(r.x + 10, y)));
+    }), true);
+    assert.equal(await page.locator("#reader-step-2[data-current=true]").count(), 1);
+    await retry.press("Enter");
+    await page.locator(".reader-practice:enabled").waitFor();
+    assert.ok(await jump.isHidden());
+    assert.equal(await page.locator("#reader-step-2 .reader-image-zoom:focus").count(), 1);
+    assert.ok(await page.locator(".reader-print").isEnabled());
+    assert.ok(await note.isHidden());
+    assert.equal(state.tokens.length, 1);
+    assert.deepEqual(state.assetGrants, [SHARE_GRANT, SHARE_GRANT]);
+  } finally {
+    delayed.resolve();
+    await context?.close();
+    server.closeAllConnections?.();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
+test("a missing share logo points to the original link without inventing a retryable step", { timeout: 30_000 }, async () => {
+  const { baseUrl, server } = await startViewerServer({ multiImage: true });
+  let context;
+  try {
+    const launched = await launchPage(); context = launched.context; const page = launched.page;
+    await page.route(baseUrl + "/s/api/logos/synthetic-logo", route => route.fulfill({ status: 404 }));
+    await page.goto(`${baseUrl}/s/#token=${SHARE_TOKEN}`);
+    await page.locator("#share-passcode").fill("correct-passcode");
+    await page.locator("#share-submit").click();
+    await page.locator(".reader-document-header .share-image-error").waitFor();
+    await page.locator("#reader-step-2 img").waitFor();
+    assert.ok(await page.locator(".reader-practice").isDisabled());
+    assert.ok(await page.locator(".reader-print").isDisabled());
+    assert.match(await page.locator(".reader-print-note").innerText(), /練習と印刷/);
+    assert.match(await page.locator(".reader-document-header").innerText(), /元の共有リンク/);
+    assert.doesNotMatch(await page.locator(".reader-print-note").innerText(), /画像をもう一度読み込む/);
+    assert.equal(await page.locator(".share-image-retry:visible").count(), 0);
+    assert.equal(await page.locator(".reader-find-image:visible").count(), 0);
+  } finally {
+    await context?.close();
+    server.closeAllConnections?.();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
 test("share viewer retries a failed image with the retained grant", { timeout: 30_000 }, async () => {
   const { baseUrl, server, state } = await startViewerServer({ assetStatuses: [500, 200] });
   let context;
@@ -512,6 +884,10 @@ test("share viewer retries a failed image with the retained grant", { timeout: 3
     await page.locator(".share-image-retry").waitFor();
     assert.equal(state.assetAttempts, 1);
     assert.equal(await page.locator(".reader-print").isDisabled(), true);
+    assert.equal(await page.locator(".reader-practice").count(), 0);
+    const warning = await page.locator(".reader-print-note").innerText();
+    assert.match(warning, /印刷.*手順 1 .*「画像をもう一度読み込む」/);
+    assert.doesNotMatch(warning, /練習/);
     await page.emulateMedia({media:"print"});
     assert.equal(await page.locator(".reader-layout").isHidden(), true, "画像の欠けた手順書は直接印刷でも出力しない");
     await page.emulateMedia({media:"screen"});

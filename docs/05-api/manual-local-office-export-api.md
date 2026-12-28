@@ -49,7 +49,7 @@ PDF は [FR-014 の保存・出力契約](./guest-onboarding-and-claim-api.md) �
 
 ### 拡張機能からの出力（DEC-119～121）
 
-1. 拡張は `action=office` と `officeFormat=docx|pptx` を指定し、下書き ID、`handoffId`、起動ごとの `launchId`、形式、`draftFingerprint`、有効期限を端末に保存する。0.2.0 は `claimProtocol=2` を付け、`meccha-manual/cloud-claim-v2` を使う。旧画面では送信も出力も止める。現行 Web は 0.1.9 の従来の起動を v1 で扱う。v2 の失敗時に v1 へ切り替えない。
+1. 拡張は `action=office` と `officeFormat=docx|pptx` を指定し、下書き ID、`handoffId`、起動ごとの `launchId`、形式、`draftFingerprint`、有効期限を端末に保存する。0.2.0、0.2.1 は `claimProtocol=2` を付け、`meccha-manual/cloud-claim-v2` を使う。旧画面では送信も出力も止める。現行 Web は 0.1.9 の従来の起動を v1 で扱う。v2 の失敗時に v1 へ切り替えない。
 2. [ゲストの保存契約](./guest-onboarding-and-claim-api.md)に従い、認証済みセッションがあれば再利用する。Web で保存先、目的の形式、手順書の概要を確認し、「この内容で保存する」を選ぶ。確認した保存先と版を照合して本文と加工した画像をワークスペースに保存する。新規は `expectedWorkspaceId`、既存の更新は `target` を使う。端末の原稿も残す。
 3. 開いたままの編集画面は、同じ操作の `completed` 通知で生成を再開できる。下書き単位のロック内で未処理の出力要求を読み直し、操作・形式・指紋・期限・端末の版を検査する。生成を始める前に要求を消費し、複数の編集タブがあっても同じ要求で二重にダウンロードしない。別のタブで確認画面を開いて取り消しただけでは原稿の版は変わらない。
 4. 利用者はブラウザのダウンロード一覧を確認する。ファイルがなければ保存完了画面の「編集画面を開く」から作成結果を確認できる。既に要求を消費済みの場合は再ダウンロードしない。

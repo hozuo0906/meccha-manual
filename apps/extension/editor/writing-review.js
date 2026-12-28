@@ -55,14 +55,34 @@ export function createWritingReview({ draft, screenshotFor, imageStatus, openZoo
   const composing = new Set();
   const edits = new Map();
 
+  function showCandidates(items) {
+    const control = get("editWording");
+    if (!control) return;
+    control.hidden = !items.length;
+    control.disabled = blocked();
+    const count = items.length + "件";
+    const badge = control.querySelector(".writing-candidates");
+    if (badge.textContent !== count) badge.textContent = count;
+    const scope = items.length === 1 ? "手順" + items[0].step.order + "の記録文" : "記録した" + items.length + "手順の文案";
+    const description = items.length ? scope + "を見直します。「反映する」まで説明は変わりません。" : "";
+    if (control.title !== description) {
+      control.title = description;
+      if (description) control.setAttribute("aria-description", description);
+      else control.removeAttribute("aria-description");
+    }
+    const menu = control.closest(".step-heading").querySelector(".step-menu summary");
+    const inMenu = items.length && control.closest(".step-controls");
+    const hint = inMenu ? "操作文を整える（" + count + "）、並べ替え・複製・削除" : "手順の操作（並べ替え・複製・削除など）";
+    if (menu.title !== hint) {
+      menu.title = hint;
+      if (inMenu) menu.setAttribute("aria-description", hint);
+      else menu.removeAttribute("aria-description");
+    }
+  }
+
   function refresh() {
     const items = suggestions(draft.steps);
-    const control = get("editWording");
-    if (control) {
-      control.hidden = !items.length;
-      control.disabled = blocked();
-      control.title = "操作文を整える（" + items.length + "手順）";
-    }
+    showCandidates(items);
     const prompts = items.filter((item) => item.kind);
     const options = prompts.filter((item) => item.kind === "option").length;
     const hasTarget = prompts.some((item) => item.kind === "target");
@@ -81,11 +101,18 @@ export function createWritingReview({ draft, screenshotFor, imageStatus, openZoo
     for (const row of rows) {
       const value = row.value || "";
       const text = row.item.text(value, polish.checked);
-      if (text !== row.item.before) edits.set(row.item.id, text);
+      const changed = text !== row.item.before;
+      if (changed) edits.set(row.item.id, text);
       if (row.preview.textContent !== text) row.preview.textContent = text;
-      row.preview.dataset.changed = String(text !== row.item.before);
+      if (row.example.dataset.changed !== String(changed)) {
+        row.example.dataset.changed = String(changed);
+        row.status.textContent = changed ? "変更案" : "現在";
+        if (row.before) row.before.hidden = !changed;
+      }
     }
-    get("writingCount").textContent = edits.size ? edits.size + "手順を変更" : "変更なし";
+    // The count is a live region. Typing into the same proposal should be quiet.
+    const count = get("writingCount"), message = edits.size ? edits.size + "手順を変更" : "変更なし";
+    if (count.textContent !== message) count.textContent = message;
     applyButton.disabled = !edits.size || composing.size > 0 || blocked();
   }
 
@@ -130,6 +157,16 @@ export function createWritingReview({ draft, screenshotFor, imageStatus, openZoo
     }
   }
 
+  // Only scroll the review list, never the document or the editing surface.
+  // Keep the input visible even if the proposal is taller than the dialog.
+  function revealProposal(input, example) {
+    if (!dialog.open || document.activeElement !== input) return;
+    const bounds = list.getBoundingClientRect();
+    const clipped = example.getBoundingClientRect().bottom - bounds.bottom + 6;
+    const space = input.getBoundingClientRect().top - bounds.top - 6;
+    if (clipped > 0 && space > 0) list.scrollTop += Math.min(clipped, space);
+  }
+
   function rowFor(item) {
     const node = document.createElement("li");
     const number = document.createElement("span");
@@ -138,8 +175,13 @@ export function createWritingReview({ draft, screenshotFor, imageStatus, openZoo
     const label = document.createElement("label");
     label.append(number, item.label || "定型文");
     node.append(label);
+    const example = document.createElement("div");
+    example.className = "writing-example";
+    example.id = "writingExample-" + item.step.order;
+    const status = document.createElement("span");
     const preview = document.createElement("p");
-    const row = { item, preview };
+    example.append(status, preview);
+    const row = { item, example, status, preview };
     if (item.kind) {
       const input = document.createElement("input");
       input.type = "text";
@@ -149,13 +191,14 @@ export function createWritingReview({ draft, screenshotFor, imageStatus, openZoo
       input.autocomplete = "off";
       input.placeholder = item.placeholder;
       label.htmlFor = input.id;
-      input.setAttribute("aria-describedby", "writingHint");
+      input.setAttribute("aria-describedby", "writingHint " + example.id);
       input.addEventListener("compositionstart", () => { composing.add(input); update(); });
       function read(event) {
         if (event.isComposing) { composing.add(input); update(); return; }
         composing.delete(input);
         row.value = input.value.trim();
         update();
+        requestAnimationFrame(() => revealProposal(input, example));
       }
       input.addEventListener("input", read);
       input.addEventListener("compositionend", read);
@@ -171,11 +214,12 @@ export function createWritingReview({ draft, screenshotFor, imageStatus, openZoo
       node.append(input);
     } else {
       const before = document.createElement("small");
-      before.textContent = item.before;
+      before.textContent = "現在　" + item.before;
+      row.before = before;
       node.append(before);
     }
     preview.className = "writing-preview";
-    node.append(preview);
+    node.append(example);
     (item.kind ? fields : changes).append(node);
     return row;
   }
