@@ -68,11 +68,15 @@
         <button type="button" data-close-panel="navigation" class="panel-close quiet" data-icon="close" aria-label="手順一覧を閉じる"></button>
       </div>
       <div class="review-progress">
-        <div><span id="reviewCount"></span><button type="button" id="jumpReview" class="text-button" hidden>次の要確認へ</button></div>
+        <div>
+          <span id="reviewCount"></span>
+          <button type="button" id="jumpReview" class="text-button" hidden>次の要確認へ</button>
+          <span id="reviewDone" hidden></span>
+        </div>
         <progress id="reviewProgress" value="0" max="1" aria-label="画像の確認状況"></progress>
         <div id="recordingSuggestions">
           <button id="quickCopy" type="button" aria-haspopup="dialog" hidden data-icon="copy"><span></span><small></small></button>
-          <button id="organizeSteps" type="button" class="secondary" aria-haspopup="dialog" hidden data-icon="organize">この手順書を整理 <span></span></button>
+          <button id="organizeSteps" type="button" class="secondary" aria-haspopup="dialog" hidden data-icon="organize">途中の画面を外す <span></span></button>
         </div>
       </div>
       <ol id="steps" aria-describedby="stepKeys"></ol>
@@ -102,7 +106,7 @@
         <button class="quiet" type="button" data-open-tool="mask" data-icon="mask">黒塗り</button>
         <button class="quiet" type="button" data-open-tool="replacement" data-icon="replace">架空の値に置換</button>
         <p id="privacySummary" class="hint"></p>
-        <button id="reviewPrivacy" type="button" class="text-button" aria-controls="privacyDetail" aria-expanded="false">置換箇所を確認</button>
+        <button id="reviewPrivacy" type="button" class="text-button" aria-controls="privacyDetail" aria-expanded="false">確認案内を表示</button>
         <div id="privacyDetail" class="hint" hidden></div>
       </div>
       <div id="imageRecovery"></div>
@@ -160,9 +164,10 @@
       </div>
       <button id="dismissZoom" type="button" class="quiet" data-icon="close" aria-label="拡大表示を閉じる" autofocus></button>
     </header>
-    <div id="zoomViewport" tabindex="0" aria-label="拡大画像。スクロールまたは矢印キーで移動">
+    <div id="zoomViewport" role="group" tabindex="0" aria-label="拡大画像。スクロールまたは矢印キーで移動" aria-describedby="zoomHelp">
       <canvas id="zoomCanvas" role="img"></canvas>
     </div>
+    <p id="zoomHelp">スクロールや矢印キーで移動</p>
     <footer>
       <button type="button" id="zoomSmaller" class="quiet" aria-label="画像を縮小">−</button>
       <output id="actualZoom" aria-label="画像の倍率"></output>
@@ -193,7 +198,7 @@
   </dialog>
   <dialog id="cleanupDialog" aria-labelledby="cleanupTitle" aria-describedby="cleanupHint">
     <form method="dialog">
-      <h2 id="cleanupTitle">この手順書を整理</h2>
+      <h2 id="cleanupTitle">途中の画面を外す</h2>
       <p id="cleanupHint">クリック後に記録された途中の画面を、この手順書から直接外します。最後の結果画面は残ります。</p>
       <ul id="cleanupChoices"></ul>
       <div class="cleanup-result"><strong id="cleanupResult" role="status"></strong><span>編集画面で取り消せます</span></div>
@@ -215,12 +220,24 @@
       <a id="openCurrentDraft" target="_blank" rel="noopener noreferrer">最新版を開く</a>
     </footer>
   </dialog>
+  <dialog id="discardPrompt" role="alertdialog" aria-labelledby="discardTitle" aria-describedby="discardMessage">
+    <form method="dialog">
+      <h2 id="discardTitle">入力した内容を破棄しますか？</h2>
+      <p id="discardMessage">この画面で入力した内容が消えます。元の手順書は変わりません。</p>
+      <footer>
+        <button type="submit" value="keep" id="keepText" autofocus>入力を続ける</button>
+        <button type="submit" value="discard" id="discardText" class="secondary">破棄する</button>
+      </footer>
+    </form>
+  </dialog>
   <dialog id="copyDialog" aria-labelledby="copyTitle" aria-describedby="copyHint">
     <template id="copyOptionTemplate">
-      <label class="copy-option">
-        <span>項目名（任意）<small>個人情報は入力しない</small></span>
-        <input type="text" autocomplete="off" spellcheck="false" maxlength="64">
-      </label>
+      <div class="copy-prompt">
+        <label class="copy-option">
+          <span>項目名（任意）<small>個人情報は入力しない</small></span>
+          <input type="text" autocomplete="off" spellcheck="false" maxlength="64">
+        </label>
+      </div>
     </template>
     <form method="dialog" id="copyForm">
       <div id="copyFields">
@@ -230,6 +247,7 @@
         <input id="copyName" required maxlength="64" autocomplete="off">
         <div id="copyProposal" hidden>
           <label><input type="checkbox" id="applyWording">「です・ます」調にする</label>
+          <button class="text-button" type="button" aria-controls="copyChoices" id="copyJump" aria-description="項目名、操作箇所の名前、確認点を任意で補えます。最初の空欄に移り、入力済みなら先頭の欄に戻ります。" hidden></button>
           <button class="text-button" type="button" aria-controls="copyChoices" id="showOmitted"></button>
         </div>
         <div class="copy-options">
@@ -257,6 +275,7 @@
     <section id="copyDone" hidden>
       <h2 id="copyDoneTitle">この端末に複製しました</h2>
       <p id="copySummary"></p>
+      <ol id="copyNext" aria-label="下書きを開いたら"></ol>
       <footer>
         <button type="button" class="secondary" id="closeCopy">閉じる</button>
         <a id="openCopy" target="_blank" rel="noopener noreferrer">複製を開く</a>
@@ -274,6 +293,7 @@
       <button id="readerMode" type="button" class="secondary" data-icon="book" aria-pressed="false">1手順ずつ</button>
       <button id="readerPractice" type="button" data-icon="play" aria-pressed="false" aria-label="操作を練習" hidden><span>操作を練習</span></button>
     </header>
+    <p id="practicePaused" hidden></p>
     <div class="reader-layout">
       <nav aria-label="プレビューの目次" aria-describedby="readerKeys">
         <h2>目次<span aria-hidden="true">↑ ↓ で移動</span></h2>
@@ -293,10 +313,12 @@
           <div id="readerSteps"></div>
           <div id="practiceDone" hidden>
             <span data-icon="check" aria-hidden="true"></span>
-            <h3 tabindex="-1" aria-describedby="practiceResult"></h3>
+            <h3 tabindex="-1" aria-describedby="practiceResult practicePending"></h3>
             <p id="practiceResult"></p>
+            <div id="practicePending" hidden><strong></strong><p></p></div>
             <div class="practice-options">
               <button id="practiceResume" type="button" data-icon="next" hidden>残りの枠を練習</button>
+              <button id="practiceRead" type="button" data-icon="book" hidden>最初から読む</button>
               <button id="practiceReplay" type="button" data-icon="play">もう一度練習</button>
             </div>
           </div>
@@ -309,7 +331,32 @@
       <button id="readerNext" type="button" data-icon="next" aria-description="次の手順を表示">次へ</button>
     </footer>
   </dialog>
-  <dialog id="outputGate" class="output-gate" aria-labelledby="outputGateTitle"><form method="dialog"><header><img class="gate-mark" src="../assets/meccha-manual-mascot-me-clear-eyes.png" width="46" height="46" alt=""><h2 id="outputGateTitle">クラウドに保存する内容を確認</h2><button id="cancelOutput" value="cancel" type="submit" class="secondary" aria-label="閉じる（編集に戻る）">閉じる</button></header><h3 id="outputSummaryTitle"></h3><p id="outputSummary" class="save-state"></p><div id="outputIssues"></div><button id="writingFromOutput" type="button" class="text-button" aria-haspopup="dialog" hidden></button><dl><dt>端末の下書き</dt><dd>この端末に保存され、ログインを閉じても残ります</dd><dt>クラウドの保存先</dt><dd>ログイン後、ワークスペースを確認します</dd></dl><p class="privacy-note">撮影時は画像を加工せず端末に保持し、操作文へ入力値を保存しません。画像と操作文を確認し、必要な置換・黒塗りを明示的に適用してください。</p><p class="local-note">ワークスペースに保存しても、共有リンクは作成されません。共有する版・閲覧範囲・期限・パスコードは次の画面で確認します。</p><div class="gate-actions"><button id="startRegistration" type="button">ログインしてクラウドに保存</button><button id="startShare" type="button">保存して共有の設定へ</button><button id="activateHandoff" type="button" class="secondary" hidden>準備画面を表示</button></div><div id="handoffProgress" class="handoff-progress" hidden><p id="handoffProgressText">保存先を準備しています。</p></div><p id="gateStatus" role="status" aria-live="polite"></p></form></dialog>
+  <dialog id="outputGate" class="output-gate" aria-labelledby="outputGateTitle">
+    <form method="dialog">
+      <header>
+        <img class="gate-mark" src="../assets/meccha-manual-mascot-me-clear-eyes.png" width="46" height="46" alt="">
+        <h2 id="outputGateTitle">クラウドに保存する内容を確認</h2>
+        <button id="cancelOutput" value="cancel" type="submit" class="secondary" aria-label="閉じる（編集に戻る）">閉じる</button>
+      </header>
+      <h3 id="outputSummaryTitle"></h3>
+      <p id="outputSummary" class="save-state"></p>
+      <div id="outputIssues"></div>
+      <button id="writingFromOutput" type="button" class="text-button" aria-haspopup="dialog" hidden></button>
+      <dl>
+        <dt>端末の下書き</dt><dd>ログインを途中で閉じても残ります。</dd>
+        <dt>保存先</dt><dd>ログイン後にワークスペースを確認します。保存先のメンバーも手順書を閲覧できます。</dd>
+      </dl>
+      <p class="privacy-note">入力値は操作文に記録しませんが、端末に保存した画像には写ることがあります。<strong>保存前に画像と操作文を確認し、必要な箇所を黒塗り・置換してください。</strong></p>
+      <p class="local-note" id="outputNext">保存しても共有リンクは作成されません。</p>
+      <div class="gate-actions">
+        <button id="startRegistration" type="button" aria-describedby="outputNext">ログインしてクラウドに保存</button>
+        <button id="startShare" type="button" aria-describedby="outputNext">保存して共有の設定へ</button>
+        <button id="activateHandoff" type="button" class="secondary" hidden>準備画面を表示</button>
+      </div>
+      <div id="handoffProgress" class="handoff-progress" hidden><p id="handoffProgressText">保存先を準備しています。</p></div>
+      <p id="gateStatus" role="status" aria-live="polite"></p>
+    </form>
+  </dialog>
 </main>
 <script type="module" src="editor.js"></script>
 </body>

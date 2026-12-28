@@ -190,15 +190,19 @@ button:disabled {opacity:.5;cursor:not-allowed}
 #share-auth button {margin-top:6px;font-size:16px;min-height:48px}
 #share-auth button:hover:enabled,.reader-next:hover:enabled {background:#054d49;color:white}
 .reader-layout {display:grid;grid-template-columns:clamp(220px,20vw,260px) minmax(0,1fr);gap:28px;align-items:start}
-.reader-toc {position:sticky;top:16px;max-height:calc(100dvh - 32px);overflow:auto;scroll-padding:8px;overscroll-behavior:contain}
+.reader-toc {position:sticky;top:16px;max-height:calc(100dvh - 104px);overflow:auto;scroll-padding:8px;overscroll-behavior:contain}
 .reader-toc h2 {font-size:15px;margin:8px 8px 10px}
 .reader-toc summary {display:none}
+/* Keep the focused mobile disclosure until resize hands focus to the outline. */
+.reader-toc summary:focus {display:list-item}
 .reader-toc ol {list-style:none;margin:0;padding:4px;display:grid;gap:4px}
 .reader-toc a {
   display:grid;grid-template-columns:28px minmax(0,1fr);align-items:center;gap:10px;min-height:48px;
   padding:10px;border-radius:9px;font-size:14px;line-height:1.6;color:var(--ink);text-decoration:none;
 }
 .reader-toc a:hover {background:white}
+.reader-toc a:focus-visible {outline-offset:-3px}
+.reader-toc-help {margin:0 8px 10px;font-size:13px;color:var(--muted)}
 .reader-toc a[aria-current=step] {background:#e0f2eb;color:#074d49;font-weight:700}
 .reader-link-title {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .reader-number {
@@ -211,18 +215,34 @@ button:disabled {opacity:.5;cursor:not-allowed}
   min-width:0;padding:24px clamp(20px,2.5vw,36px) 36px;background:white;border:1px solid var(--line);
   border-top:4px solid var(--reader-accent,#08645f);border-radius:14px;
 }
-.reader-document-header {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px 22px;align-items:start;margin:0 0 12px}
+.reader-document-header {display:grid;grid-template-columns:minmax(0,1fr);gap:10px;align-items:start;margin:0 0 12px}
+.reader-document[data-at-heading] {overflow-anchor:none}
 .reader-document-header h2 {grid-column:1;font-size:clamp(24px,2.6vw,32px);line-height:1.45;margin:0;letter-spacing:-.025em}
 .reader-team-logo {grid-column:1/-1;justify-self:start;width:auto;height:auto;max-width:180px;max-height:64px;object-fit:contain;object-position:left}
 .reader-description {grid-column:1;white-space:pre-wrap;line-height:1.8;color:var(--muted);margin:0}
-.reader-print {grid-column:2;grid-row:1;justify-self:end;white-space:nowrap}
-.reader-document-header:has(.reader-team-logo) .reader-print {grid-row:2}
+.reader-navigation .reader-print {white-space:nowrap;color:var(--teal);min-width:44px}
 .reader-print-note,.reader-document-header .share-image-error {grid-column:1/-1;margin:0;font-size:13px;color:var(--muted)}
 .reader-document-header .share-image-error {color:#a5352d}
-.reader-find-image {grid-column:1/-1;justify-self:start;color:var(--teal)}
+.reader-dock {position:sticky;top:var(--sticky-top);z-index:3;background:white}
+.reader-preparation {
+  display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 10px;
+  background:#f1f7f7;border-radius:0 0 8px 8px;line-height:1.5
+}
+.reader-preparation[data-error] {background:#fff4e8}
+.reader-preparation[data-error] .reader-print-note {color:#77370c}
+.reader-preparation .reader-find-image {
+  flex:none;white-space:nowrap;color:var(--teal);font-size:13px;padding:6px 9px
+}
+.reader-remaining {color:var(--teal);font-size:13px;font-weight:650;white-space:nowrap;font-variant-numeric:tabular-nums}
+@media(max-width:480px),(max-height:500px) {
+  .reader-preparation {padding:4px 6px;gap:6px}
+  .reader-preparation .reader-print-note,.reader-preparation .reader-remaining {font-size:12px}
+  .reader-preparation .reader-find-image {padding-inline:5px}
+}
+@media print { .reader-dock {display:none} }
 .reader-navigation {
-  position:sticky;top:var(--sticky-top);z-index:3;background:white;
-  display:flex;gap:8px;align-items:center;padding:8px 0 12px;
+  position:relative;background:white;
+  display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 0 12px;
 }
 .reader-current {font-weight:650;font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .reader-navigation button {min-width:110px}
@@ -254,6 +274,14 @@ button:disabled {opacity:.5;cursor:not-allowed}
 .reader-image-state:has(.share-image-error:not([hidden]))~* {display:none}
 .share-image-status,.share-image-error,.share-image-empty {margin:0;color:var(--muted);font-size:14px}
 .share-image-error {color:#a5352d}
+.reader-back-to-reading {
+  display:flex;align-items:center;gap:8px;min-height:44px;max-width:100%;margin:12px 0 0;
+  border-color:#aed1cc;background:#edf8f5;color:var(--teal);font-size:14px
+}
+.reader-back-to-reading::before {content:"";flex:none;width:7px;height:7px;border:solid currentColor;border-width:0 0 2px 2px;transform:rotate(45deg)}
+@media(prefers-reduced-motion:no-preference) {
+  .reader-back-to-reading,.reader-preparation[data-error]:not([hidden]) {animation:reader-reveal 150ms ease-out}
+}
 .reader-image-frame {aspect-ratio:16/9;max-height:600px;display:flex;align-items:center;justify-content:center}
 .reader-image-frame img {display:block;width:100%;height:100%;max-height:600px;object-fit:contain;cursor:zoom-in}
 .share-step-image-card {display:flex;align-items:center;flex-wrap:wrap}
@@ -266,6 +294,18 @@ button:disabled {opacity:.5;cursor:not-allowed}
 .reader-crop {display:none}
 .reader-spots .reader-switch-spot {padding-inline:10px;border:1px solid var(--line);white-space:nowrap}
 .reader-image-zoom {display:block;margin:2px 6px 2px auto;font-size:13px;color:var(--teal);border-color:transparent}
+@media screen and (min-width:761px) and (min-height:501px) {
+  .reader-spots,.reader-image-zoom {order:-1}
+  .reader-spots {margin:4px 0 4px 6px;flex-wrap:wrap}
+  .reader-spots button:focus-visible,.reader-image-zoom:focus-visible {outline-offset:-3px}
+  .share-step-image-card:has(.reader-spots) {background:#f2f9f7}
+  .reader-image-frame {background:white}
+  .reader-spot-label {flex:none}
+}
+@media screen and (min-width:981px) and (min-height:501px) {
+  .reader-spot {gap:16px}
+  .reader-crop {display:block;width:min(19vw,212px,calc(76px * var(--crop-ratio)));aspect-ratio:var(--crop-ratio);background-repeat:no-repeat;border-radius:6px;box-shadow:0 0 0 1px #678d89}
+}
 .reader-zoom-heading {display:flex;gap:6px;align-items:center}
 .reader-image-dialog [hidden] {display:none!important}
 .reader-zoom-toolbar .reader-zoom-spot {font-variant-numeric:tabular-nums}
@@ -301,6 +341,7 @@ button:disabled {opacity:.5;cursor:not-allowed}
 .reader-zoom-toolbar button[aria-pressed=true] {background:var(--mint);border-color:var(--teal)}
 .reader-zoom-hint {font-size:14px;margin:0;color:var(--muted)}
 .reader-image-stage {flex:1;min-height:0;overflow:auto;background:#edf2f3;overscroll-behavior:contain}
+.reader-image-stage[data-zoom=fit] img {cursor:zoom-in}
 .reader-image-stage:not([data-zoom=fit]) {cursor:grab;touch-action:pan-x pan-y pinch-zoom}
 .reader-image-stage img {max-width:none;max-height:none;height:auto;display:block}
 .reader-image-stage {display:flex;align-items:safe center;justify-content:safe center}
@@ -317,7 +358,7 @@ button:disabled {opacity:.5;cursor:not-allowed}
   .reader-layout {display:block}
   .reader-toc {top:0;z-index:5;max-height:none;background:white;border-radius:10px;overflow:visible;margin:0 0 12px}
   .reader-toc summary {display:list-item;padding:0 14px;line-height:48px;font-size:14px;font-weight:650;color:var(--teal)}
-  .reader-toc h2,.reader-toc .reader-progress {display:none}
+  .reader-toc h2,.reader-toc .reader-progress,.reader-toc-help {display:none}
   .reader-toc ol {
     position:absolute;top:100%;left:0;right:0;background:white;padding:8px;max-height:54dvh;
     overflow:auto;overscroll-behavior:contain;scroll-padding:8px;box-shadow:0 14px 28px #132b3526;border-radius:0 0 12px 12px;
@@ -375,6 +416,7 @@ button:disabled {opacity:.5;cursor:not-allowed}
 @media(prefers-reduced-motion:reduce) { .reader-meter::-webkit-progress-value {transition:none} }
 @media print {
   :root,body {background:white}
+  .reader-back-to-reading {display:none!important}
   .share-brand,#share-message,#share-auth,.reader-toc,.reader-print,.reader-print-note,.reader-find-image,.reader-navigation,.reader-image-zoom,.reader-spots,.reader-image-dialog,.reader-access-retry,.share-image-empty {display:none!important}
   .share-shell,.reader-document {margin:0;padding:0;max-width:none;background:white}
   .reader-document {border:0;border-top:4px solid var(--reader-accent,#08645f);border-radius:0;padding-top:12px;print-color-adjust:exact}
@@ -411,7 +453,10 @@ const SHARE_JS = `(() => {
   let grant = '', deadline = 0, expiryTimer = null, accessEpoch = 0, authEpoch = 0, accessController = null;
   let renderEpoch = 0, imageController = null, cleanupReader = () => {}, currentIndex = 0, positionKey = '';
   let imagePending = 0, imageFailures = 0, printButton = null;
-  const objectUrls = [];
+  const objectUrls = new Set();
+  function releaseUrl(url) {
+    if (objectUrls.delete(url)) URL.revokeObjectURL(url);
+  }
   const setMessage = (value) => { message.textContent = value; message.dataset.kind = value === '共有された手順書を表示しています。' ? 'ready' : value === 'パスコードを入力してください。' ? 'hint' : ''; };
   const validSecret = (value) => /^[A-Za-z0-9_-]{43}$/.test(value);
   const setState = (value) => { content.dataset.accessState = value; };
@@ -424,7 +469,7 @@ const SHARE_JS = `(() => {
   }
   function clearReader() {
     content.hidden = true; renderEpoch++; imageController?.abort(); cleanupReader(); cleanupReader = () => {};
-    content.replaceChildren(); objectUrls.splice(0).forEach(url => URL.revokeObjectURL(url));
+    content.replaceChildren(); objectUrls.forEach(releaseUrl);
     imagePending = 0; imageFailures = 0; printButton = null; delete content.dataset.printReady;
   }
   function endAccess(expired) {
@@ -454,14 +499,19 @@ const SHARE_JS = `(() => {
     const jump = content.querySelector('.reader-find-image');
     jump.hidden = !step;
     if (step) jump.textContent = '手順 ' + (Number(step.dataset.index) + 1) + ' の画像へ';
-    if (imageFailures) {
-      note.textContent = actions + 'は利用できません。' + (step
-        ? '手順 ' + (Number(step.dataset.index) + 1) + ' で「画像をもう一度読み込む」を押してください。'
-        : '元の共有リンクから開き直してください。');
-    } else {
-      note.textContent = imagePending ? actions + 'に使う画像を読み込んでいます…' : '';
-    }
-    note.hidden = !printButton.disabled;
+    const strip = note.parentElement;
+    strip.hidden = !printButton.disabled;
+    strip.toggleAttribute('data-error', imageFailures > 0);
+    const remaining = strip.querySelector('.reader-remaining');
+    remaining.hidden = imageFailures > 0 || !imagePending;
+    if (!remaining.hidden) remaining.textContent = 'あと' + imagePending + '件';
+    // Keep the counter out of the live region. Announce status transitions
+    // once, rather than interrupting the reader on each individual image.
+    const message = imageFailures ? actions + 'は保留中です。' + (step
+      ? '手順 ' + (Number(step.dataset.index) + 1) + ' で「画像をもう一度読み込む」を押してください。'
+      : '元の共有リンクから開き直してください。')
+      : imagePending ? actions + 'の画像を読み込んでいます' : '';
+    if (note.textContent !== message) note.textContent = message;
   }
   // All private assets use the same grant. A denied grant invalidates the entire
   // snapshot. An absent object or a transport error affects just that asset.
@@ -472,33 +522,51 @@ const SHARE_JS = `(() => {
     if (!response.ok) throw new Error('asset unavailable');
     return true;
   }
-  async function loadImage(image, assetId, status, error, retry, zoom, annotations = []) {
+  async function loadImage(image, assetId, status, error, retry, zoom, annotations, releaseTransfer) {
     const epoch = renderEpoch, signal = imageController.signal;
     const active = () => epoch === renderEpoch && !signal.aborted;
-    if (image.dataset.failed === 'true') { imageFailures--; delete image.dataset.failed; }
-    imagePending++; updatePrint(); zoom.disabled = true;
-    image.hidden = true; status.hidden = false; error.hidden = true; retry.hidden = true;
+    let sourceUrl;
     try {
-      const response = await fetch('/s/api/assets/' + encodeURIComponent(assetId), { headers: { Accept: 'image/*', 'X-Share-Grant': grant }, credentials: 'same-origin', cache: 'no-store', signal });
-      if (!checkAssetResponse(response, epoch)) return;
-      const blob = await response.blob(); if (!active()) return;
-      const url = URL.createObjectURL(blob); objectUrls.push(url); image.src = url;
-      await image.decode(); if (!active()) return;
+      let blob;
+      try {
+        const response = await fetch('/s/api/assets/' + encodeURIComponent(assetId), { headers: { Accept: 'image/*', 'X-Share-Grant': grant }, credentials: 'same-origin', cache: 'no-store', signal });
+        if (!checkAssetResponse(response, epoch)) return;
+        blob = await response.blob();
+      } finally {
+        // Keep a transfer slot only until the body is available. Decoding
+        // still counts toward pending images and the total work limit.
+        releaseTransfer();
+      }
+      if (!active()) return;
+      // For annotated images the source is private to this paint. Only
+      // attach the composited result to the reader, and release the source.
+      const source = annotations.length ? new Image() : image;
+      sourceUrl = URL.createObjectURL(blob); objectUrls.add(sourceUrl); source.src = sourceUrl;
+      await source.decode(); if (!active()) return;
       if (annotations.length) {
         if (!globalThis.MecchaImageTools) throw new Error('renderer unavailable');
-        const canvas = document.createElement('canvas'); canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
-        MecchaImageTools.drawScreenshot(canvas.getContext('2d'), image, { annotations, masks: [] });
-        const renderedBlob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png')); if (!active()) return;
+        const canvas = document.createElement('canvas');
+        let renderedBlob;
+        try {
+          MecchaImageTools.drawScreenshot(canvas.getContext('2d'), source, { annotations, masks: [] });
+          renderedBlob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+        } finally { canvas.width = canvas.height = 1; }
+        if (!active()) return;
         if (!renderedBlob) throw new Error('render failed');
-        const rendered = URL.createObjectURL(renderedBlob); objectUrls.push(rendered); image.src = rendered; await image.decode(); if (!active()) return;
+        const rendered = URL.createObjectURL(renderedBlob); objectUrls.add(rendered); image.src = rendered; await image.decode(); if (!active()) return;
       }
+      if (deadline <= Date.now()) { endAccess(true); return; }
       status.hidden = true; image.hidden = false; zoom.disabled = false;
     } catch {
       if (!active()) return;
+      releaseUrl(image.src); image.removeAttribute('src');
       imageFailures++; image.dataset.failed = 'true'; status.hidden = true;
       error.textContent = '画像を表示できませんでした。';
       error.hidden = false; retry.hidden = false;
-    } finally { if (active()) { imagePending--; updatePrint(); } }
+    } finally {
+      if (annotations.length) releaseUrl(sourceUrl);
+      if (active()) { imagePending--; updatePrint(); }
+    }
   }
   // Only call this after the final, annotated object URL has decoded. A CSS
   // crop reuses its pixels, without another asset request or canvas per step.
@@ -569,7 +637,10 @@ const SHARE_JS = `(() => {
       }
     });
     const tocHeading = document.createElement('h2'); tocHeading.textContent = 'この手順書の内容';
-    const links = document.createElement('ol'); const progress = document.createElement('p'); progress.className = 'reader-progress'; toc.append(summary, tocHeading, links, progress);
+    const help = document.createElement('p'); help.className = 'reader-toc-help'; help.id = 'reader-toc-help';
+    help.textContent = '↑↓ で選び、Enter で表示';
+    const links = document.createElement('ol'); links.setAttribute('aria-describedby', help.id);
+    const progress = document.createElement('p'); progress.className = 'reader-progress'; toc.append(summary, tocHeading, help, links, progress);
     const documentBody = document.createElement('div'); documentBody.className = 'reader-document';
     const navigation = document.createElement('nav'); navigation.className = 'reader-navigation'; navigation.setAttribute('aria-label', '手順の前後移動');
     const button = (text, className) => { const element = document.createElement('button'); element.type = 'button'; element.className = className; element.textContent = text; return element; };
@@ -583,22 +654,34 @@ const SHARE_JS = `(() => {
     meter.max = Math.max(steps.length, 1); meter.setAttribute('aria-label', '手順の進み具合');
     navigation.append(meter);
     const documentHeader = document.createElement('header'); documentHeader.className = 'reader-document-header';
-    const title = document.createElement('h2'); title.textContent = data.title || '手順書'; documentHeader.append(title); documentBody.append(documentHeader, navigation); layout.append(toc, documentBody); content.append(layout);
+    const dock = document.createElement('div'); dock.className = 'reader-dock'; dock.append(navigation);
+    const title = document.createElement('h2'); title.textContent = data.title || '手順書'; documentHeader.append(title); documentBody.append(documentHeader, dock); layout.append(toc, documentBody); content.append(layout);
     if (data.branding?.logoId) {
       imagePending++; const logo = document.createElement('img'); logo.className = 'reader-team-logo'; logo.alt = 'チームのロゴ'; logo.hidden = true; documentHeader.prepend(logo);
       fetch('/s/api/logos/' + encodeURIComponent(data.branding.logoId), { headers: { 'X-Share-Grant': grant }, credentials: 'same-origin', cache: 'no-store', signal: imageController.signal }).then(async response => {
         if (!checkAssetResponse(response, epoch)) return;
         const blob = await response.blob(); if (epoch !== renderEpoch) return;
-        const url = URL.createObjectURL(blob); objectUrls.push(url); logo.src = url; await logo.decode(); if (epoch === renderEpoch) logo.hidden = false;
-      }).catch(() => { if (epoch !== renderEpoch) return; imageFailures++; const warning = document.createElement('p'); warning.className = 'share-image-error'; warning.textContent = 'チームのロゴを読み込めませんでした。'; documentHeader.append(warning); }).finally(() => { if (epoch === renderEpoch) { imagePending--; updatePrint(); } });
+        const url = URL.createObjectURL(blob); objectUrls.add(url); logo.src = url; await logo.decode(); if (epoch === renderEpoch) logo.hidden = false;
+      }).catch(() => {
+        if (epoch !== renderEpoch) return;
+        imageFailures++;
+        const warning = document.createElement('p');
+        warning.className = 'share-image-error';
+        warning.textContent = 'チームのロゴを読み込めませんでした。元の共有リンクから開き直してください。';
+        documentHeader.append(warning);
+      }).finally(() => { if (epoch === renderEpoch) { imagePending--; updatePrint(); } });
     }
     printButton = button('PDF / 印刷', 'reader-print'); printButton.disabled = true;
     printButton.addEventListener('click', () => { if (deadline <= Date.now()) { endAccess(true); return; } if (!content.hidden && !imagePending && !imageFailures) window.print(); });
-    const actions = document.createElement('div'); actions.className = 'reader-actions'; actions.append(printButton);
+    printButton.setAttribute('aria-label', 'PDF / 印刷');
+    printButton.title = 'PDF / 印刷';
+    navigation.insertBefore(printButton, previous);
     const printNote = document.createElement('p'); printNote.className = 'reader-print-note'; printNote.setAttribute('role', 'status'); const findImage = button('', 'reader-find-image');
     findImage.hidden = true;
-    documentHeader.append(actions, printNote, findImage);
-    if (data.description) { const description = document.createElement('p'); description.className = 'reader-description'; description.textContent = data.description; documentHeader.insertBefore(description, actions); }
+    const strip = document.createElement('div'); strip.className = 'reader-preparation'; strip.hidden = true;
+    const remaining = document.createElement('span'); remaining.className = 'reader-remaining';
+    strip.append(printNote, remaining, findImage); dock.append(strip);
+    if (data.description) { const description = document.createElement('p'); description.className = 'reader-description'; description.textContent = data.description; documentHeader.append(description); }
     const dialog = document.createElement('dialog'); dialog.className = 'reader-image-dialog'; dialog.setAttribute('aria-labelledby', 'reader-zoom-title');
     const dialogTitle = document.createElement('h2'); dialogTitle.id = 'reader-zoom-title'; dialogTitle.textContent = '画像を拡大して確認';
     const toolbar = document.createElement('div'); toolbar.className = 'reader-zoom-toolbar';
@@ -607,8 +690,9 @@ const SHARE_JS = `(() => {
     const spotZoom = button('操作箇所', 'reader-zoom-spot'), more = button('次の箇所', 'reader-zoom-more');
     const zoomHeading = document.createElement('div'); zoomHeading.className = 'reader-zoom-heading'; zoomHeading.append(dialogTitle, close);
     toolbar.append(fit, enlarge, actual, spotZoom, more);
-    const hint = document.createElement('p'); hint.className = 'reader-zoom-hint'; hint.textContent = '拡大中はドラッグ、スクロール、矢印キーで画像を移動できます。';
+    const hint = document.createElement('p'); hint.className = 'reader-zoom-hint'; hint.id = 'reader-zoom-hint';
     const stage = document.createElement('div'); stage.className = 'reader-image-stage'; stage.tabIndex = 0; stage.setAttribute('aria-label', '拡大画像。矢印キーで表示位置を移動');
+    stage.setAttribute('role', 'group'); stage.setAttribute('aria-describedby', hint.id);
     const enlargedImage = document.createElement('img'); enlargedImage.className = 'reader-zoom-image'; enlargedImage.alt = '手順の拡大画像'; enlargedImage.draggable = false; stage.append(enlargedImage); dialog.append(zoomHeading, toolbar, hint, stage); document.body.append(dialog);
     let zoomTrigger = null, zoomSource = null, zoomSpots = null, drag = null;
     let zoomView = null;
@@ -619,6 +703,7 @@ const SHARE_JS = `(() => {
       const target = zoomSpots?.current();
       spotZoom.hidden = !target; more.hidden = !zoomSpots?.multiple;
       if (target) spotZoom.textContent = '操作箇所' + zoomSpots.count();
+      hint.textContent = mode === 'fit' ? '画像の読みたい箇所を押すと拡大します' : 'スクロールや矢印キーで移動できます';
 
       // In practice, show readable context from the beginning of the image.
       // The dedicated frame button remains available for jumping to the mark.
@@ -648,6 +733,13 @@ const SHARE_JS = `(() => {
     spotZoom.addEventListener('click', () => { if (zoomSpots) setZoom('spot'); });
     more.addEventListener('click', () => { if (zoomSpots) { zoomSpots.advance(); setZoom('spot'); } });
     fit.addEventListener('click', () => setZoom('fit'));
+    enlargedImage.addEventListener('click', event => {
+      if (!dialog.open || !zoomSource || stage.dataset.zoom !== 'fit' || event.detail !== 1) return;
+      const rect = enlargedImage.getBoundingClientRect();
+      setZoom(rect.width * 2 < zoomSource.naturalWidth ? 'actual' : '200', {
+        x: (event.clientX - rect.left) / rect.width, y: (event.clientY - rect.top) / rect.height
+      });
+    });
     enlarge.addEventListener('click', () => setZoom('200'));
     actual.addEventListener('click', () => setZoom('actual'));
     close.addEventListener('click', () => dialog.close());
@@ -678,7 +770,16 @@ const SHARE_JS = `(() => {
     stage.addEventListener('pointermove', event => { if (drag) { stage.scrollLeft = drag.left + drag.x - event.clientX; stage.scrollTop = drag.top + drag.y - event.clientY; } });
     stage.addEventListener('pointerup', () => { drag = null; }); stage.addEventListener('pointercancel', () => { drag = null; }); stage.addEventListener('lostpointercapture', () => { drag = null; });
     const items = [], tocLinks = [], zoomForStep = [];
-    let lastIndex = -1;
+    // Visiting a failed image is a detour. Keep the existing bookmark
+    // until the reader chooses a different step or scrolls on.
+    const backToReading = button('', 'reader-back-to-reading');
+    let lastIndex = -1, readingIndex = null;
+    const leaveDetour = () => { readingIndex = null; backToReading.remove(); };
+    const tabStop = link => {
+      const old = links.querySelector('a[tabindex="0"]');
+      if (old && old !== link) old.tabIndex = -1;
+      if (link) link.tabIndex = 0;
+    };
     const select = index => {
       currentIndex = Math.max(0, Math.min(index, steps.length - 1));
       if (currentIndex === lastIndex) return;
@@ -691,42 +792,133 @@ const SHARE_JS = `(() => {
       tocLinks[lastIndex]?.removeAttribute('aria-current');
       items[lastIndex]?.removeAttribute('data-current');
       tocLinks[currentIndex]?.setAttribute('aria-current', 'step');
+      if (!links.contains(document.activeElement)) tabStop(tocLinks[currentIndex]);
       items[currentIndex]?.setAttribute('data-current', 'true');
       lastIndex = currentIndex;
-      try { if (positionKey && steps.length) localStorage.setItem(positionKey, String(currentIndex)); } catch {}
+      try { if (positionKey && steps.length && readingIndex === null) localStorage.setItem(positionKey, String(currentIndex)); } catch {}
     };
     const revealCurrentLink = () => {
       if (!toc.open) return;
       const rail = innerWidth <= 760 ? links : toc;
-      const link = tocLinks[currentIndex]; if (!link || !rail.clientHeight) return;
+      const link = links.querySelector('a[tabindex="0"]'); if (!link || !rail.clientHeight) return;
       const row = link.getBoundingClientRect(), viewport = rail.getBoundingClientRect();
       if (row.top < viewport.top + 8) rail.scrollTop += row.top - viewport.top - 8;
-      else if (row.bottom > viewport.bottom - 8) rail.scrollTop += row.bottom - viewport.bottom + 8;
+      else if (row.bottom > Math.min(viewport.bottom, innerHeight) - 8) rail.scrollTop += row.bottom - Math.min(viewport.bottom, innerHeight) + 8;
     };
     toc.addEventListener('toggle', () => { if (toc.open) revealCurrentLink(); });
+    // Browsing the outline must not change the article or its saved position.
+    links.addEventListener('focusin', event => {
+      const link = event.target.closest('a');
+      if (link) { tabStop(link); revealCurrentLink(); }
+    });
+    links.addEventListener('focusout', event => {
+      if (links.contains(event.relatedTarget)) return;
+      tabStop(tocLinks[currentIndex]);
+      revealCurrentLink();
+    });
+    links.addEventListener('keydown', event => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing || event.defaultPrevented) return;
+      const at = tocLinks.indexOf(event.target);
+      if (at < 0) return;
+      const to = event.key === 'ArrowDown' ? Math.min(at + 1, tocLinks.length - 1)
+        : event.key === 'ArrowUp' ? Math.max(at - 1, 0)
+        : event.key === 'Home' ? 0 : event.key === 'End' ? tocLinks.length - 1 : null;
+      if (to === null) return;
+      event.preventDefault();
+      tocLinks[to].focus({ preventScroll: true });
+    });
+    toc.addEventListener('focusout', event => {
+      if (innerWidth <= 760 && event.relatedTarget && !toc.contains(event.relatedTarget)) toc.open = false;
+    });
     // A short last section can clamp several headings to the same scroll position.
     // Keep the step the reader explicitly chose until they scroll again.
     let targetY = null;
-    const go = (index, focus = false) => {
-      select(index); if (innerWidth <= 760) toc.open = false;
+    const revealControl = control => {
+      const rect = control.getBoundingClientRect();
+      const top = dock.getBoundingClientRect().bottom + 6;
+      if (rect.top >= top && rect.bottom <= innerHeight - 6) return;
+      window.scrollBy({ top: rect.top < top ? rect.top - top : rect.bottom - innerHeight + 6, behavior: 'instant' });
+      targetY = scrollY;
+    };
+    const alignHeading = (focus = false) => {
       const heading = items[currentIndex]?.querySelector('h3');
       if (heading) {
-        const inset = navigation.offsetHeight + (innerWidth <= 760 ? summary.offsetHeight : 0);
+        // Explicit navigation owns the anchor as earlier images resize.
+        // On manual scrolling give it back to the browser.
+        documentBody.setAttribute('data-at-heading', '');
+        const inset = dock.offsetHeight + (innerWidth <= 760 ? summary.offsetHeight : 0);
         window.scrollTo({top: Math.max(0, scrollY + heading.getBoundingClientRect().top - inset - 20), behavior: 'instant'});
         targetY = scrollY;
         if (focus) heading.focus({ preventScroll: true });
+        else if (items[currentIndex].contains(document.activeElement) && document.activeElement.matches('button')) revealControl(document.activeElement);
       }
       revealCurrentLink();
+    };
+    const go = (index, focus = false, detour = false) => {
+      if (!detour && index !== currentIndex) leaveDetour();
+      select(index); if (innerWidth <= 760) toc.open = false;
+      alignHeading(focus);
+    };
+    // After reflow a portrait scroll offset can be several steps past the
+    // selected heading in landscape. Re-anchor before scroll tracking runs.
+    let width = innerWidth, short = innerHeight <= 500;
+    addEventListener('resize', () => {
+      if (epoch !== renderEpoch || content.hidden) return;
+      if ((width <= 760) !== (innerWidth <= 760)) {
+        const hadFocus = toc.contains(document.activeElement);
+        toc.open = innerWidth > 760;
+        if (hadFocus) (toc.open ? tocLinks[currentIndex] : summary)?.focus({ preventScroll: true });
+      }
+      const reflow = width !== innerWidth || short !== (innerHeight <= 500);
+      width = innerWidth; short = innerHeight <= 500;
+      if (reflow && (targetY !== null || currentIndex > 0)) alignHeading();
+      else revealCurrentLink();
+    }, { signal: imageController.signal });
+    const dockSize = new ResizeObserver(() => {
+      if (epoch === renderEpoch && targetY !== null && Math.abs(scrollY - targetY) < 1 && !content.hidden) alignHeading();
+    });
+    dockSize.observe(dock);
+    // Reserve each pending slot before enabling print or practice. Work is
+    // local to this render and prioritized again whenever a slot is released.
+    const queue = [];
+    let running = 0, fetching = 0, scheduled = 0;
+    const drain = () => {
+      if (epoch !== renderEpoch || content.hidden || !queue.length) return;
+      if (deadline <= Date.now()) { endAccess(true); return; }
+      // Bound simultaneous requests and allow two extra paints to overlap.
+      while (queue.length && fetching < 8 && running < 10) {
+        // Reserve one of each eight starts for the oldest remaining asset.
+        // A slow cover can then load alongside a restored chapter at the end.
+        const inOrder = scheduled++ % 8 === 1;
+        const closest = queue[0].retry || inOrder ? 0 : queue.reduce((best, job, i) =>
+          Math.abs(job.index - currentIndex) < Math.abs(queue[best].index - currentIndex) ? i : best, 0);
+        const [job] = queue.splice(closest, 1);
+        running++; fetching++;
+        void job.load(() => { fetching--; drain(); }).finally(() => { running--; drain(); });
+      }
     };
     findImage.addEventListener('click', () => {
       if (epoch !== renderEpoch || content.hidden || dialog.open) return;
       if (deadline <= Date.now()) { endAccess(true); return; }
       const retry = documentBody.querySelector('.share-image-retry:not([hidden])');
       if (!retry) return;
-      go(Number(retry.closest('.share-step').dataset.index));
+      const index = Number(retry.closest('.share-step').dataset.index);
+      if (index !== currentIndex) {
+        readingIndex ??= currentIndex;
+        if (index === readingIndex) leaveDetour();
+        else {
+          backToReading.textContent = '読んでいた手順 ' + (readingIndex + 1) + ' に戻る';
+          retry.closest('.share-step-image-card').before(backToReading);
+        }
+      }
+      go(index, false, true);
       retry.focus({ preventScroll: true });
-      retry.scrollIntoView({ block: 'nearest', behavior: 'instant' });
-      targetY = scrollY;
+      revealControl(retry);
+    });
+    backToReading.addEventListener('click', () => {
+      if (epoch !== renderEpoch || content.hidden || dialog.open || readingIndex === null) return;
+      if (deadline <= Date.now()) { endAccess(true); return; }
+      go(readingIndex, true);
     });
     returnToStep.addEventListener('click', () => go(currentIndex, true));
     previous.addEventListener('click', () => {
@@ -747,6 +939,7 @@ const SHARE_JS = `(() => {
       const li = document.createElement('li'), link = document.createElement('a');
       const linkTitle = document.createElement('span'); linkTitle.className = 'reader-link-title'; linkTitle.textContent = caption;
       link.href = '#' + item.id; link.title = caption; link.setAttribute('aria-label', '手順 ' + number + '：' + caption);
+      link.tabIndex = -1;
       link.append(badge.cloneNode(true), linkTitle);
       link.addEventListener('click', event => { event.preventDefault(); go(index, true); });
       li.append(link); links.append(li); tocLinks.push(link);
@@ -776,27 +969,38 @@ const SHARE_JS = `(() => {
         };
         zoom.addEventListener('click', () => openZoom(zoom, 'fit'));
         zoomForStep[index] = (trigger, active) => openZoom(trigger, 'context', spots?.forPractice(active));
-        const load = async () => {
-          // Keep keyboard focus in this card while its retry button is hidden.
-          // A slow response must not pull the reader back from another step.
-          if (document.activeElement === retry) {
-            card.tabIndex = -1;
-            card.focus({ preventScroll: true });
-          }
-          await loadImage(image, step.assetId, status, error, retry, zoom, step.annotations || []);
+        const load = async releaseTransfer => {
+          await loadImage(image, step.assetId, status, error, retry, zoom, step.annotations || [], releaseTransfer);
           if (epoch !== renderEpoch) return;
-          if (document.activeElement === card) (retry.hidden ? zoom : retry).focus();
-          if (image.hidden || zoom.disabled || !step.annotations?.length) return;
-          const keepHeading = index < currentIndex && targetY !== null && Math.abs(scrollY - targetY) < 1;
-          spots = addSpots(image, step.annotations, number, openZoom);
-          if (spots && keepHeading) go(currentIndex);
+          const keepHeading = index < currentIndex && targetY !== null && Math.abs(scrollY - targetY) < 2;
+          if (!image.hidden && !zoom.disabled && step.annotations?.length) {
+            spots = addSpots(image, step.annotations, number, openZoom);
+          }
+          if (keepHeading && (spots || image.hidden)) alignHeading();
+          if (document.activeElement === card && currentIndex === index) {
+            const target = !retry.hidden ? retry : item.contains(backToReading) ? backToReading : zoom;
+            target.focus({ preventScroll: true });
+            revealControl(target);
+          }
         };
         retry.addEventListener('keydown', event => {
           if (event.repeat && event.key === 'Enter') event.preventDefault();
         });
-        retry.addEventListener('click', load);
+        retry.addEventListener('click', () => {
+          if (epoch !== renderEpoch || retry.hidden || image.dataset.failed !== 'true') return;
+          if (document.activeElement === retry) {
+            card.tabIndex = -1;
+            card.focus({ preventScroll: true });
+          }
+          imageFailures--; delete image.dataset.failed;
+          imagePending++; status.hidden = false; retry.hidden = error.hidden = true;
+          queue.unshift({ index, load, retry: true });
+          updatePrint(); drain();
+        });
         const imageState = document.createElement('div'); imageState.className = 'reader-image-state'; imageState.append(status, error, retry);
-        card.append(imageState, frame, zoom); item.append(card); void load();
+        card.append(imageState, frame, zoom); item.append(card);
+        image.hidden = true; imagePending++;
+        queue.push({ index, load });
       } else { const empty = document.createElement('p'); empty.className = 'share-image-empty'; empty.textContent = 'この手順には画像がありません。'; item.append(empty); }
       documentBody.append(item);
     }
@@ -805,23 +1009,29 @@ const SHARE_JS = `(() => {
       if (scrollFrame || content.hidden || dialog.open) return;
       scrollFrame = requestAnimationFrame(() => {
         scrollFrame = 0; if (epoch !== renderEpoch || content.hidden) return;
-        if (targetY !== null && Math.abs(scrollY - targetY) < 1) return;
+        if (targetY !== null && Math.abs(scrollY - targetY) < 2) return;
         targetY = null;
-        const threshold = navigation.getBoundingClientRect().bottom + 24;
+        documentBody.removeAttribute('data-at-heading');
+        const threshold = dock.getBoundingClientRect().bottom + 24;
         let selected = 0; for (const [i, item] of items.entries()) { if (item.getBoundingClientRect().top <= threshold) selected = i; else break; }
         if (items.length && scrollY > 0 && scrollY + innerHeight >= document.documentElement.scrollHeight - 2) selected = items.length - 1;
-        if (selected !== currentIndex) { select(selected); revealCurrentLink(); }
+        if (selected !== currentIndex) { leaveDetour(); select(selected); revealCurrentLink(); }
       });
     };
     addEventListener('scroll', onScroll, { passive: true });
-    const detachPractice = attachPractice(steps, items, actions, button, zoomForStep, () => {
+    const detachPractice = attachPractice(steps, items, navigation, button, zoomForStep, go, () => {
       if (epoch !== renderEpoch || content.hidden || document.visibilityState === 'hidden') return false;
       if (deadline <= Date.now()) { endAccess(true); return false; }
       return !imagePending && !imageFailures;
     });
-    cleanupReader = () => { detachPractice(); removeEventListener('scroll', onScroll); cancelAnimationFrame(scrollFrame); if (dialog.open) dialog.close(); dialog.remove(); document.body.classList.remove('reader-zoom-open'); };
+    cleanupReader = () => {
+      if (readingIndex !== null) currentIndex = readingIndex;
+      queue.length = 0; dockSize.disconnect(); detachPractice(); removeEventListener('scroll', onScroll);
+      cancelAnimationFrame(scrollFrame); if (dialog.open) dialog.close(); dialog.remove(); document.body.classList.remove('reader-zoom-open');
+    };
     content.hidden = false; select(currentIndex); updatePrint();
     if (currentIndex > 0) go(currentIndex);
+    drain();
   }
   async function revalidate() {
     if (!grant || document.visibilityState === 'hidden') return;
@@ -881,8 +1091,6 @@ const SHARE_JS = `(() => {
   passcode.addEventListener('input', () => showAuthError(''));
   passcode.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing && !submit.disabled) submit.click(); });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') suspend(); else resume(); });
-  let narrowReader = innerWidth <= 760;
-  addEventListener('resize', () => { const next = innerWidth <= 760; if(next === narrowReader) return; narrowReader = next; const toc = document.querySelector('.reader-toc'); if(toc) toc.open = !next; });
   addEventListener('pagehide', suspend); addEventListener('pageshow', resume); start();
 })();`;
 
