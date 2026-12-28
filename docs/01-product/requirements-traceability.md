@@ -8,7 +8,7 @@ Status: Accepted
 |---|---|---|
 | FR-001、002、004、022、NFR-001、007 | [保存確認と再開](../05-api/guest-onboarding-and-claim-api.md)。送信前に閲覧範囲を確認。保存先が不明な更新、再開、確定結果の回収を区別する | onboarding-ui、onboarding-recovery-actions、onboarding-ui-browser、onboarding-share-browser |
 | FR-002、003、NFR-001、004、007、AC-008、013、016、ADR-0025 | [メンバー追加と引継ぎ](../05-api/cloudflare-access-d1-api.md)。権限の明示選択、形式エラーと権限変更、所属先・本人の切替、転送前の入力破棄、利用停止 | app-auth、product-auth-browser |
-| FR-004、005、012、013、014、NFR-001、006、007、AC-011、030、031 | [原稿とリンクの表示](../05-api/api-contracts.md)。改題と保存の競合、共有期限の再確認、発行中と結果不明の再表示、期限後のコピー抑止、停止の取消と再発行、手順内の画像移動、練習枠、配布版の印刷条件 | cloud-manual-ui-browser、cloud-manual-uiux-browser、cloud-manual-sharing-ui、cloud-manual-sharing-failure-browser、share-viewer-browser |
+| FR-004、005、012、013、014、NFR-001、006、007、AC-011、030、031 | [原稿とリンクの表示](../05-api/api-contracts.md)。改題と保存の競合、共有期限の再確認、発行中と結果不明の再表示、同名の別原稿、認証切れ、期限後のコピー抑止、同時刻の再発行、停止の取消と再発行、手順内の画像移動、練習枠、配布版の印刷条件 | cloud-manual-ui-browser、cloud-manual-uiux-browser、cloud-manual-sharing-ui、cloud-manual-sharing-failure-browser、share-link-backend、share-viewer-browser |
 | FR-005、009、ADR-0040 | 画像追加直後に別のタブで永続化された版を確かめる。元の手順と画像の照合条件を保ち、書込み中の状態で検査を終えない | extension-editor-browser |
 
 ## 2026-12-28 TSM の手順を作る人と使う人（DEC-126）

@@ -709,7 +709,41 @@ export const CLOUD_MANUAL_JS = `(() => {
   function validPasscode(value) { const text = String(value || ""); return Array.from(text).length >= 12 && Array.from(text).length <= 128 && new TextEncoder().encode(text).byteLength <= 512 && !/[\\u0000-\\u001f\\u007f-\\u009f]/.test(text); }
   async function loadShareMetadata(manualId) { try { const result = await json(shareEndpoint(manualId)); return { state: result?.share || null, error: null }; } catch (error) { return { state: null, error }; } }
   function shareIsActive() { return Boolean(shareState && !shareState.revokedAt); }
-  async function revokeShare(manualId) { if (!mode.canWrite || detailData?.permissions?.canEdit === false) return; if (!shareState?.shareLinkId) return; if (shareBusy) { setMessage("別の共有操作を処理中です。完了後にお試しください。", "warning"); return; } const serial = requestSerial; const linkId = shareState.shareLinkId; const request = { serial, manualId }; shareRequest = request; shareBusy = true; try { await json(shareEndpoint(manualId), { method: "DELETE", body: JSON.stringify({ shareLinkId: linkId }) }); if (serial !== requestSerial || detailData?.manual?.id !== manualId) return; shareState = null; shareToken = null; sharePending = null; setMessage("共有リンクを停止しました。必要なら新しいリンクを作成してください。", "success"); shareBusy = false; shareRequest = null; renderDetail(detailData); } catch (error) { if (serial === requestSerial) { if (Number.isInteger(error?.status) && error.status >= 400 && error.status < 500) setMessage(error.message || "共有リンクを停止できません。", "error"); else setMessage("共有リンクを停止できたか確認できません。画面を閉じずに、共有設定の停止ボタンから同じリンクの停止を再試行してください。", "warning"); } } finally { if (shareRequest === request) { shareBusy = false; shareRequest = null; } } }
+  async function revokeShare(manualId) {
+    if (!mode.canWrite || detailData?.permissions?.canEdit === false || !shareState?.shareLinkId) return;
+    if (shareBusy) {
+      setMessage("別の共有操作を処理中です。完了後にお試しください。", "warning");
+      return;
+    }
+    const serial = requestSerial;
+    const linkId = shareState.shareLinkId;
+    const request = { serial, manualId };
+    const current = () => serial === requestSerial && detailData?.manual?.id === manualId && shareRequest === request;
+    shareRequest = request;
+    shareBusy = true;
+    try {
+      await json(shareEndpoint(manualId), { method: "DELETE", body: JSON.stringify({ shareLinkId: linkId }) });
+      if (!current()) return;
+      shareState = null;
+      shareToken = null;
+      if (sharePending?.manualId === manualId) sharePending = null;
+      setMessage("共有リンクを停止しました。必要なら新しいリンクを作成してください。", "success");
+      shareBusy = false;
+      shareRequest = null;
+      renderDetail(detailData);
+    } catch (error) {
+      if (!current()) return;
+      if (error?.status === 401) {
+        showManualAccessLost("ログイン状態を確認できないため、手順書を閉じました。再ログインし、共有設定で停止状況を確認してください。");
+      } else if (Number.isInteger(error?.status) && error.status >= 400 && error.status < 500) {
+        setMessage(error.message || "共有リンクを停止できません。", "error");
+      } else {
+        setMessage("共有リンクを停止できたか確認できません。画面を閉じずに、共有設定の停止ボタンから同じリンクの停止を再試行してください。", "warning");
+      }
+    } finally {
+      if (shareRequest === request) { shareBusy = false; shareRequest = null; }
+    }
+  }
   function shareUrl() { return location.origin + (shareState?.viewerPath || "/s/") + "#token=" + encodeURIComponent(shareToken || ""); }
   const creatingLink = "共有リンクを作成しています。";
   const retryNotice = "共有リンクの作成結果を確認できません。\\n期限とパスコードは前回と同じです。";
@@ -802,11 +836,14 @@ export const CLOUD_MANUAL_JS = `(() => {
         permission: result.permission, viewerPath: result.viewerPath || "/s/" };
       sharePending = null;
       issued = true;
-      setMessage("共有リンクを作成しました。作成時点の内容が共有されます。", "success");
+      setMessage("共有リンクを作成しました。作成時点の内容が共有されます。", "success", true);
     } catch (error) {
       if (current()) {
         shareToken = null;
-        if ([400, 403, 409].includes(error.status)) {
+        if (error.status === 401) {
+          const unknown = retry ? "前回の作成結果は不明です。" : "";
+          showManualAccessLost(unknown + "ログイン状態を確認できないため、手順書を閉じました。再ログインし、共有設定で発行状況を確認してください。");
+        } else if ([400, 403, 409].includes(error.status)) {
           sharePending = null;
           setMessage(error.message, "error");
         } else setMessage(retryNotice, "warning");
@@ -820,10 +857,13 @@ export const CLOUD_MANUAL_JS = `(() => {
       }
     }
   }
-  function setMessage(text, kind = "") {
+  function setMessage(text, kind = "", linkHint = false) {
+    // Clearing an expired link must not dismiss an unrelated warning (such as a failed stop).
+    message.toggleAttribute("data-link-hint", linkHint);
     const nearby = detail?.querySelector(".share-feedback");
     if (nearby) {
       nearby.textContent = shareOpen ? text : ""; nearby.dataset.kind = kind;
+      nearby.toggleAttribute("data-link-hint", linkHint);
       if (shareOpen && (kind === "warning" || kind === "error")) nearby.scrollIntoView({block:"nearest"});
     }
     message.textContent = text;
@@ -1146,7 +1186,13 @@ export const CLOUD_MANUAL_JS = `(() => {
     const busy = shareBusy && shareRequest?.manualId === data.manual.id && shareRequest.serial === requestSerial;
     const heading = make("h3", "共有設定"); heading.id = "share-heading"; panel.append(heading);
     panel.setAttribute("aria-labelledby", "share-heading");
-    if (shareMetaError) { panel.append(make("p", "共有設定を読み込めません。時間をおいて再読み込みしてください。", "cloud-note")); return panel; }
+    if (shareMetaError) {
+      const guidance = shareMetaError.status === 403
+        ? "共有設定を開く権限を確認できません。停止が必要な場合は発行者か保存先の管理者に、配布時の題名と分かる範囲で期限を伝え、停止の完了を確認してください。"
+        : "共有設定を読み込めません。時間をおいて再読み込みしてください。";
+      panel.append(make("p", guidance, "cloud-note"));
+      return panel;
+    }
     if (shareIsActive()) {
       const published = shareState;
       const stop = stopShareButton(data, !canEdit || busy);
@@ -1171,10 +1217,10 @@ export const CLOUD_MANUAL_JS = `(() => {
         if (!canCopy()) return;
         try {
           await navigator.clipboard.writeText(link.value);
-          if (canCopy()) setMessage("共有リンクをコピーしました。", "success");
+          if (canCopy()) setMessage("共有リンクをコピーしました。", "success", true);
         } catch {
           if (!canCopy()) return;
-          link.select(); setMessage("リンクを選択しました。コピーしてください。", "warning");
+          link.select(); setMessage("リンクを選択しました。コピーしてください。", "warning", true);
         }
       });
       const row = make("div", "", "share-link");
@@ -1923,10 +1969,12 @@ export const CLOUD_MANUAL_JS = `(() => {
     if (!sampleDetail) {
       const audience = make("p", "", "manual-audience");
       audience.id = "manual-save-audience";
-      const compact = make("span", "メンバーも閲覧可・配布版は変わりません", "audience-compact");
+      const compact = make("span", canEdit ? "メンバーも閲覧可・配布版は変わりません"
+        : "共有の停止は発行者か管理者に依頼", "audience-compact");
       compact.setAttribute("aria-hidden", "true");
       audience.append(make("strong", "原稿"), make("span", "保存先のメンバーも閲覧できます。", "audience-full"),
-        make("span", "保存しても配布済みのリンクの内容は変わりません。", "audience-full audience-link"), compact);
+        make("span", canEdit ? "保存しても配布済みのリンクの内容は変わりません。"
+          : "共有の停止は発行者か保存先の管理者に依頼し、完了を確認してください。", "audience-full audience-link"), compact);
       toolbar.after(audience);
       if (mode.canWrite && canEdit) {
         save.setAttribute("aria-describedby", audience.id);
@@ -2003,7 +2051,8 @@ export const CLOUD_MANUAL_JS = `(() => {
       const note = panel.querySelector(".cloud-note");
       if (note) note.textContent = expiredNotice;
       refreshSummary();
-      if (panelMessage.dataset.kind === "success") panelMessage.textContent = "";
+      if (panelMessage.dataset.kind === "success" || panelMessage.hasAttribute("data-link-hint")) panelMessage.textContent = "";
+      if (message.hasAttribute("data-link-hint")) setMessage("");
       return true;
     }
     function watchShareDeadline() {
@@ -2017,6 +2066,7 @@ export const CLOUD_MANUAL_JS = `(() => {
       for (const trigger of [share, mobileShare]) trigger.setAttribute("aria-expanded", String(open));
       if (!open) {
         panelMessage.textContent = "";
+        if (message.hasAttribute("data-link-hint")) setMessage("");
         const target = innerWidth <= 760 ? mobileShare : share;
         (shareReturnFocus.getClientRects().length ? shareReturnFocus : target).focus();
         return;
@@ -2032,6 +2082,7 @@ export const CLOUD_MANUAL_JS = `(() => {
         : dirty && !shareIsActive() ? "未保存の変更があります。保存してから共有できます。"
         : shareToken && shareIsActive() ? "作成したリンクとパスコードを別々に伝えてください。" : "";
       panelMessage.dataset.kind = sending ? "" : retry || (dirty && !shareIsActive()) ? "warning" : shareToken ? "success" : "";
+      panelMessage.toggleAttribute("data-link-hint", !!shareToken && shareIsActive());
       panel.scrollTop = 0; closeShare.focus();
     };
     closeShare.addEventListener("click", () => showShare(false));
@@ -2290,8 +2341,8 @@ export const CLOUD_MANUAL_JS = `(() => {
       shareToken = null;
       shareState = shareResult.state;
       shareMetaError = shareResult.error;
-      if (shareIsActive() || (sharePending && !shareMetaError && sharePending.manualId === id &&
-          (!pendingForDraft(data) || shareExpired(sharePending.body)))) sharePending = null;
+      if (sharePending?.manualId === id && !shareMetaError &&
+          (shareIsActive() || !pendingForDraft(data) || shareExpired(sharePending.body))) sharePending = null;
       renderDetail(data);
       renderList();
       setMessage(shareOpen ? "" : "手順書を表示しています。");

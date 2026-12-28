@@ -45,7 +45,10 @@ test("cloud manual sharing requires confirmation, keeps token in memory, and sto
     await page.addInitScript(() => {
       globalThis.__copies = 0;
       Object.defineProperty(navigator, "clipboard", {
-        configurable: true, value: { writeText: async () => { globalThis.__copies += 1; } }
+        configurable: true, value: { writeText: async () => {
+          globalThis.__copies += 1;
+          if (globalThis.__denyCopy) throw new DOMException("permission denied", "NotAllowedError");
+        } }
       });
     });
     await page.goto(`${baseUrl}/manuals`);
@@ -175,6 +178,7 @@ test("cloud manual sharing requires confirmation, keeps token in memory, and sto
       assert.match(await summary.innerText(), /期限が切れて/);
       assert.equal(await drawer.locator(".share-link-value").count(), 0);
       assert.doesNotMatch(await drawer.innerText(), /コピー|別々に伝え/);
+      assert.doesNotMatch(await page.locator("#cloud-message").innerText(), /コピー|別々に伝え/);
       assert.ok(await drawer.getByRole("button", { name: "共有を停止" }).isEnabled());
     };
     await page.clock.setFixedTime(new Date(nextDay.iso));
@@ -254,10 +258,15 @@ test("cloud manual sharing requires confirmation, keeps token in memory, and sto
     const copy = drawer.getByRole("button", { name:"リンクをコピー", exact:true });
     await copy.click();
     assert.equal(await page.evaluate(() => globalThis.__copies), 1);
+    await page.locator("#cloud-message").filter({hasText:"コピーしました"}).waitFor();
+    await page.evaluate(() => { globalThis.__denyCopy = true; });
+    await copy.click();
+    await drawer.locator(".share-feedback").filter({hasText:"コピーしてください"}).waitFor();
+    assert.equal(await page.evaluate(() => globalThis.__copies), 2);
     await page.clock.setFixedTime(new Date(createBody.expiresAt));
     await copy.click();
     await assertExpired();
-    assert.equal(await page.evaluate(() => globalThis.__copies), 1, "開いたままでも期限後はコピーしない");
+    assert.equal(await page.evaluate(() => globalThis.__copies), 2, "開いたままでも期限後はコピーしない");
   } finally {
     issueReply.resolve();
     await context?.close();

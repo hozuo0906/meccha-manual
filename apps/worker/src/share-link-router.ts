@@ -1286,7 +1286,17 @@ async function revokeShare(request: Request, env: ShareLinkEnv, workspaceId: str
 async function shareMetadata(request: Request, env: ShareLinkEnv, workspaceId: string, manualId: string): Promise<Response> {
   const { actorId, database } = await actor(request, env);
   const actorRole = await ensureManager(database, actorId, workspaceId, manualId);
-  const row = await database.prepare(`SELECT s.id, s.expires_at, s.revoked_at, s.permission FROM share_links s WHERE s.workspace_id = ?1 AND s.manual_id = ?2 AND (s.created_by = ?3 OR ?4 IN ('owner','admin')) ORDER BY s.created_at DESC, s.id DESC LIMIT 1`).bind(workspaceId, manualId, actorId, actorRole).first<{ id: string; expires_at: string; revoked_at: string | null; permission: "read_only" }>();
+  // A revoked link can have the same timestamp as its replacement. An
+  // expired but unrevoked link still needs to be available for stopping.
+  const row = await database.prepare(`
+    SELECT s.id, s.expires_at, s.revoked_at, s.permission
+    FROM share_links s
+    WHERE s.workspace_id = ?1 AND s.manual_id = ?2 AND (s.created_by = ?3 OR ?4 IN ('owner','admin'))
+    ORDER BY (s.revoked_at IS NULL) DESC, s.created_at DESC, s.id DESC
+    LIMIT 1
+  `).bind(workspaceId, manualId, actorId, actorRole).first<{
+    id: string; expires_at: string; revoked_at: string | null; permission: "read_only";
+  }>();
   if (!row) return json({ share: null });
   return json({ share: { shareLinkId: row.id, expiresAt: row.expires_at, revokedAt: row.revoked_at, permission: row.permission, viewerPath: "/s/" } });
 }

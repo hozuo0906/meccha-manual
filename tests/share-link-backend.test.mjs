@@ -30,7 +30,8 @@ const HTTP_PUBLISHED = "44444444-4444-4444-8444-444444444444";
 const HTTP_OWNER = "55555555-5555-4555-8555-555555555555";
 const HTTP_ADMIN = "77777777-7777-4777-8777-777777777777";
 const HTTP_OTHER_OWNER = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaac";
-const HTTP_LINK = "66666666-6666-4666-8666-666666666666";
+// Sort after any other v4 UUID, including a reissue with the same timestamp.
+const HTTP_LINK = "ffffffff-ffff-4fff-bfff-ffffffffffff";
 const HTTP_ASSET = "88888888-8888-4888-8888-888888888888";
 const HTTP_CLAIM_INTENT = "99999999-9999-4999-8999-999999999999";
 const HTTP_CLAIM_ASSET = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -379,6 +380,16 @@ test("HTTP共有viewerはresolve→contentを通し、draft編集後もsnapshot�
     env.DB.beforeBatch = null;
     const created = await request(`/api/workspaces/${HTTP_WORKSPACE}/manuals/${HTTP_MANUAL}/share-links`, { method: "POST", authenticated: true, subject: "http-admin", body: { confirmed: true, operationId: "http-share-operation-0002", token: reissueToken, passcode: "reissue-passcode", expiresAt: reissueExpiry, expectedDraftRevisionId: HTTP_DRAFT, expectedContentVersion: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } });
     assert.equal(created?.status, 200, await created?.clone().text());
+    const currentId = (await created.json()).shareLinkId;
+    assert.ok(currentId && currentId !== HTTP_LINK);
+    // Two issuances in the same millisecond still have exactly one unrevoked link.
+    fixture.raw.prepare("UPDATE share_links SET created_at = (SELECT created_at FROM share_links WHERE id = ?) WHERE id = ?").run(currentId, HTTP_LINK);
+    const activeMetadata = async () => {
+      const response = await request(`/api/workspaces/${HTTP_WORKSPACE}/manuals/${HTTP_MANUAL}/share-links`, { authenticated:true, subject:"http-admin" });
+      assert.equal(response.status, 200);
+      return (await response.json()).share;
+    };
+    assert.equal((await activeMetadata()).shareLinkId, currentId);
     const retry = await request(`/api/workspaces/${HTTP_WORKSPACE}/manuals/${HTTP_MANUAL}/share-links`, { method: "POST", authenticated: true, subject: "http-admin", body: { confirmed: true, operationId: "http-share-operation-0002", token: reissueToken, passcode: "reissue-passcode", expiresAt: reissueExpiry, expectedDraftRevisionId: HTTP_DRAFT, expectedContentVersion: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } });
     assert.equal(retry?.status, 200);
     assert.equal((await retry.json()).reused, true);
@@ -393,7 +404,8 @@ test("HTTP共有viewerはresolve→contentを通し、draft編集後もsnapshot�
     assert.equal((await request("/s/api/content", { method: "POST", grant: reissuedPayload.grant }))?.status, 200);
     fixture.raw.prepare("UPDATE share_grants SET expires_at = ? WHERE grant_hash = (SELECT grant_hash FROM share_grants ORDER BY created_at DESC LIMIT 1)").run(new Date(Date.now() - 1000).toISOString());
     assert.equal((await request("/s/api/content", { method: "POST", grant: reissuedPayload.grant }))?.status, 401);
-    fixture.raw.prepare("UPDATE share_links SET expires_at = ? WHERE id = (SELECT id FROM share_links ORDER BY created_at DESC LIMIT 1)").run(new Date(Date.now() - 1000).toISOString());
+    fixture.raw.prepare("UPDATE share_links SET expires_at = ? WHERE id = ?").run(new Date(Date.now() - 1000).toISOString(), currentId);
+    assert.equal((await activeMetadata()).shareLinkId, currentId, "期限を過ぎた未停止のリンクを停止できる");
     assert.equal((await request("/s/api/resolve", { method: "POST", body: { passcode: "reissue-passcode" }, token: reissueToken }))?.status, 401);
     env.DB.failAt = 2;
     const failedToken = randomSecret(32);
