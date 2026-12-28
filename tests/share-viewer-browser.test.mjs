@@ -393,14 +393,23 @@ test("the paused toolbar fits 200 steps in one row on a small phone", { timeout:
     await page.locator(".practice-close").click();
     await page.locator('.reader-practice[data-paused="手順200"]').waitFor();
     assert.match(await page.locator(".reader-current").innerText(), /200 \/ 200/);
-    for (const width of [320, 340, 360, 390, 480, 844, 1024]) {
+    const assertToolbar = async (width, gutter = 0) => {
       await page.setViewportSize({ width, height: 568 });
       const boxes = await page.locator(".reader-navigation button").evaluateAll(nodes =>
-        nodes.map(el => el.getBoundingClientRect().toJSON()));
+        nodes.map(el => ({ ...el.getBoundingClientRect().toJSON(), overflow: el.scrollWidth - el.clientWidth })));
       assert.equal(boxes.length, 5);
-      assert.ok(boxes.every(b => b.left >= 0 && b.right <= width && b.width >= 44 && b.height >= 44 &&
-        Math.abs(b.y + b.height / 2 - boxes[0].y - boxes[0].height / 2) < 2), "one row at " + width);
-    }
+      assert.ok(boxes.every(b => b.left >= 0 && b.right <= width - gutter && b.width >= 44 && b.height >= 44 &&
+        b.overflow <= 1 && Math.abs(b.y + b.height / 2 - boxes[0].y - boxes[0].height / 2) < 2),
+      "one row at " + width + " with " + gutter + "px gutter: " + JSON.stringify(boxes));
+    };
+    for (const width of [320, 340, 360, 381, 390, 480, 481, 761, 844, 1024, 1025]) await assertToolbar(width);
+    // Reproduce a classic scrollbar and wider glyphs even with overlay scrollbars.
+    await page.evaluate(() => {
+      document.body.style.borderRight = "17px solid transparent";
+      document.documentElement.style.fontFamily = "monospace";
+      for (const button of document.querySelectorAll(".reader-navigation button")) button.style.letterSpacing = "1px";
+    });
+    for (const width of [320, 351, 390, 420, 481, 641, 1025]) await assertToolbar(width, 17);
   } finally { await context?.close(); server.closeAllConnections?.(); await new Promise(resolve => server.close(resolve)); }
 });
 

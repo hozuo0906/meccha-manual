@@ -483,8 +483,12 @@ test("stale editors cannot overwrite, duplicate or export a newer mask, includin
         return put(...args);
       };
     });
+    // In headed Chromium, interact with the visible tab so background frame throttling
+    // does not delay the clicks. Keep the pending write and the competing tabs alive.
+    await writer.bringToFront();
     await writer.locator("#title").fill("別のタブの文章を残す");
     await writer.waitForFunction(() => Boolean(globalThis.releaseWriter));
+    await page.bringToFront();
     await openImageEditor(page);
     await page.locator('[data-editor-tool="mask"]').click();
     await dragCanvas(page, page.locator("#imageEditorCanvas"), .25, .15, .6, .4);
@@ -493,6 +497,7 @@ test("stale editors cannot overwrite, duplicate or export a newer mask, includin
     const [saved] = await read();
     assert.equal(saved.screenshots[0].masks.length, 2);
     assert.equal(saved.screenshots[0].privacyReview.reviewRequired, true);
+    await writer.bringToFront();
     await writer.evaluate(() => globalThis.releaseWriter());
     await writer.locator("#draftConflict").waitFor();
     assert.ok((await writer.locator("#conflictText").inputValue()).includes("別のタブの文章を残す"));
@@ -502,8 +507,10 @@ test("stale editors cannot overwrite, duplicate or export a newer mask, includin
     const freshTab = writer.waitForEvent("popup");
     await writer.locator("#openCurrentDraft").click();
     const fresh = await freshTab;
+    await fresh.bringToFront();
     await fresh.locator('#steps [data-state="review"]').first().waitFor();
     assert.equal(await fresh.locator("#title").inputValue(), saved.title);
+    await stale.bringToFront();
     await stale.locator("#previewManual").click();
     await stale.locator("#readerNext").click();
     await stale.locator("#editFromPreview").click();
@@ -514,15 +521,18 @@ test("stale editors cannot overwrite, duplicate or export a newer mask, includin
     await stale.locator("#saveCopy").click();
     await stale.locator("#draftConflict").waitFor();
     assert.match(await stale.locator("#copyError").textContent(), /最新版/);
+    await staleImage.bringToFront();
     await openImageEditor(staleImage);
     await staleImage.locator('[data-editor-tool="rectangle"]').click();
     await dragCanvas(staleImage, staleImage.locator("#imageEditorCanvas"), .4, .2, .6, .3);
     await staleImage.locator("[data-editor-save]").click();
     await staleImage.locator("#draftConflict").waitFor();
+    await output.bringToFront();
     await output.locator("#share").click();
     await output.locator("#draftConflict").waitFor();
     assert.equal(await output.locator("#startShare").isDisabled(), true);
     assert.deepEqual(await read(), [saved]);
+    await fresh.bringToFront();
     await fresh.locator("#title").fill("続きから編集");
     await fresh.waitForFunction(async (id) => (await (await import("/storage/draft-store.js")).draftStore.get(id)).title === "続きから編集", id);
     assert.equal((await readScreenshot(fresh, id)).masks.length, 2);

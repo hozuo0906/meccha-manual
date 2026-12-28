@@ -467,35 +467,41 @@ export const SHARE_PRACTICE_CSS = `
 }
 .reader-navigation .reader-practice[data-paused]::after {display:block;content:attr(data-paused);font-size:12px;font-weight:500}
 .reader-navigation .reader-practice:hover:enabled {background:#054d49;color:white}
-@media(max-width:640px),(min-width:761px) and (max-width:980px) {
-  .reader-navigation .reader-print {font-size:0;padding-inline:6px}
+/* The available width also depends on the contents rail and the scrollbar. */
+.reader-dock {container:reader-tools / inline-size}
+@container reader-tools (max-width:680px) {
+  .reader-navigation .reader-print {font-size:0;padding-inline:4px}
   .reader-navigation .reader-print::before {content:"PDF";font-size:13px}
-  .reader-navigation:has(.reader-practice) {gap:4px}
+  .reader-dock .reader-navigation {gap:4px}
   .reader-navigation .reader-practice {font-size:13px;padding-inline:8px}
-  .reader-navigation:has(.reader-practice) .reader-return {padding-inline:4px}
-  .reader-navigation:has(.reader-practice) .reader-return::before {content:none}
-  .reader-navigation:has(.reader-practice) :is(.reader-previous,.reader-next) {min-width:44px;padding-inline:6px}
+  .reader-dock .reader-navigation .reader-return {padding-inline:4px}
+  .reader-navigation .reader-return::before {content:none}
+  .reader-navigation :is(.reader-previous,.reader-next) {min-width:44px;padding-inline:6px}
 }
-@media(max-width:480px),(min-width:761px) and (max-width:900px) {
-  .reader-navigation:has(.reader-practice) :is(.reader-previous,.reader-next) {font-size:0}
-  .reader-navigation:has(.reader-practice) :is(.reader-previous,.reader-next)::before {
+@container reader-tools (max-width:464px) {
+  .reader-navigation :is(.reader-previous,.reader-next) {font-size:0}
+  .reader-navigation :is(.reader-previous,.reader-next)::before {
     content:"";display:inline-block;width:8px;height:8px;border:solid currentColor;border-width:2px 2px 0 0;transform:rotate(45deg)
   }
-  .reader-navigation:has(.reader-practice) .reader-previous::before {transform:rotate(-135deg)}
+  .reader-navigation .reader-previous::before {transform:rotate(-135deg)}
 }
-@media(max-width:380px) {
-  .reader-navigation:has(.reader-practice) {gap:2px}
+@container reader-tools (max-width:392px) {
+  .reader-dock .reader-navigation {gap:2px}
   .reader-navigation .reader-practice {font-size:0;padding-inline:5px}
   .reader-navigation .reader-practice::before {content:"練習";font-size:13px;margin:0;border:none}
   .reader-navigation .reader-practice[data-paused]::before {content:"再開"}
-  .reader-navigation:has(.reader-practice) .reader-return {padding-inline:1px}
-  .reader-navigation:has(.reader-practice) .reader-return::after {margin-left:4px}
+  .reader-dock .reader-navigation .reader-return {padding-inline:3px}
+  .reader-navigation .reader-return::after {margin-left:6px}
 }
-@media(max-width:350px) {
-  .reader-navigation:has(.reader-practice) {margin-inline:-5px}
-  .reader-navigation:has(.reader-practice) .reader-return {background:var(--mint);border-color:#6b8783}
-  .reader-navigation:has(.reader-practice) .reader-current {font-size:12px;word-spacing:-2px}
-  .reader-navigation:has(.reader-practice) .reader-return::after {content:none}
+@container reader-tools (max-width:312px) {
+  .reader-navigation .reader-practice {padding-inline:2px}
+  .reader-navigation .reader-print {padding-inline:2px}
+  .reader-dock .reader-navigation .reader-return {background:var(--mint);border-color:#6b8783}
+  .reader-navigation .reader-current {font-size:12px;font-family:system-ui,sans-serif;word-spacing:-1px}
+  .reader-navigation .reader-return::after {content:none}
+}
+@container reader-tools (max-width:276px) {
+  .reader-navigation:has(.reader-practice) {margin-inline:-7px}
 }
 @media(max-width:640px) {
   .reader-practice {font-size:14px;padding-inline:12px}
