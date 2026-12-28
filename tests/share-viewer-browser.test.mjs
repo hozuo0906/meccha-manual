@@ -35,7 +35,7 @@ async function serveStaticWorkerRoute(request, response) {
   return true;
 }
 
-async function startViewerServer({ assetStatus = 200, assetStatuses = null, resolvePasscode = null, marks = null, multiImage = false, twentySteps = false } = {}) {
+async function startViewerServer({ assetStatus = 200, assetStatuses = null, resolvePasscode = null, marks = null, multiImage = false, twentySteps = false, longPractice = false, manyImages = false } = {}) {
   const state = { tokens: [], grants: [], passcodes: [], assetGrants: [], contentGrants: [], assetAttempts: 0, contentStatus: 200, contentDelayMs: 0, expiresAt: "2099-01-01T00:00:00.000Z" };
   const server = createServer(async (request, response) => {
     try {
@@ -53,6 +53,13 @@ async function startViewerServer({ assetStatus = 200, assetStatuses = null, reso
         if (state.contentDelayMs) await new Promise(resolve => setTimeout(resolve, state.contentDelayMs));
         if (state.contentStatus !== 200) return sendJson(response, state.contentStatus, { code: "SHARE_UNAVAILABLE" });
         if ((request.headers["x-share-grant"] || "") !== SHARE_GRANT) return sendJson(response, 401, { code: "SHARE_UNAVAILABLE" });
+        if (longPractice || manyImages) return sendJson(response, 200, {
+          title: "研修の手順", permission: "read_only", expiresAt: state.expiresAt,
+          steps: Array.from({ length: 200 }, (_, i) => ({
+            id: readerStepId(i), position: i, title: "手順 " + (i + 1), instruction: "状態を確認します。",
+            ...(manyImages || i === 199 ? { assetId: manyImages ? "asset-" + (i + 1) : "asset-2", annotations: marks } : {})
+          }))
+        });
         return sendJson(response, 200, { title: "共有された手順書", description: "ブラウザ確認用", permission: "read_only", expiresAt: state.expiresAt, ...(multiImage?{branding:{themeColor:"#563aa3",logoId:"synthetic-logo"}}:{}), steps: twentySteps ? Array.from({ length: 20 }, (_, index) => ({ id: readerStepId(index), position: index, title: "読者確認 " + (index + 1), instruction: "合成画面の操作を確認してください。", assetId: "asset-1" })) : multiImage ? [{ id: "step-1", position: 0, title: "申請画面を開く", instruction: "　申請画面を開く  ", assetId: "asset-1", annotations: marks ?? [{id:"rectangle",type:"rectangle",x:.05,y:.3,width:.8,height:.1,color:"#a14eba",strokeWidth:4}] }, { id: "step-2", position: 1, title: "承認待ちを確認", instruction: "対象月の状態を確認", assetId: "asset-2" }, { id: "step-3", position: 2, title: "画像なしの確認", instruction: "画像なしの確認\n本文のみで説明します。\n続きの説明も残します。" }] : [{ id: "step-1", position: 0, title: "画像付き手順", instruction: "画像を確認", assetId: "asset-1" }] });
       }
       if(url.pathname==="/s/api/logos/synthetic-logo"){assert.equal(request.headers["x-share-grant"],SHARE_GRANT);response.writeHead(200,{"content-type":"image/png"});return response.end(PNG);}
@@ -185,6 +192,14 @@ test("shared highlights magnify only the painted output, follow the selected fra
     assert.equal(await page.locator(".reader-zoom-image").getAttribute("src"), painted);
     assert.equal(await page.locator(".reader-image-stage").getAttribute("data-zoom"), "spot");
     assert.equal(await pointInView(marks[0]), true);
+    await page.locator(".reader-zoom-fit").click();
+    const fitted = await page.locator(".reader-zoom-image").boundingBox();
+    await page.mouse.click(fitted.x + .74 * fitted.width, fitted.y + .48 * fitted.height);
+    assert.equal(await page.locator(".reader-image-stage").getAttribute("data-zoom"), "actual");
+    assert.ok(await page.locator(".reader-image-stage").evaluate(el =>
+      Math.abs((el.scrollLeft + el.clientWidth / 2) / el.scrollWidth - .74) < .02));
+    assert.equal(await page.locator(".reader-zoom-image").getAttribute("src"), painted);
+    await page.locator(".reader-zoom-spot").click();
     for (const mode of ["double", "actual"]) {
       await page.locator(".reader-zoom-" + mode).click();
       assert.equal(await pointInView(marks[0]), true, "200% and actual must not reset to top left");
@@ -217,6 +232,161 @@ test("shared highlights magnify only the painted output, follow the selected fra
     assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
   } finally { await context?.close(); server.closeAllConnections?.(); await new Promise((resolve) => server.close(resolve)); }
 });
+test("the outline has one Tab stop, keeps the chosen heading on rotation and leaves the practice controls in reach", { timeout: 35_000 }, async () => {
+  const { baseUrl, server } = await startViewerServer({ twentySteps: true, resolvePasscode: "correct-passcode" });
+  let context;
+  try {
+    const launched = await launchPage(); context = launched.context; const page = launched.page;
+    await page.setViewportSize({ width: 1024, height: 640 });
+    await openReader(page, baseUrl);
+    await page.locator(".reader-print:enabled").waitFor();
+    const links = page.locator(".reader-toc a");
+    const focused = locator => locator.evaluate(node => node === document.activeElement);
+    const current = page.locator(".reader-toc a[aria-current=step]");
+    const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))));
+    assert.equal(await page.locator('.reader-toc a[tabindex="0"]').count(), 1);
+    await links.first().focus();
+    await page.keyboard.press("End");
+    assert.ok(await focused(links.last()));
+    assert.ok(await links.last().evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
+    assert.match(await current.getAttribute("aria-label"), /手順 1：/);
+    await page.keyboard.press("Tab");
+    assert.ok(await focused(page.locator(".reader-return")));
+    await page.keyboard.press("Shift+Tab");
+    assert.ok(await focused(links.first()));
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowUp");
+    assert.ok(await focused(links.nth(1)));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await settle();
+    const summary = page.locator(".reader-toc summary");
+    assert.ok(await focused(summary));
+    await page.setViewportSize({ width: 1024, height: 640 });
+    await settle();
+    assert.ok(await focused(links.first()));
+    await page.keyboard.press("End");
+    for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("Enter");
+    for (const [width, height] of [[390,844],[844,390],[390,844],[320,568],[1024,640]]) {
+      await page.setViewportSize({ width, height });
+      await settle();
+      const heading = page.locator("#share-step-17");
+      assert.equal(await current.getAttribute("href"), "#reader-step-17");
+      assert.ok(await focused(heading));
+      assert.ok(await heading.evaluate(node => {
+        const box = node.getBoundingClientRect();
+        return box.top >= document.querySelector(".reader-navigation").getBoundingClientRect().bottom + 8 && box.bottom < innerHeight;
+      }), "heading visible at " + width);
+    }
+  } finally { await context?.close(); server.closeAllConnections?.(); await new Promise(resolve => server.close(resolve)); }
+});
+
+test("200 pending images prioritize the chosen step, with status and recovery beside it", { timeout: 45000 }, async () => {
+  const marks = [{ id: "field", type: "rectangle", x: .1, y: .2, width: .25, height: .1, color: "#a14eba", strokeWidth: 3 }];
+  const { baseUrl, server } = await startViewerServer({ manyImages: true, marks });
+  const held = Promise.withResolvers(), first = Promise.withResolvers(), missing = Promise.withResolvers();
+  const started = [], wave = Promise.withResolvers();
+  let context;
+  try {
+    const launched = await launchPage(); context = launched.context; const page = launched.page;
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.route(baseUrl + "/s/api/assets/**", async route => {
+      const n = Number(route.request().url().split("asset-").at(-1));
+      const retry = started.includes(n);
+      started.push(n);
+      if (started.length === 8) wave.resolve();
+      if (n === 1) await first.promise;
+      else if (n === 3 && !retry) {
+        await missing.promise;
+        return route.fulfill({ status: 503, json: { code: "ASSET_UNAVAILABLE" } });
+      } else if (n !== 170) await held.promise;
+      return route.fulfill({ status: 200, contentType: "image/svg+xml", body:
+        '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="135"><rect width="240" height="135" fill="white"/></svg>' });
+    });
+    await openReader(page, baseUrl);
+    await wave.promise;
+    await chooseStep(page, 170);
+    assert.equal(started.length, 8);
+    first.resolve();
+    await page.locator("#reader-step-170 .reader-image-frame img").waitFor();
+    assert.equal(started[8], 170);
+    const note = page.locator(".reader-print-note");
+    const onScreen = el => {
+      const r = el.getBoundingClientRect();
+      return r.top >= 0 && r.bottom <= innerHeight && el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    };
+    held.resolve();
+    await page.locator(".reader-remaining").filter({ hasText: "あと1件" }).waitFor();
+    assert.ok(await note.evaluate(onScreen));
+    assert.match(await note.innerText(), /読み込んでいます/);
+    assert.equal(await page.locator(".reader-practice").isDisabled(), true);
+    missing.resolve();
+    const jump = page.locator(".reader-find-image");
+    await jump.waitFor();
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+    assert.ok(await jump.evaluate(onScreen));
+    assert.match(await note.innerText(), /手順 3/);
+    assert.equal(await page.locator(".reader-current").innerText(), "170 / 200");
+    assert.ok(await page.locator("#share-step-170").evaluate(onScreen));
+    assert.equal(await page.locator(".reader-print").isDisabled(), true);
+    await jump.press("Enter");
+    const retry = page.locator("#reader-step-3 .share-image-retry:focus");
+    assert.ok(await retry.evaluate(onScreen));
+    const bookmark = () => page.evaluate(key => localStorage.getItem(key), "meccha.reader.position:" + readerStepId(0));
+    assert.equal(await bookmark(), "169");
+    await page.setViewportSize({ width: 480, height: 320 });
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+    assert.ok(await retry.evaluate(onScreen));
+    await retry.press("Enter");
+    await page.locator(".reader-practice:enabled").waitFor();
+    await page.locator(".reader-print:enabled").waitFor();
+    assert.equal(await note.isVisible(), false);
+    assert.equal(await page.locator(".reader-current").innerText(), "3 / 200");
+    const back = page.getByRole("button", { name: "読んでいた手順 170 に戻る" });
+    assert.ok(await back.evaluate(onScreen));
+    assert.equal(await back.evaluate(el => el === document.activeElement), true);
+    assert.equal(await bookmark(), "169", "recovering a picture must not overwrite the reading position");
+    await back.press("Enter");
+    assert.equal(await page.locator("#share-step-170:focus").count(), 1);
+    assert.ok(await page.locator("#share-step-170").evaluate(onScreen));
+    assert.equal(await page.locator(".reader-current").innerText(), "170 / 200");
+    assert.equal(await back.count(), 0);
+    assert.equal(started.length, 201);
+    assert.equal(new Set(started).size, 200);
+  } finally {
+    first.resolve(); missing.resolve(); held.resolve();
+    await context?.close(); server.closeAllConnections?.(); await new Promise(resolve => server.close(resolve));
+  }
+});
+
+test("the paused toolbar fits 200 steps in one row on a small phone", { timeout: 30000 }, async () => {
+  const marks = [{ id: "state", type: "rectangle", x: .05, y: .2, width: .2, height: .1, color: "#a14eba", strokeWidth: 4 }];
+  const { baseUrl, server } = await startViewerServer({ multiImage: true, longPractice: true, marks });
+  let context;
+  try {
+    const launched = await launchPage(); context = launched.context; const page = launched.page;
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setViewportSize({ width: 320, height: 568 });
+    await openReader(page, baseUrl);
+    await page.locator(".reader-practice:enabled").click();
+    await page.locator(".practice-next").evaluate(el => { for (let i = 0; i < 199; i++) el.click(); });
+    await page.locator(".reader-target").waitFor();
+    await page.locator(".practice-close").click();
+    await page.locator('.reader-practice[data-paused="手順200"]').waitFor();
+    assert.match(await page.locator(".reader-current").innerText(), /200 \/ 200/);
+    for (const width of [320, 340, 360, 390, 480, 844, 1024]) {
+      await page.setViewportSize({ width, height: 568 });
+      const boxes = await page.locator(".reader-navigation button").evaluateAll(nodes =>
+        nodes.map(el => el.getBoundingClientRect().toJSON()));
+      assert.equal(boxes.length, 5);
+      assert.ok(boxes.every(b => b.left >= 0 && b.right <= width && b.width >= 44 && b.height >= 44 &&
+        Math.abs(b.y + b.height / 2 - boxes[0].y - boxes[0].height / 2) < 2), "one row at " + width);
+    }
+  } finally { await context?.close(); server.closeAllConnections?.(); await new Promise(resolve => server.close(resolve)); }
+});
+
 test("shared practice is optional, operates on painted pixels only and resets with the grant", { timeout: 35_000 }, async () => {
   const marks = [
     { id: "name", type: "rectangle", x: .05, y: .30, width: .2, height: .1, color: "#a14eba", strokeWidth: 4 },
@@ -238,6 +408,11 @@ test("shared practice is optional, operates on painted pixels only and resets wi
     const before = await page.evaluate(() => [localStorage.length, sessionStorage.length, location.href]);
     const requests = []; page.on("request", request => { if (request.url().startsWith("http")) requests.push(request.resourceType()); });
     const target = exercise.locator(".reader-target"), next = exercise.locator(".practice-next");
+    await chooseStep(page, 2);
+    await launch.click();
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator(".reader-current").innerText(), "2 / 3", "closing without any practice keeps the article position");
+    await chooseStep(page, 1);
     await launch.click();
     assert.match(await exercise.innerText(), /実際の画面.*変更/);
     assert.match(await exercise.innerText(), /選択肢は開きません/);
@@ -256,21 +431,43 @@ test("shared practice is optional, operates on painted pixels only and resets wi
     await page.waitForFunction(() => document.activeElement === document.querySelector(".reader-practice"));
     assert.equal(await exercise.count(), 0);
     assert.equal(await launch.innerText(), "練習を再開");
+    assert.equal(await launch.getAttribute("data-paused"), "手順1");
+    assert.equal(await launch.evaluate(el => getComputedStyle(el, "::after").content), '"手順1"');
+    assert.match(await launch.getAttribute("aria-description"), /残り1か所/);
     await launch.click();
     assert.match(await exercise.locator(".practice-count").innerText(), /1\s*\/\s*2/u);
     await next.click();
     assert.match(await exercise.innerText(), /承認待ちを確認/);
     assert.equal(await target.count(), 0, "no invented mark for an unannotated image");
+    await exercise.locator(".practice-close").click();
+    assert.equal(await page.locator(".reader-current").innerText(), "2 / 3");
+    assert.match(await launch.getAttribute("aria-description"), /手順2/);
+    assert.ok(await page.locator("#share-step-2").evaluate(el =>
+      el.getBoundingClientRect().top >= document.querySelector(".reader-navigation").getBoundingClientRect().bottom));
+    for (const [width, height] of [[1024,640],[390,844],[844,390],[320,680]]) {
+      await page.setViewportSize({ width, height });
+      await page.waitForFunction(() => Array.from(document.querySelectorAll(".reader-navigation button")).every(control => {
+        const r = control.getBoundingClientRect();
+        return r.x >= 0 && r.right <= innerWidth && r.width >= 44 && r.height >= 44 &&
+          control.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+      }));
+    }
+    await launch.press("Enter");
+    assert.match(await exercise.locator(".practice-position").innerText(), /2\s*\/\s*3/);
+    assert.match(await exercise.locator(".practice-count").innerText(), /1\s*\/\s*2/);
     await next.click();
     assert.match(await exercise.innerText(), /本文のみで説明/);
     assert.equal(await exercise.locator(".practice-picture").isVisible(), false);
     assert.equal(await next.innerText(), "結果を見る", "a text-only last step has no frame to skip");
     await next.click();
     assert.match(await exercise.innerText(), /まだ押していない/);
+    assert.match(await exercise.locator(".practice-pending").innerText(), /次は手順1から[\s\S]*申請画面を開く/);
+    assert.equal(await exercise.locator(".practice-read").isVisible(), false);
     assert.deepEqual(await exercise.evaluate(dialog => {
       dialog.querySelector(".practice-close").click();
       return [dialog.isConnected, document.body.classList.contains("reader-practice-open"), document.querySelector(".reader-practice").textContent];
     }), [false, false, "練習を再開"], "finish cleanup before the reader can be reopened");
+    assert.equal(await launch.getAttribute("data-paused"), "練習結果");
     await page.waitForFunction(() => document.activeElement === document.querySelector(".reader-practice"));
     await launch.click();
     assert.match(await exercise.innerText(), /まだ押していない/);
@@ -279,6 +476,8 @@ test("shared practice is optional, operates on painted pixels only and resets wi
     await exercise.locator(".practice-detail").click();
     assert.match(await exercise.innerText(), /すべての枠を押しました/);
     assert.match(await exercise.innerText(), /2\s*\/\s*2/u);
+    assert.equal(await exercise.locator(".practice-pending").isVisible(), false);
+    assert.equal(await exercise.locator(".practice-read").isVisible(), true);
     await exercise.locator(".practice-replay").click();
     assert.match(await exercise.locator(".practice-count").innerText(), /0\s*\/\s*2/u);
     await page.emulateMedia({ media: "print" });
@@ -444,7 +643,8 @@ test("shared practice identifies the last skip until every frame in the last ste
     await page.locator(".practice-detail").tap();
     assert.match(await page.locator(".practice-message").innerText(), /2 \/ 2/);
     assert.ok(await page.locator(".practice-resume").isHidden());
-    await page.locator(".practice-close").click();
+    await page.locator(".practice-read").click();
+    assert.ok(await page.locator("#share-step-1").evaluate(el => el === document.activeElement));
     // Check the opening frames as well as the settled layout. Wider glyphs can
     // add a line to the notice and move the button across a subpixel boundary.
     for (const [width, height, spacing] of [[480, 320, "1.4px"], [470, 304, ""], [844, 390, ""]]) {
@@ -832,7 +1032,8 @@ test("shared practice explains a pending image, the failing step and recovery wi
     await retry.press("Enter");
     await page.locator(".reader-practice:enabled").waitFor();
     assert.ok(await jump.isHidden());
-    assert.equal(await page.locator("#reader-step-2 .reader-image-zoom:focus").count(), 1);
+    assert.equal(await page.locator("#reader-step-2 .reader-back-to-reading:focus").count(), 1);
+    assert.ok(await page.locator("#reader-step-2 .reader-image-zoom").isEnabled());
     assert.ok(await page.locator(".reader-print").isEnabled());
     assert.ok(await note.isHidden());
     assert.equal(state.tokens.length, 1);
@@ -895,6 +1096,8 @@ test("share viewer retries a failed image with the retained grant", { timeout: 3
     await page.waitForFunction(() => document.querySelector("#share-content img")?.naturalWidth === 1);
     await page.locator('#share-content[data-print-ready="true"]').waitFor();
     assert.equal(await page.locator(".reader-print").isEnabled(), true);
+    assert.equal(await page.locator(".reader-back-to-reading").count(), 0, "retrying in place has no detour");
+    assert.equal(await page.locator("#reader-step-1 .reader-image-zoom:focus").count(), 1);
     assert.equal(state.assetAttempts, 2);
     assert.deepEqual(state.assetGrants, [SHARE_GRANT, SHARE_GRANT]);
     assert.equal(new URL(page.url()).hash.length, 0);
@@ -1110,5 +1313,5 @@ async function openReader(page, baseUrl) {
 async function chooseStep(page, number) {
   if (await page.locator('.reader-toc summary').isVisible() && (await page.locator('.reader-toc').getAttribute('open')) === null) await page.locator('.reader-toc summary').click();
   await page.locator('.reader-toc a').nth(number - 1).click();
-  await page.waitForFunction(number => document.querySelector('.reader-current')?.textContent === number + ' / 20', number);
+  await page.waitForFunction(number => document.querySelector('.reader-current')?.textContent === number + ' / ' + document.querySelectorAll('.share-step').length, number);
 }

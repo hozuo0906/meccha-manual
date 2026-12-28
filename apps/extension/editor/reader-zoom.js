@@ -74,6 +74,11 @@ export function createReaderZoom() {
     prior.center = center();
     prior.width = view.clientWidth;
     prior.height = view.clientHeight;
+    const canEnlarge = factor < 4 && width <= view.clientWidth && height <= view.clientHeight;
+    canvas.toggleAttribute("data-enlarge", canEnlarge);
+    get("zoomHelp").textContent = canEnlarge
+      ? "画像の読みたい箇所を押すと拡大します"
+      : "スクロールや矢印キーで移動できます";
     get("actualZoom").textContent = Math.round(factor * 100) + "%";
     lower.disabled = factor <= min;
     higher.disabled = factor >= 4;
@@ -126,8 +131,17 @@ export function createReaderZoom() {
     event.preventDefault();
     view.scrollBy(...position);
   });
+  // Measure the painted image itself, excluding any margins around it.
+  // A tap on this copy can only magnify pixels, never approve an image.
+  canvas.addEventListener("click", event => {
+    if (!dialog.open || !prior || !canvas.hasAttribute("data-enlarge") || event.detail !== 1) return;
+    const rect = canvas.getBoundingClientRect();
+    zoom(Math.max(1, factor * 2), {
+      x: (event.clientX - rect.left) / rect.width, y: (event.clientY - rect.top) / rect.height
+    });
+  });
   view.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0 || event.pointerType !== "mouse" || event.target !== canvas) return;
+    if (event.button !== 0 || event.pointerType !== "mouse" || event.target !== canvas || canvas.hasAttribute("data-enlarge")) return;
     drag = { x: event.clientX + view.scrollLeft, y: event.clientY + view.scrollTop, id: event.pointerId };
     view.setPointerCapture(event.pointerId);
   });
@@ -154,7 +168,7 @@ export function createReaderZoom() {
     prior = null;
     const scroll = trigger?.matches("[data-inspect-image]")
       ? trigger.closest(matchMedia("(max-width:768px)").matches ? ".layout" : "#workSurface")
-      : trigger?.closest("#readerScroll, #writingList");
+      : trigger?.closest("#readerScroll, #writingList, #copyChoices");
     // Native close restores focus before dispatching the close event.
     // Respect a field the user has already reached, including during IME.
     const active = document.activeElement;
@@ -176,7 +190,7 @@ export function createReaderZoom() {
   return (source, step, screenshot, trigger, pointer, activeIndex = 0) => {
     if (dialog.open || source.width < 2 || source.height < 2 || !painted.has(source)) return;
     const marks = validPracticeRectangles(screenshot.annotations);
-    const inspecting = Boolean(trigger?.matches("[data-inspect-image]"));
+    const inspecting = Boolean(trigger?.matches("[data-inspect-image], #writingList button, #copyChoices button"));
     dialog.toggleAttribute("data-inspecting", inspecting);
     targetGroup.hidden = !inspecting || marks.length < 2;
     if (targetGroup.hidden) get("dismissZoom").before(targetButton);

@@ -1,3 +1,13 @@
+import { guardReviewDismissal } from "./review-input.js";
+
+// Ready means that the editor can use the image. Older or imported images
+// can be ready without a record of the author's explicit visual review.
+export function wasManuallyReviewed(screen) {
+  const review = screen?.privacyReview;
+  return review?.reviewRequired === false && Array.isArray(review.reasonCodes) &&
+    review.reasonCodes.includes("manual_image_review");
+}
+
 // A suggestion is never applied on capture. Only untouched intermediate
 // screens following clicks with their own marked images are eligible.
 export function intermediateScreens(steps, screenshotFor, imageStatus) {
@@ -149,6 +159,9 @@ export function selectionField(step) {
   return selectionTemplate(step)?.field;
 }
 
+export function quoteLabel(value) {
+  return /^(?:「.+」|『.+』)$/u.test(value) ? value : "「" + value + "」";
+}
 export function proposeInstruction(step, { optionName = "", polite = true, previous, scroll } = {}) {
   if (typeof step?.instruction !== "string") return;
   const selection = selectionTemplate(step);
@@ -157,7 +170,7 @@ export function proposeInstruction(step, { optionName = "", polite = true, previ
   if (selection) {
     const { field, line, note } = selection;
     const option = typeof optionName === "string" ? optionName.trim() : "";
-    if (option) text = field + "で「" + option + "」を選" + (polite ? "びます。" : "ぶ");
+    if (option) text = field + "で" + quoteLabel(option) + "を選" + (polite ? "びます。" : "ぶ");
     else if (polite && field === "選択欄") text = "選択欄で該当する項目を選びます。";
     else text = line;
     if (note) return text + "\n" + note;
@@ -180,19 +193,25 @@ export function proposeInstruction(step, { optionName = "", polite = true, previ
   return text;
 }
 
-function proposedInstructions(steps, selected, omitted, polite, optionNameFor) {
+function isResultStep(step, steps) {
+  return step === steps.at(-1) && step.kind === "navigation" && Number.isSafeInteger(step.at)
+    && step.instruction === "次のページへ移動する";
+}
+
+function proposedInstructions(steps, selected, omitted, polite, supplementFor) {
   const proposals = new Map();
   steps.forEach((step, index) => {
     if (!selected.has(step.id)) return;
     const previous = steps[index - 1];
     const includePrevious = previous && selected.has(previous.id);
+    const supplement = supplementFor(step.id);
     const text = proposeInstruction(step, {
       polite,
-      optionName: optionNameFor(step.id),
+      optionName: supplement,
       previous: includePrevious ? previous : undefined,
       scroll: previous && !includePrevious && omitted.has(previous.id) ? scrollDirection(previous) : undefined
     });
-    if (text) proposals.set(step.id, text);
+    if (text) proposals.set(step.id, supplement && isResultStep(step, steps) ? text + "\n" + supplement : text);
   });
   return proposals;
 }
@@ -228,7 +247,7 @@ function copySelection(saved, displayMode, selected, title, textOnly, instructio
   };
 }
 
-export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, isBusy, save, showSource }) {
+export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, inspectImage, describeWriting, confirmDiscard, isBusy, save, showSource }) {
   const byId = (id) => document.getElementById(id);
   const trigger = byId("copyDraft");
   const quick = byId("quickCopy");
@@ -262,7 +281,8 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
   const choices = () => new Set([...list.querySelectorAll("input[type=checkbox]:checked")].map((control) => control.value));
   const scrollAreas = [fields, list];
   function updateContinuation() {
-    continuation.hidden = !scrollAreas.some((area) => area.scrollHeight - area.clientHeight - area.scrollTop > 1);
+    // The bottom padding is not an additional step.
+    continuation.hidden = !scrollAreas.some((area) => area.scrollHeight - area.clientHeight - area.scrollTop > 16);
   }
   const resize = new ResizeObserver(updateContinuation);
   for (const area of scrollAreas) {
@@ -295,8 +315,13 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
         if (item.hidden) hidden++;
         const number = removed ? "元の手順" + step.order : ++order;
         if (option) {
-          option.closest("label").hidden = removed;
-          if (!removed) option.setAttribute("aria-label", "手順" + number + " " + selectionField(step) + "で選ぶ項目名（任意）");
+          const prompt = option.closest(".copy-prompt");
+          prompt.hidden = removed;
+          if (!removed) {
+            const subject = isResultStep(step, draft.steps) ? "最後に確認すること" : selectionField(step) + "で選ぶ項目名";
+            option.setAttribute("aria-label", "手順" + number + " " + subject + "（任意）");
+            prompt.querySelector("button")?.setAttribute("aria-label", "手順" + number + "の画像を見る");
+          }
         }
         renderCaption(caption, number, proposals.get(step.id) || step.instruction);
       }
@@ -311,7 +336,7 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
     missingNote.hidden = !missing.length;
     if (missing.length) {
       const numbers = missing.slice(0, 4).map((step) => step.order).join("、");
-      byId("copyMissingHint").textContent = "手順" + numbers + (missing.length > 4 ? "ほか" + (missing.length - 4) + "件" : "") + "の画像がありません。";
+      byId("copyMissingHint").textContent = "元の手順" + numbers + (missing.length > 4 ? "ほか" + (missing.length - 4) + "件" : "") + "の画像がありません。";
     }
     byId("copyCount").textContent = suggested
       ? draft.steps.length + "件中" + count + "件を残す"
@@ -336,7 +361,7 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
       const scrolls = draft.steps.filter((step) => step.kind === "scroll" && omitted.has(step.id)).length;
       const screens = omitted.size - scrolls;
       const skipped = [screens && "途中の画面" + screens + "件", scrolls && "スクロール" + scrolls + "件"].filter(Boolean);
-      byId("copyHint").textContent = skipped.join("と") + "を省き、最後の画面を残す案です。元の記録を残し、非公開の下書きを作ります。";
+      byId("copyHint").textContent = skipped.join("と") + "を省く案です。確認済みの画像と最後の画面は残し、元の記録とは別に非公開の下書きを作ります。";
     } else {
       byId("copyHint").textContent = "元の手順書を残し、選んだ手順とその画像をこの端末に保存します。共有設定は引き継ぎません。";
     }
@@ -353,6 +378,7 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
       const last = clickedName(draft.steps.findLast((step) => clickedName(step)));
       if (last && byId("title").value === "新しい手順書" && last.length <= 46) name.value = "「" + last + "」までの操作手順";
     }
+    name.defaultValue = name.value;
     list.replaceChildren();
     draft.steps.forEach((step, index) => {
       const item = document.createElement("li");
@@ -366,18 +392,44 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
       caption.textContent = step.order + ". " + (step.instruction?.trim().split(/\r?\n/)[0] || "説明なし");
       label.append(box, caption);
       const state = imageStatus(step);
-      if (state !== "ready" || !screenshotFor(step)) {
+      if (summary || state !== "ready" || !screenshotFor(step)) {
         const status = document.createElement("small");
-        status.textContent = state === "none" ? "説明のみ" : screenshotFor(step) ? "要確認" : "画像なし";
+        const screen = screenshotFor(step);
+        status.textContent = state === "none" ? "説明のみ" : !screen ? "画像なし" : state !== "ready" ? "要確認"
+          : wasManuallyReviewed(screen) ? "確認済み" : "準備済み";
         label.append(status);
       }
       item.append(label);
       let option;
-      if (summary && selectionField(step)) {
+      const completion = isResultStep(step, draft.steps);
+      if (summary && (selectionField(step) || completion)) {
         const field = byId("copyOptionTemplate").content.firstElementChild.cloneNode(true);
         const hint = field.querySelector("small");
         hint.id = "copyOptionHint-" + index;
         option = field.querySelector("input");
+        if (completion) {
+          field.querySelector("span").firstChild.textContent = "確認点（任意）";
+          option.maxLength = 160;
+          option.placeholder = "例　一覧に「完了」と表示されます";
+        } else {
+          option.placeholder = "例　確認済み";
+        }
+        if (screenshotFor(step) && ["ready", "protected"].includes(state)) {
+          const view = document.createElement("button");
+          view.type = "button";
+          view.className = "text-button";
+          view.textContent = "画像を見る";
+          view.setAttribute("aria-haspopup", "dialog");
+          view.addEventListener("click", () => {
+            if (!box.checked || saving || !dialog.open) return;
+            const order = [...choices()].indexOf(step.id) + 1;
+            const label = completion ? "最後に確認すること" : selectionField(step) + "で選ぶ項目名";
+            void inspectImage({ step, order, label }, view);
+          });
+          // Escape returns to the image button. The next Tab must reach
+          // this step's field even for the last instruction in the list.
+          field.prepend(view);
+        }
         option.setAttribute("aria-describedby", hint.id);
         const previewOption = (event) => {
           if (event.isComposing || !box.checked) return;
@@ -420,15 +472,27 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
     if (event.target.type === "text" && event.key === "Enter" && !event.isComposing) event.preventDefault();
   });
   textOnly.addEventListener("change", update);
+  const hasUnsavedText = () => dialog.open && !form.hidden &&
+    (name.value !== name.defaultValue || [...rows.values()].some(({ option }) => option?.value.trim()));
+  function leave(stepId) {
+    if (saving || !dialog.open) return;
+    const finish = () => {
+      if (saving) return;
+      sourceId = stepId;
+      dialog.close();
+    };
+    if (hasUnsavedText()) confirmDiscard(dialog, finish);
+    else finish();
+  }
   byId("showMissingSource").addEventListener("click", () => {
-    sourceId = missingSteps(choices())[0]?.id;
-    if (sourceId) dialog.close();
+    const id = missingSteps(choices())[0]?.id;
+    if (id) leave(id);
   });
   name.addEventListener("input", update);
-  byId("cancelCopy").addEventListener("click", () => dialog.close());
+  byId("cancelCopy").addEventListener("click", () => leave());
   byId("closeCopy").addEventListener("click", () => dialog.close());
   link.addEventListener("click", () => dialog.close());
-  dialog.addEventListener("cancel", (event) => { if (saving) event.preventDefault(); });
+  guardReviewDismissal(dialog, () => saving || hasUnsavedText(), () => leave());
   dialog.addEventListener("close", () => {
     // A queued close event can arrive after the dialog has already reopened.
     // Leave the new selection and its focus intact, and clean up each list once.
@@ -468,11 +532,26 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
       await save(copy);
       byId("copyDoneTitle").textContent = suggested ? "この端末に下書きを作りました" : "この端末に複製しました";
       byId("copySummary").textContent = copy.title + "（" + copy.steps.length + "手順）";
+      const next = byId("copyNext");
+      next.replaceChildren();
+      const subject = describeWriting(copy.steps);
+      const pending = new Set(copy.steps.filter(step => step.privacyReview?.reviewRequired || step.imageState?.status === "protected").map(step => step.screenshotId).filter(Boolean));
+      for (const shot of copy.screenshots) if (shot.privacyReview?.reviewRequired) pending.add(shot.id);
+      const suggestions = [
+        subject && "「操作文を整える」で" + subject + "を補う（任意）",
+        pending.size && "画像" + pending.size + "枚を確認し、必要な箇所を隠す",
+        "プレビューで手順を読み返す"
+      ];
+      for (const text of suggestions.filter(Boolean)) {
+        const line = document.createElement("li");
+        line.textContent = text;
+        next.append(line);
+      }
       link.textContent = suggested ? "下書きを開く" : "複製を開く";
       form.hidden = true;
       done.hidden = false;
       dialog.setAttribute("aria-labelledby", "copyDoneTitle");
-      dialog.setAttribute("aria-describedby", "copySummary");
+      dialog.setAttribute("aria-describedby", "copySummary copyNext");
       link.href = "editor.html#" + copy.id;
       link.focus();
     } catch (failure) {
@@ -491,6 +570,7 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
     }
   });
   return {
+    hasUnsavedText,
     refresh() {
       const skip = proposedSteps(draft.steps, screenshotFor, imageStatus);
       const count = skip.size;

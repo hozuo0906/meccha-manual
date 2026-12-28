@@ -1,4 +1,5 @@
 import { icon } from "./editor-icons.js";
+import { guardReviewDismissal } from "./review-input.js";
 import { createReaderZoom, paintReaderImage } from "./reader-zoom.js";
 import { placePracticeTarget, readerDetailBounds, validPracticeRectangles } from "./reader-practice.js";
 
@@ -66,7 +67,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
   let targetsByStep = [];
   const pressed = new Set();
   let route = "all";
-  let pausedStep = null;
+  let pausedAt = null;
   let followTarget = false;
   let detailSource = null;
   let lastPress = null;
@@ -89,9 +90,9 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
   function showProgress() {
     progress.value = pressed.size;
     count.textContent = pressed.size + " / " + progress.max + " か所";
-    const partial = pressed.size > 0 && pressed.size < progress.max;
+    const partial = pressed.size > 0 && (done.hidden || pressed.size < progress.max);
     get("practiceNotice").textContent = partial
-      ? "「閲覧に戻る」で中断。編集でリセット。"
+      ? "「閲覧に戻る」か Esc で中断。編集でリセット。"
       : "実際の画面や選択肢は開きません。";
     for (const exit of [get("backToEdit"), get("editFromPreview")]) {
       if (partial) exit.setAttribute("aria-description", "編集に戻ると練習は最初からになります。");
@@ -208,6 +209,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     followTarget = false;
     body.hidden = hint.hidden = true;
     done.hidden = false;
+    position.textContent = "練習結果";
     scroll.scrollTop = 0;
     const complete = pressed.size === progress.max;
     const missingImage = targetsByStep.some((items, index) =>
@@ -216,8 +218,14 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     done.querySelector("h3").textContent = complete ? "すべての枠を押しました" : "まだ押していない枠が " + (progress.max - pressed.size) + " か所あります";
     get("practiceResult").textContent = "練習した操作箇所 " + pressed.size + " / " + progress.max +
       (missingImage ? "。画像を表示できない手順があります。編集画面で画像を確認してください。" : "。実際の画面や手順書に変更はありません。");
+    const pending = firstRemainingStep();
+    const summary = get("practicePending");
+    summary.hidden = pending < 0;
+    summary.querySelector("strong").textContent = pending < 0 ? "" : "次は手順" + (pending + 1) + "から";
+    summary.querySelector("p").textContent = pending < 0 ? "" : contents.children[pending].firstElementChild.title;
     const resume = get("practiceResume");
-    resume.hidden = firstRemainingStep() < 0;
+    resume.hidden = pending < 0;
+    get("practiceRead").hidden = !complete;
     done.toggleAttribute("data-complete", complete);
     get("practiceReplay").classList.toggle("secondary", complete || !resume.hidden);
     done.querySelector("h3").focus({ preventScroll: true });
@@ -228,8 +236,15 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     followTarget = false;
     if (pressed.size) targetsByStep.forEach((_, index) => markPracticed(index));
     practice.setAttribute("aria-pressed", String(active));
-    const label = active ? "閲覧に戻る" : pausedStep !== null ? "練習を再開" : "操作を練習";
-    practice.toggleAttribute("data-resume", !active && pausedStep !== null);
+    const label = active ? "閲覧に戻る" : pausedAt ? "練習を再開" : "操作を練習";
+    practice.toggleAttribute("data-resume", !active && !!pausedAt);
+    const paused = get("practicePaused");
+    paused.hidden = active || !pausedAt;
+    paused.textContent = paused.hidden ? "" : pausedAt.view === "result"
+      ? "練習結果で中断　残り" + (progress.max - pressed.size) + "か所"
+      : "手順" + (pausedAt.step + 1) + "で中断　" + pressed.size + " / " + progress.max + " か所を練習";
+    if (paused.hidden) practice.removeAttribute("aria-describedby");
+    else practice.setAttribute("aria-describedby", paused.id);
     practice.setAttribute("aria-label", label);
     practice.querySelector("span").textContent = label;
     practice.querySelector(".ui-icon")?.replaceWith(icon(active ? "close" : "play"));
@@ -536,25 +551,64 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
   scroll.addEventListener("scroll", () => {
     if (!frame && !single) frame = requestAnimationFrame(trackScroll);
   }, { passive: true });
+  // In full text the same scroll offset can point many steps away after
+  // reflow. Re-anchor before the queued scroll event can change the picker.
+  let readingWidth = innerWidth;
+  window.addEventListener("resize", () => {
+    const reflow = readingWidth !== innerWidth;
+    readingWidth = innerWidth;
+    if (!dialog.open || single || !body.children[current]) return;
+    if (reflow && (explicitPosition || current > 0)) {
+      alignStep(current);
+      if (body.contains(document.activeElement)) {
+        document.activeElement.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+    }
+    mark(current);
+  });
   mode.addEventListener("click", () => { setMode(!single); go(current); });
+  function returnToReading() {
+    // A confirmation screen with no target can follow the final click.
+    // Finish only when the reader has actually reached the result.
+    const canResume = done.hidden ? pressed.size > 0 || current > 0 : pressed.size < progress.max;
+    pausedAt = canResume
+      ? { step: current, view: done.hidden ? "step" : "result" } : null;
+    setPractice(false);
+    setMode(priorMode);
+    go(current);
+  }
+  // Escape first leaves the rehearsal, just as in the shared reader. A
+  // separate Escape in the reader closes the preview and resets the attempt.
+  guardReviewDismissal(dialog, () => exercising, () => {
+    returnToReading();
+    practice.focus({ preventScroll: true });
+  });
   practice.addEventListener("click", (event) => {
     if (exercising) {
-      pausedStep = (pressed.size || current) && pressed.size < progress.max ? current : null;
-      setPractice(false);
-      setMode(priorMode);
-      go(current);
+      returnToReading();
       return;
     }
     priorMode = single;
     setPractice(true);
     setMode(true);
-    if (pausedStep === null) startPractice();
-    else go(pausedStep);
+    if (!pausedAt) startPractice();
+    else if (pausedAt.view === "result") {
+      mark(pausedAt.step);
+      finishPractice();
+    } else go(pausedAt.step);
     // Start at the instructions. The next Tab reaches the first action
     // without skipping text or waiting for an image to finish painting.
     if (event.detail === 0 && document.activeElement === practice) scroll.focus({ preventScroll: true });
   });
   get("practiceReplay").addEventListener("click", startPractice);
+  get("practiceRead").addEventListener("click", () => {
+    if (!exercising || done.hidden || pressed.size !== progress.max) return;
+    pausedAt = null;
+    setPractice(false);
+    setMode(false);
+    go(0);
+    scroll.focus({ preventScroll: true });
+  });
   get("practiceResume").addEventListener("click", () => {
     const pending = firstRemainingStep();
     if (pending < 0) return finishPractice();
@@ -594,7 +648,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     if (row) contents.querySelector('[aria-current="step"]')?.focus({ preventScroll: true });
   });
   function clear() {
-    pausedStep = null;
+    pausedAt = null;
     setPractice(false);
     targets = [];
     targetsByStep = [];
@@ -607,6 +661,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     body.querySelectorAll("canvas").forEach(release);
     body.replaceChildren();
     contents.replaceChildren();
+    get("practicePending").querySelector("p").textContent = "";
     picker.replaceChildren();
     get("previewLogo").removeAttribute("src");
   }

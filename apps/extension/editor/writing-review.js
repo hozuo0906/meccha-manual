@@ -1,5 +1,6 @@
-import { proposeInstruction, proposedSteps, selectionField } from "./step-cleanup.js";
+import { proposeInstruction, proposedSteps, quoteLabel, selectionField } from "./step-cleanup.js";
 import { paintReaderImage } from "./reader-zoom.js";
+import { guardReviewDismissal } from "./review-input.js";
 
 // Limit edits to exact recorder phrases. A field value is always written by
 // the author. Never infer names or success from pixels, URLs or DOM text.
@@ -29,7 +30,7 @@ function suggestion(step, index, steps) {
     const [name, politeSuffix, simpleSuffix] = target;
     return { ...change, kind: "target", label: name + "の名前", placeholder: "画面に表示される名前",
       text: (value, checked) => value
-        ? "「" + value + "」" + (checked || before === polite ? politeSuffix : simpleSuffix) + (parts[1] ? "\n" + parts[1] : "")
+        ? quoteLabel(value) + (checked || before === polite ? politeSuffix : simpleSuffix) + (parts[1] ? "\n" + parts[1] : "")
         : base(checked) };
   }
   if (index === steps.length - 1 && step.kind === "navigation" &&
@@ -44,7 +45,14 @@ function suggestions(steps) {
   return steps.map(suggestion).filter(Boolean);
 }
 
-export function createWritingReview({ draft, screenshotFor, imageStatus, openZoom, apply, blocked, onClose }) {
+function promptNames(items) {
+  const options = items.filter(item => item.kind === "option").length;
+  return [options && "選ぶ項目名" + options + "件",
+    items.some(item => item.kind === "target") && "操作箇所の名前",
+    items.some(item => item.kind === "result") && "最後の確認点"].filter(Boolean).join("と");
+}
+
+export function createWritingReview({ draft, screenshotFor, imageStatus, openZoom, confirmDiscard, apply, blocked, onClose }) {
   const get = (id) => document.getElementById(id);
   const dialog = get("writingDialog"), list = get("writingList");
   const fields = get("writingFields"), changes = get("writingChanges");
@@ -83,17 +91,9 @@ export function createWritingReview({ draft, screenshotFor, imageStatus, openZoo
   function refresh() {
     const items = suggestions(draft.steps);
     showCandidates(items);
-    const prompts = items.filter((item) => item.kind);
-    const options = prompts.filter((item) => item.kind === "option").length;
-    const hasTarget = prompts.some((item) => item.kind === "target");
-    const result = prompts.some((item) => item.kind === "result");
-    optionButton.hidden = !prompts.length;
-    if (prompts.length) {
-      const subject = options
-        ? "選ぶ項目名" + options + "件" + (prompts.length > options ? "とほか" + (prompts.length - options) + "件" : "")
-        : [hasTarget && "操作箇所の名前", result && "最後の確認点"].filter(Boolean).join("と");
-      optionButton.textContent = subject + "を補う（任意）";
-    }
+    const subject = promptNames(items);
+    optionButton.hidden = !subject;
+    if (subject) optionButton.textContent = subject + "を補う（任意）";
   }
 
   function update() {
@@ -118,8 +118,10 @@ export function createWritingReview({ draft, screenshotFor, imageStatus, openZoo
 
   async function inspectImage(item, button) {
     const screen = screenshotFor(item.step);
+    const owner = button.closest("dialog");
+    const order = item.order ?? item.step.order;
     cancelImage?.();
-    const active = () => cancelImage === stop && dialog.open && button.isConnected;
+    const active = () => cancelImage === stop && owner?.open && button.isConnected && !button.disabled;
     const timer = setTimeout(() => {
       if (!active()) return;
       button.setAttribute("aria-busy", "true");
@@ -142,12 +144,13 @@ export function createWritingReview({ draft, screenshotFor, imageStatus, openZoo
       await paintReaderImage(canvas, screen, active);
       if (!active()) return;
       if (canvas.width < 2 || canvas.height < 2) throw new Error();
-      openZoom(canvas, { order: item.step.order, instruction: item.label }, screen, button);
+      openZoom(canvas, { order, instruction: item.label }, screen, button);
     } catch {
       if (active()) {
         const alert = document.createElement("p");
         alert.setAttribute("role", "alert");
-        alert.textContent = "画像を開けません。手順" + item.step.order + "の画像を編集画面で確認してください。";
+        const source = owner === dialog ? "手順" : "元の手順";
+        alert.textContent = "画像を開けません。" + source + item.step.order + "の画像を編集画面で確認してください。";
         button.after(alert);
         alert.scrollIntoView({ block: "nearest" });
       }
@@ -258,19 +261,27 @@ export function createWritingReview({ draft, screenshotFor, imageStatus, openZoo
       : "自分で書いた説明や画像の確認状態は変わりません。";
     get("writingHint").textContent = hint + (fields.hidden ? "" : "個人情報は入力しないでください。");
     update();
+    dialog.returnValue = "";
     dialog.showModal();
     list.scrollTop = 0;
     const option = fields.querySelector('[data-kind="option"]');
     (fromOutput && option ? option : fields.querySelector("input") || polish).focus();
   }
   polish.addEventListener("change", update);
-  cancel.addEventListener("click", () => dialog.close("cancel"));
+  const hasUnsavedText = () => dialog.open && (composing.size > 0 || rows.some(row => row.value));
+  function cancelReview() {
+    const leave = () => dialog.close("cancel");
+    if (hasUnsavedText()) confirmDiscard(dialog, leave);
+    else leave();
+  }
+  cancel.addEventListener("click", cancelReview);
+  guardReviewDismissal(dialog, hasUnsavedText, cancelReview);
   dialog.addEventListener("close", () => {
     if (dialog.open) return;
     const prior = trigger;
     trigger = null;
     reset();
-    onClose(prior);
+    onClose(prior, dialog.returnValue === "apply");
   });
   applyButton.addEventListener("click", () => {
     if (!dialog.open || composing.size || !edits.size || blocked()) return;
@@ -285,5 +296,5 @@ export function createWritingReview({ draft, screenshotFor, imageStatus, openZoo
     dialog.close("apply");
     apply(values);
   });
-  return { refresh, open, hasUnsavedText: () => dialog.open && (composing.size > 0 || rows.some((row) => row.value)) };
+  return { refresh, open, inspectImage, hasUnsavedText, describe: steps => promptNames(suggestions(steps)) };
 }

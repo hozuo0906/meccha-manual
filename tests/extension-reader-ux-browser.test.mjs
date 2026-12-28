@@ -6,7 +6,7 @@ import { chromium, assertPracticeControl, assertPracticeSlice } from "./support/
 
 // Real editor modules and local draft store, with a synthetic two-frame
 // exercise. Fulfill requests in memory instead of starting a remote service.
-async function withReader(run, { overlap = false, wide = false, stepCount = 3 } = {}) {
+async function withReader(run, { overlap = false, wide = false, stepCount = 3, finalCheck = false } = {}) {
   const root = fileURLToPath(new URL("../apps/extension/", import.meta.url));
   const base = "http://127.0.0.1:17041";
   const context = await chromium.launchPersistentContext("", {
@@ -29,7 +29,7 @@ async function withReader(run, { overlap = false, wide = false, stepCount = 3 } 
       return route.fulfill({ path });
     });
     await page.goto(base + "/seed");
-    await page.evaluate(async ({ overlap, wide, stepCount }) => {
+    await page.evaluate(async ({ overlap, wide, stepCount, finalCheck }) => {
       const { draftStore } = await import("/storage/draft-store.js");
       const sheet = document.createElement("canvas");
       sheet.width = 1200; sheet.height = 680;
@@ -49,7 +49,7 @@ async function withReader(run, { overlap = false, wide = false, stepCount = 3 } 
           ...Array.from({ length: stepCount - 2 }, (_, i) => ({
             id: "step-" + (i + 2), order: i + 2, instruction: "説明を読みます。"
           })),
-          { id: "step-" + stepCount, order: stepCount, instruction: "最後にもう一度確認します。", screenshotId: "screen" }
+          { id: "step-" + stepCount, order: stepCount, instruction: "最後にもう一度確認します。", screenshotId: finalCheck ? "result" : "screen" }
         ],
         screenshots: [{
           id: "screen", dataUrl: sheet.toDataURL(),
@@ -57,9 +57,9 @@ async function withReader(run, { overlap = false, wide = false, stepCount = 3 } 
             [{ id: "mask", x: .82, y: .71, width: .07, height: .07 }],
           annotations: [wide ? { ...frame, id: "field", x: .035, y: .82, width: .91, height: .072 } : { ...frame, id: "first", x: .04, y: .1 },
             { ...frame, id: "second", x: overlap ? .041 : .79, y: overlap ? .101 : .7 }]
-        }]
+        }, ...(finalCheck ? [{ id: "result", dataUrl: sheet.toDataURL(), masks: [], annotations: [] }] : [])]
       });
-    }, { overlap, wide, stepCount });
+    }, { overlap, wide, stepCount, finalCheck });
     await page.goto(base + "/editor/editor.html#reader-ux");
     await page.locator(".step-article").waitFor();
     const read = () => page.evaluate(async () => (await import("/storage/draft-store.js")).draftStore.get("reader-ux"));
@@ -155,8 +155,47 @@ test("keyboard practice goes from 200 entries to the content and back through th
     await key("Tab", ".reader-detail-action");
     await page.keyboard.press("Enter");
     assert.equal(await page.locator("#practiceProgress").evaluate(el => el.value), 1);
+    await page.keyboard.down("Escape");
+    await page.keyboard.down("Escape");
+    await page.keyboard.up("Escape");
+    await page.locator("#readerPractice[data-resume]:focus").waitFor();
+    assert.match(await page.locator("#practicePaused").innerText(), /で中断.*1 \/ /);
+    await page.keyboard.press("Enter");
+    assert.equal(await page.locator("#practiceProgress").evaluate(el => el.value), 1);
+    await page.keyboard.press("Escape");
+    await page.locator("#readerPractice[data-resume]:focus").waitFor();
     await page.keyboard.press("Escape");
     await page.locator("#manualPreview").waitFor({ state: "hidden" });
+  }, { stepCount: 200 });
+});
+
+test("rotating a long preview keeps the chosen article and the paused exercise independent", { timeout: 30000 }, async () => {
+  await withReader(async page => {
+    const picker = page.locator("#readerPicker");
+    const start = page.locator("#readerPractice");
+    await picker.selectOption({ index: 199 });
+    await start.tap();
+    const verify = async step => {
+      await settle(page);
+      assert.equal(await page.locator("#readerPosition").innerText(), "手順 " + step + " / 200");
+      assert.match(await page.locator("#practicePaused").innerText(), /手順200で中断/);
+      assert.equal(await page.locator("#reader-heading-" + (step - 1)).evaluate(el => {
+        const heading = el.getBoundingClientRect();
+        const viewport = document.querySelector("#readerScroll").getBoundingClientRect();
+        return heading.top >= viewport.top && heading.bottom <= viewport.bottom;
+      }), true);
+    };
+    for (const [width, height] of [[844,390], [1366,768], [320,568]]) {
+      await page.setViewportSize({ width, height });
+      await verify(200);
+    }
+    await picker.selectOption({ index: 104 });
+    for (const [width, height] of [[844,390], [390,844], [1024,640]]) {
+      await page.setViewportSize({ width, height });
+      await verify(105);
+    }
+    await start.press("Enter");
+    assert.equal(await page.locator("#readerPosition").innerText(), "手順 200 / 200");
   }, { stepCount: 200 });
 });
 
@@ -329,6 +368,14 @@ test("phone rehearsal keeps the second target, focus, pan and fitted view throug
     await page.setViewportSize({ width: 480, height: 320 });
     await settle(page);
     assert.equal(await stage.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1), true);
+    const overview = await page.locator("#zoomCanvas").boundingBox();
+    await page.touchscreen.tap(overview.x + overview.width * .71, overview.y + overview.height * .68);
+    assert.equal(await page.locator("#actualZoom").innerText(), "100%");
+    const point = await stage.evaluate(el => [
+      (el.scrollLeft + el.clientWidth / 2) / el.scrollWidth, (el.scrollTop + el.clientHeight / 2) / el.scrollHeight
+    ]);
+    assert.ok(Math.abs(point[0] - .71) < .02 && Math.abs(point[1] - .68) < .02, "tap on the overview centers the chosen location");
+    assert.equal(await page.locator("#zoomCanvas").getAttribute("data-enlarge"), null);
     await page.keyboard.press("Escape");
     await page.waitForFunction(() => document.activeElement?.classList.contains("reader-enlarge"));
     assert.match(await page.locator("#practiceCount").innerText(), /1\s*\/\s*4/);
@@ -362,6 +409,45 @@ test("a long phone instruction cannot repeatedly evict the painted image behind 
   });
 });
 
+test("returning to reading with Escape works after several rehearsals in the same preview", { timeout: 25_000 }, async () => {
+  await withReader(async page => {
+    const start = page.locator("#readerPractice");
+    await page.locator(".reader-target").press("Enter");
+    for (let i = 0; i < 5; i++) {
+      await page.keyboard.press("Escape");
+      assert.equal(await page.locator("#manualPreview[open]").count(), 1, "pause #" + (i + 1));
+      assert.equal(await page.locator("#readerPractice[data-resume]:focus").count(), 1);
+      await start.press("Enter");
+      assert.equal(await page.locator("#practiceProgress").evaluate(el => el.value), 1);
+      await page.locator(".reader-target").waitFor();
+    }
+  });
+});
+
+test("pause retains the final visual check after the last target was pressed", { timeout: 25_000 }, async () => {
+  await withReader(async page => {
+    const practice = page.locator("#readerPractice");
+    const position = page.locator("#readerPosition");
+    const hit = page.locator(".reader-target");
+    await hit.press("Enter");
+    await hit.press("Enter");
+    assert.equal(await position.innerText(), "手順 2 / 2");
+    assert.equal(await page.locator("#readerNext").innerText(), "結果を見る");
+    await page.keyboard.press("Escape");
+    assert.equal(await practice.getAttribute("aria-label"), "練習を再開");
+    assert.match(await page.locator("#practicePaused").innerText(), /手順2で中断.*2 \/ 2/);
+    await page.locator("#readerPicker").selectOption({ index: 0 });
+    await practice.press("Enter");
+    assert.equal(await position.innerText(), "手順 2 / 2");
+    assert.equal(await hit.count(), 0);
+    await page.locator("#readerNext").press("Enter");
+    assert.equal(await page.locator("#practiceDone[data-complete]").isVisible(), true);
+    await page.keyboard.press("Escape");
+    assert.equal(await practice.getAttribute("aria-label"), "操作を練習");
+    assert.equal(await page.locator("#practicePaused").isVisible(), false);
+  }, { stepCount: 2, finalCheck: true });
+});
+
 test("rehearsal distinguishes skipped frames, pressed steps and completion without repeated key advances", { timeout: 30000 }, async () => {
   await withReader(async page => {
     const toggle = page.locator("#readerPractice");
@@ -376,8 +462,10 @@ test("rehearsal distinguishes skipped frames, pressed steps and completion witho
     assert.equal(await next.innerText(), "次へ");
     await toggle.click();
     assert.equal(await toggle.getAttribute("aria-label"), "練習を再開");
+    assert.match(await page.locator("#practicePaused").innerText(), /手順2で中断.*0 \/ 4/);
     await assertPracticeEntry(toggle);
     await toggle.click();
+    assert.equal(await page.locator("#practicePaused").isVisible(), false);
     assert.equal(await page.locator("#readerPosition").innerText(), "手順 2 / 3");
     await next.click();
     await target.focus();
@@ -402,6 +490,23 @@ test("rehearsal distinguishes skipped frames, pressed steps and completion witho
     await page.setViewportSize({ width: 320, height: 680 });
     await next.tap();
     assert.match(await page.locator("#practiceDone h3").innerText(), /3 か所/);
+    assert.equal(await page.locator("#readerPosition").innerText(), "練習結果");
+    assert.match(await page.locator("#practicePending").innerText(), /次は手順1から/);
+    assert.equal(await page.locator("#practiceRead").isVisible(), false);
+    await toggle.tap();
+    assert.match(await page.locator("#practicePaused").innerText(), /練習結果で中断.*残り3か所/);
+    await page.locator("#readerPicker").selectOption({ index: 0 });
+    await toggle.press("Enter");
+    assert.equal(await page.locator("#practiceDone h3:focus").count(), 1);
+    await page.keyboard.press("Escape");
+    await page.locator("#readerPractice[data-resume]:focus").waitFor();
+    assert.match(await page.locator("#practicePaused").innerText(), /練習結果で中断.*残り3か所/);
+    await page.keyboard.press("Enter");
+    assert.equal(await page.locator("#practiceDone h3:focus").count(), 1);
+    assert.equal(await page.locator("#readerPosition").innerText(), "練習結果");
+    assert.equal(await progress(), 1);
+    await page.keyboard.press("Tab");
+    assert.equal(await page.locator("#practiceResume:focus").count(), 1);
     await page.locator("#practiceResume").click();
     await page.emulateMedia({ forcedColors: "active", reducedMotion: "reduce" });
     await target.waitFor();
@@ -418,6 +523,8 @@ test("rehearsal distinguishes skipped frames, pressed steps and completion witho
     await target.press("Enter");
     assert.equal(await progress(), 4);
     assert.equal(await page.locator("#practiceDone[data-complete]").isVisible(), true);
+    assert.equal(await page.locator("#practicePending").isVisible(), false);
+    assert.equal(await page.locator("#practiceRead").isVisible(), true);
     assert.match(await page.locator("#practiceResult").innerText(), /実際の画面や手順書に変更はありません/);
     await page.locator("#readerPicker").selectOption({ index: 1 });
     await next.press("Enter");
@@ -427,5 +534,13 @@ test("rehearsal distinguishes skipped frames, pressed steps and completion witho
     await page.locator("#practiceReplay").click();
     assert.equal(await progress(), 0);
     assert.equal(await page.locator("#readerToc [data-practiced]").count(), 0);
+    for (let i = 0; i < 4; i++) {
+      if (i === 2) await next.click();
+      await target.press("Enter");
+    }
+    await page.locator("#practiceRead").press("Enter");
+    assert.equal(await page.locator("#readerPosition").innerText(), "手順 1 / 3");
+    assert.equal(await page.locator("#readerScroll:focus").count(), 1);
+    assert.equal(await page.locator("#practicePaused").isVisible(), false);
   });
 });
