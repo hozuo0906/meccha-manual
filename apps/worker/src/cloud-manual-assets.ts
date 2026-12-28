@@ -2078,6 +2078,10 @@ export const CLOUD_MANUAL_JS = `(() => {
       if (!open) {
         panelMessage.textContent = "";
         if (message.hasAttribute("data-link-hint")) setMessage("");
+        if (shareBusy && shareRequest?.manualId === data.manual.id && shareRequest.serial === requestSerial) {
+          const action = shareRequest.form ? "共有リンクを作成中です。" : "共有リンクを停止中です。";
+          setMessage(action + "完了してから編集してください。" + shareSignInRisk, "warning");
+        }
         const target = innerWidth <= 760 ? mobileShare : share;
         (shareReturnFocus.getClientRects().length ? shareReturnFocus : target).focus();
         return;

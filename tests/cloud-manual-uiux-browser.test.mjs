@@ -190,7 +190,9 @@ test("cloud library, step navigation, edit history, delayed save and complete pr
     await page.keyboard.press("Escape");
     assert.equal(await button("手順書一覧").evaluate(node => node === document.activeElement), true);
     await button("共有").click();
-    assert.match(await page.locator(".share-summary").innerText(), /3 手順.*画像 3 枚/u);
+    const shareSummary = page.locator(".share-summary");
+    assert.match(await shareSummary.innerText(), /3手順\s+画像3枚/u);
+    assert.equal(await shareSummary.locator(".source-readers").innerText(), "メンバーも原稿を閲覧可");
     await page.keyboard.press("Shift+Tab");
     assert.equal(await button("共有リンクを作成").evaluate(node => node === document.activeElement), true);
     await page.keyboard.press("Escape");

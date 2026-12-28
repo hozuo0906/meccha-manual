@@ -161,6 +161,9 @@ test("cloud manual sharing requires confirmation, keeps token in memory, and sto
     assert.equal(await drawer.getByRole("button", { name: "閉じる", exact: true }).evaluate(el => el === document.activeElement), true);
     await page.keyboard.press("Escape");
     assert.equal(await drawer.isVisible(), false, "応答待ちでも元の画面に戻れる");
+    const pendingWarning = page.locator("#cloud-message.warning");
+    assert.equal(await pendingWarning.isVisible(), true);
+    assert.match(await pendingWarning.innerText(), /作成中.*完了してから編集.*未保存の変更は失われます/u);
     const title = page.getByLabel("タイトル", { exact:true });
     await title.fill("未保存の次の版");
     await page.getByRole("button", { name: "共有", exact: true }).click();

@@ -299,8 +299,11 @@ test("cloud sharing keeps explicit failures, dirty edits, and stale delayed resp
   }
 });
 
-for (const method of ["POST", "DELETE"]) {
-  test(`cloud image editing waits for delayed share ${method} and remains usable afterwards`, { timeout: 60_000 }, async () => {
+for (const [method, status] of [["POST", 200], ["DELETE", 200], ["POST", 401], ["DELETE", 401]]) {
+  const scenario = status === 401
+    ? `cloud warns before editing during a delayed share ${method} and closes on sign-out`
+    : `cloud image editing waits for delayed share ${method} and remains usable afterwards`;
+  test(scenario, { timeout: 60_000 }, async () => {
     let releaseShare;
     let markShareStarted;
     const shareStarted = new Promise((resolve) => { markShareStarted = resolve; });
@@ -322,11 +325,15 @@ for (const method of ["POST", "DELETE"]) {
       if (path === "/api/workspaces/team/assets/image") return send(png, "image/png");
       if (path.endsWith("/share-links")) {
         if (request.method === "GET") return send({ share });
-        // Do not resolve the mutation until the image-start attempt has run.
+        // Hold the response until the editor has been used with the drawer closed.
         let body = ""; for await (const chunk of request) body += chunk;
         mutations.push(request.method);
         markShareStarted();
         await shareResponse;
+        if (status === 401) {
+          response.writeHead(401, { "content-type": "application/json", "cache-control": "no-store" });
+          return response.end(JSON.stringify({ error: "not_authenticated" }));
+        }
         if (request.method === "POST") {
           share = { shareLinkId: "synthetic-share", expiresAt: JSON.parse(body).expiresAt, permission: "read_only", viewerPath: "/s/" };
           return send(share);
@@ -376,6 +383,21 @@ for (const method of ["POST", "DELETE"]) {
       }
       await shareStarted;
       await page.locator(".manual-share-drawer").getByRole("button", { name: "閉じる", exact: true }).click();
+      const notice = page.locator("#cloud-message.warning");
+      assert.equal(await notice.isVisible(), true);
+      assert.match(await notice.innerText(), method === "POST" ? /作成中/u : /停止中/u);
+      assert.match(await notice.innerText(), /完了してから編集.*未保存の変更は失われます/u);
+      if (status === 401) {
+        await page.locator(".manual-title").fill("応答を待つ間だけの入力");
+        releaseShare();
+        const result = page.locator("#cloud-message");
+        await result.filter({ hasText: "未保存の変更は残っていません" }).waitFor();
+        assert.match(await result.innerText(), method === "POST" ? /発行状況/u : /停止状況/u);
+        assert.equal(await page.locator(".manual-title,.manual-share-drawer,.cloud-step").count(), 0);
+        assert.deepEqual(mutations, [method]);
+        assert.deepEqual(errors, []);
+        return;
+      }
       for (const name of ["矢印・文字を追加", "切り抜き"]) {
         await page.getByRole("button", { name, exact: true }).click();
         await page.waitForFunction(() => document.querySelector("#cloud-message.warning")?.textContent === "共有操作の完了後に画像を編集してください。" || Boolean(document.querySelector("#imageEditorDialog canvas")));
