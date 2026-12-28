@@ -493,15 +493,20 @@ export const SHARE_PRACTICE_CSS = `
   .reader-dock .reader-navigation .reader-return {padding-inline:3px}
   .reader-navigation .reader-return::after {margin-left:6px}
 }
-@container reader-tools (max-width:312px) {
-  .reader-navigation .reader-practice {padding-inline:2px}
-  .reader-navigation .reader-print {padding-inline:2px}
-  .reader-dock .reader-navigation .reader-return {background:var(--mint);border-color:#6b8783}
-  .reader-navigation .reader-current {font-size:12px;font-family:system-ui,sans-serif;word-spacing:-1px}
-  .reader-navigation .reader-return::after {content:none}
+@container reader-tools (max-width:340px) {
+  .reader-navigation .reader-practice,.reader-navigation .reader-print {padding-inline:2px}
+  .reader-dock .reader-navigation .reader-return {
+    padding:2px;line-height:1.35;background:var(--mint);border-color:#6b8783
+  }
+  .reader-navigation .reader-current {
+    font:650 12px/1.35 system-ui,sans-serif;font-variant-numeric:tabular-nums;letter-spacing:normal;word-spacing:-.25em
+  }
+  .reader-dock .reader-navigation .reader-return::after {
+    content:"↑ 先頭";display:block;width:auto;height:auto;margin:0;border:0;transform:none;font-size:12px
+  }
 }
 @container reader-tools (max-width:276px) {
-  .reader-navigation:has(.reader-practice) {margin-inline:-7px}
+  .reader-navigation:has(.reader-practice) {margin-inline:-9px}
 }
 @media(max-width:640px) {
   .reader-practice {font-size:14px;padding-inline:12px}

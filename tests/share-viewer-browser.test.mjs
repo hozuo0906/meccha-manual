@@ -400,7 +400,7 @@ test("the paused toolbar fits 200 steps in one row on a small phone", { timeout:
       assert.equal(boxes.length, 5);
       assert.ok(boxes.every(b => b.left >= 0 && b.right <= width - gutter && b.width >= 44 && b.height >= 44 &&
         b.overflow <= 1 && Math.abs(b.y + b.height / 2 - boxes[0].y - boxes[0].height / 2) < 2),
-      "one row at " + width + " with " + gutter + "px gutter: " + JSON.stringify(boxes));
+        "one row at " + width + " with " + gutter + "px gutter: " + JSON.stringify(boxes));
     };
     for (const width of [320, 340, 360, 381, 390, 480, 481, 761, 844, 1024, 1025]) await assertToolbar(width);
     // Reproduce a classic scrollbar and wider glyphs even with overlay scrollbars.
@@ -410,6 +410,13 @@ test("the paused toolbar fits 200 steps in one row on a small phone", { timeout:
       for (const button of document.querySelectorAll(".reader-navigation button")) button.style.letterSpacing = "1px";
     });
     for (const width of [320, 351, 390, 420, 481, 641, 1025]) await assertToolbar(width, 17);
+    await page.setViewportSize({ width: 320, height: 568 });
+    const back = page.locator(".reader-return");
+    assert.match(await back.evaluate(el => getComputedStyle(el, "::after").content), /先頭/);
+    assert.match(await back.getAttribute("aria-label"), /この手順の先頭/);
+    await back.press("Enter");
+    assert.ok(await page.locator("#share-step-200").evaluate(el => el === document.activeElement));
+    assert.equal(await page.locator(".reader-practice").getAttribute("data-paused"), "手順200");
   } finally { await context?.close(); server.closeAllConnections?.(); await new Promise(resolve => server.close(resolve)); }
 });
 
