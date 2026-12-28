@@ -179,7 +179,7 @@ test("rotating a long preview keeps the chosen article and the paused exercise i
     const verify = async step => {
       await settle(page);
       assert.equal(await page.locator("#readerPosition").innerText(), "手順 " + step + " / 200");
-      assert.match(await page.locator("#practicePaused").innerText(), /手順200で中断/);
+      assert.match(await page.locator("#practicePaused").innerText(), /手順200で中断.*編集に戻るとリセット/);
       assert.equal(await page.locator("#reader-heading-" + (step - 1)).evaluate(el => {
         const heading = el.getBoundingClientRect();
         const viewport = document.querySelector("#readerScroll").getBoundingClientRect();
@@ -570,7 +570,7 @@ test("rehearsal distinguishes skipped frames, pressed steps and completion witho
     assert.match(await page.locator("#practicePending").innerText(), /次は手順1から/);
     assert.equal(await page.locator("#practiceRead").isVisible(), false);
     await toggle.tap();
-    assert.match(await page.locator("#practicePaused").innerText(), /練習結果で中断.*残り3か所/);
+    assert.match(await page.locator("#practicePaused").innerText(), /練習結果で中断.*残り3か所.*編集に戻るとリセット/);
     await page.locator("#readerPicker").selectOption({ index: 0 });
     await toggle.press("Enter");
     assert.equal(await page.locator("#practiceDone h3:focus").count(), 1);

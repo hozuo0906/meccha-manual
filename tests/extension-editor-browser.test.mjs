@@ -647,12 +647,18 @@ test("guided copy previews the shorter manual and only rewrites selected templat
       assert.equal(await page.locator("#copyFields").evaluate((el) => el.scrollWidth <= el.clientWidth), true);
       const stepBox = "#copyChoices input[type=checkbox]";
       const supplement = ["#copyChoices .copy-prompt button", "#copyChoices input[type=text]"];
-      for (const selector of ["#applyWording", "#showOmitted", stepBox, stepBox, ...supplement,
+      for (const selector of ["#applyWording", "#copyJump", "#showOmitted", stepBox, stepBox, ...supplement,
         ...Array(5).fill(stepBox), ...supplement, "#cancelCopy", "#saveCopy"]) {
         await page.keyboard.press("Tab");
         assert.equal(await page.locator(":focus").evaluate(hittable), true, size + " must not cover " + selector);
         assert.equal(await page.locator(selector + ":focus").count(), 1, size + " reaches " + selector);
       }
+      const jump = page.locator("#copyJump");
+      assert.equal(await jump.textContent(), "入力欄へ（2）");
+      await jump.press("Enter");
+      const first = page.locator("#copyChoices input[type=text]").first();
+      assert.ok(await first.evaluate(el => el === document.activeElement), size + " reaches the first optional field");
+      assert.ok(await first.evaluate(hittable), size + " shows the first optional field");
       await page.locator("#copyFields, #copyChoices").evaluateAll((areas) => {
         for (const area of areas) area.scrollTop = area.scrollHeight;
       });
@@ -679,7 +685,25 @@ test("guided copy previews the shorter manual and only rewrites selected templat
     await quick.click();
     assert.equal(await page.locator("#copyName").inputValue(), "「登録」までの操作手順");
     const result = page.getByRole("textbox", { name: "手順7 最後に確認すること（任意）" });
+    const jump = page.locator("#copyJump");
+    const field = page.locator("#copyChoices input[type=text]").first();
+    await field.fill("仮予約");
+    await jump.click();
+    assert.equal(await result.evaluate(el => el === document.activeElement), true, "skip a filled field");
     await result.fill("一覧が更新されます。");
+    await jump.click();
+    assert.equal(await field.evaluate(el => el === document.activeElement), true, "return to the start after all fields are filled");
+    await field.fill("");
+    const selected = page.locator('#copyChoices input[value="step-4"]');
+    const last = page.locator('#copyChoices input[value="step-9"]');
+    await selected.uncheck();
+    assert.equal(await jump.textContent(), "入力欄へ（1）");
+    await jump.click();
+    assert.equal(await page.getByRole("textbox", { name: "手順6 最後に確認すること（任意）" }).evaluate(el => el === document.activeElement), true, "skip a deselected field");
+    await last.uncheck();
+    assert.ok(await jump.isHidden());
+    await selected.check();
+    await last.check();
     const view = page.getByRole("button", { name: "手順7の画像を見る" });
     await view.click();
     await page.locator("#readerZoom[open]").waitFor();
@@ -717,7 +741,7 @@ test("guided copy previews the shorter manual and only rewrites selected templat
     await page.locator("#openCopy").waitFor();
     assert.equal(await page.locator("#openCopy").textContent(), "下書きを開く");
     assert.equal(await page.locator("#copyDialog").getAttribute("aria-describedby"), "copySummary copyNext");
-    assert.match(await page.locator("#copyNext").innerText(), /選ぶ項目名1件と最後の確認点[\s\S]*画像7枚/);
+    assert.match(await page.locator("#copyNext").innerText(), /選ぶ項目名1件と最後の確認点[\s\S]*手順右上の「…」[\s\S]*画像7枚/);
     const all = await read();
     assert.deepEqual(all.find((value) => value.id === id), before);
     const copy = all.find((value) => value.id !== id);
@@ -881,6 +905,7 @@ test("guided copy uses only author-entered option names for known selection inst
     await click(".description-details summary");
     await click("#copyDraft");
     assert.equal(await options.count(), 0);
+    assert.ok(await page.locator("#copyJump").isHidden());
   });
 });
 

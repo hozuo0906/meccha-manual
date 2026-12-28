@@ -240,9 +240,10 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     practice.toggleAttribute("data-resume", !active && !!pausedAt);
     const paused = get("practicePaused");
     paused.hidden = active || !pausedAt;
-    paused.textContent = paused.hidden ? "" : pausedAt.view === "result"
+    const pauseLabel = paused.hidden ? "" : pausedAt.view === "result"
       ? "練習結果で中断　残り" + (progress.max - pressed.size) + "か所"
-      : "手順" + (pausedAt.step + 1) + "で中断　" + pressed.size + " / " + progress.max + " か所を練習";
+      : "手順" + (pausedAt.step + 1) + "で中断　" + pressed.size + " / " + progress.max + " か所";
+    paused.textContent = pauseLabel && pauseLabel + "　編集に戻るとリセット";
     if (paused.hidden) practice.removeAttribute("aria-describedby");
     else practice.setAttribute("aria-describedby", paused.id);
     practice.setAttribute("aria-label", label);

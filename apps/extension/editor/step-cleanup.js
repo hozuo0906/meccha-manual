@@ -253,6 +253,7 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
   const quick = byId("quickCopy");
   const compact = byId("quickCopyCompact");
   const wording = byId("applyWording");
+  const jump = byId("copyJump");
   const showOmitted = byId("showOmitted");
   const dialog = byId("copyDialog");
   const fields = byId("copyFields");
@@ -278,6 +279,7 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
   const instructionsFor = (ids) => suggested
     ? proposedInstructions(draft.steps, ids, omitted, wording.checked, (id) => rows.get(id)?.option?.value.trim())
     : new Map();
+  const prompts = () => [...list.querySelectorAll(".copy-prompt:not([hidden]) input")];
   const choices = () => new Set([...list.querySelectorAll("input[type=checkbox]:checked")].map((control) => control.value));
   const scrollAreas = [fields, list];
   function updateContinuation() {
@@ -300,6 +302,7 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
   }
   function update() {
     const selected = choices();
+    let countPrompts = 0;
     const count = selected.size;
     if (suggested) {
       const proposals = instructionsFor(selected);
@@ -318,6 +321,7 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
           const prompt = option.closest(".copy-prompt");
           prompt.hidden = removed;
           if (!removed) {
+            countPrompts++;
             const subject = isResultStep(step, draft.steps) ? "最後に確認すること" : selectionField(step) + "で選ぶ項目名";
             option.setAttribute("aria-label", "手順" + number + " " + subject + "（任意）");
             prompt.querySelector("button")?.setAttribute("aria-label", "手順" + number + "の画像を見る");
@@ -329,6 +333,8 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
       showOmitted.setAttribute("aria-expanded", String(expanded));
       showOmitted.hidden = !expanded && !hidden;
     }
+    jump.hidden = !countPrompts;
+    if (countPrompts) jump.textContent = "入力欄へ（" + countPrompts + "）";
     const missing = missingSteps(selected);
     const nextKey = JSON.stringify(missing.map((step) => step.id));
     if (missingKey !== nextKey) textOnly.checked = false;
@@ -460,6 +466,15 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
   quick.addEventListener("click", () => open(true));
   compact.addEventListener("click", () => open(true));
   wording.addEventListener("change", update);
+  jump.addEventListener("click", () => {
+    const inputs = prompts();
+    const target = inputs.find(input => !input.value.trim()) || inputs[0];
+    if (!target || saving) return;
+    target.focus({ preventScroll: true });
+    // Include the image control and the prompt even if the list itself also scrolls.
+    target.closest(".copy-prompt").scrollIntoView({ block: "center" });
+    target.scrollIntoView({ block: "nearest" });
+  });
   showOmitted.addEventListener("click", () => {
     expanded = !expanded;
     update();
@@ -538,7 +553,7 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
       const pending = new Set(copy.steps.filter(step => step.privacyReview?.reviewRequired || step.imageState?.status === "protected").map(step => step.screenshotId).filter(Boolean));
       for (const shot of copy.screenshots) if (shot.privacyReview?.reviewRequired) pending.add(shot.id);
       const suggestions = [
-        subject && "「操作文を整える」で" + subject + "を補う（任意）",
+        subject && "「操作文を整える」で" + subject + "を補う（任意）。狭い画面では「操作文」か手順右上の「…」から開けます",
         pending.size && "画像" + pending.size + "枚を確認し、必要な箇所を隠す",
         "プレビューで手順を読み返す"
       ];

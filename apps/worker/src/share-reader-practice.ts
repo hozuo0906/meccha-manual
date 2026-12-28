@@ -499,14 +499,14 @@ export const SHARE_PRACTICE_CSS = `
     padding:2px;line-height:1.35;background:var(--mint);border-color:#6b8783
   }
   .reader-navigation .reader-current {
-    font:650 12px/1.35 system-ui,sans-serif;font-variant-numeric:tabular-nums;letter-spacing:normal;word-spacing:-.25em
+    font:650 12px/1.35 Arial,"Liberation Sans",sans-serif;font-variant-numeric:tabular-nums;letter-spacing:normal;word-spacing:-.18em
   }
   .reader-dock .reader-navigation .reader-return::after {
-    content:"↑ 先頭";display:block;width:auto;height:auto;margin:0;border:0;transform:none;font-size:12px
+    content:"↑ 先頭";display:block;width:auto;height:auto;margin:0;border:0;transform:none;font-size:12px;letter-spacing:normal
   }
 }
 @container reader-tools (max-width:276px) {
-  .reader-navigation:has(.reader-practice) {margin-inline:-9px}
+  .reader-navigation:has(.reader-practice) {margin-inline:-12px}
 }
 @media(max-width:640px) {
   .reader-practice {font-size:14px;padding-inline:12px}

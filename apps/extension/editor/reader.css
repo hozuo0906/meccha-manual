@@ -19,7 +19,7 @@
 #practiceProgress { grid-column:1/-1;height:4px }
 #practiceProgress::-webkit-progress-value { transition:width 160ms ease-out }
 #practicePaused {
-  flex:none;padding:6px 10px;text-align:center;font-size:13px;font-weight:600;
+  flex:none;padding:6px 10px;text-align:center;text-wrap:balance;font-size:13px;font-weight:600;
   font-variant-numeric:tabular-nums;color:var(--teal-dark);background:var(--soft)
 }
 #manualPreview:has(#practiceDone:not([hidden])) #readerScroll {
