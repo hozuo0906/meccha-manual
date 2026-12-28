@@ -153,6 +153,8 @@ ${SHARE_PRACTICE_CSS}
 }
 * {box-sizing:border-box}
 body {margin:0}
+/* Modal scroll locking must not change wrapping on a classic scrollbar. */
+@media screen { html:has(#share-content:not([hidden])) { scrollbar-gutter:stable } }
 #share-auth[hidden],#share-content[hidden],#share-content [hidden] {display:none!important}
 button,input {font:inherit;color:inherit}
 button,summary {cursor:pointer}
@@ -374,7 +376,8 @@ button:disabled {opacity:.5;cursor:not-allowed}
   .reader-picture-jump::after {content:"";width:6px;height:6px;margin:0 2px 3px 0;border:solid;border-width:0 2px 2px 0;transform:rotate(45deg)}
   .reader-picture-jump:focus-visible {outline-offset:-3px}
   @media(prefers-reduced-motion:no-preference) {
-    .reader-picture-jump:not([hidden]) {animation:reader-reveal 150ms cubic-bezier(.33,0,.1,1)}
+    /* Keep the sticky touch target still while the arrow draws attention. */
+    .reader-picture-jump:not([hidden])::after {animation:reader-arrow 150ms cubic-bezier(.33,0,.1,1)}
   }
   .reader-toc h2,.reader-toc .reader-progress,.reader-toc-help {display:none}
   .reader-toc ol {
@@ -447,6 +450,7 @@ button:disabled {opacity:.5;cursor:not-allowed}
   .reader-zoom-toolbar button {padding-inline:6px}
 }
 @keyframes reader-reveal {from{transform:translateY(4px)}}
+@keyframes reader-arrow {from{transform:translateY(-3px) rotate(45deg)}}
 @media(prefers-reduced-motion:reduce) {
   *,*::before,*::after {transition:none!important;animation:none!important;scroll-behavior:auto!important}
 }
@@ -854,7 +858,9 @@ const SHARE_JS = `(() => {
     const pictureControl = () => items[currentIndex]?.querySelector('.reader-spot, .reader-image-zoom:enabled');
     const updatePictureJump = () => {
       const control = innerWidth <= 760 && !needsFirstStep() && pictureControl();
-      const below = control && control.getBoundingClientRect().top + 44 > innerHeight;
+      const rect = control && control.getBoundingClientRect();
+      // A visible label does not mean the close-up below it is visible too.
+      const below = rect && rect.top + Math.min(rect.height, Math.max(44, innerHeight - dock.getBoundingClientRect().bottom - 12)) > innerHeight + .5;
       if (!below && document.activeElement !== pictureJump) {
         if (!pictureJump.hidden) pictureJump.hidden = true;
         return;
@@ -939,9 +945,10 @@ const SHARE_JS = `(() => {
         documentBody.setAttribute('data-at-heading', '');
         const inset = dock.offsetHeight + (innerWidth <= 760 ? summary.offsetHeight : 0);
         window.scrollTo({top: Math.max(0, scrollY + heading.getBoundingClientRect().top - inset - 20), behavior: 'instant'});
-        targetY = scrollY; updateNext();
+        targetY = scrollY;
         if (focus) heading.focus({ preventScroll: true });
         else if (items[currentIndex].contains(document.activeElement) && document.activeElement.matches('button')) revealControl(document.activeElement);
+        updateNext();
       }
       revealCurrentLink();
     };
@@ -1023,7 +1030,6 @@ const SHARE_JS = `(() => {
       toc.open = false;
       control.focus({ preventScroll: true });
       alignHeading();
-      updatePictureJump();
     });
     returnToStep.addEventListener('click', () => go(currentIndex, true));
     previous.addEventListener('click', () => {
@@ -1114,10 +1120,11 @@ const SHARE_JS = `(() => {
       documentBody.append(item);
     }
     let scrollFrame = 0;
+    const readingBlocked = () => content.hidden || dialog.open || document.body.classList.contains('reader-practice-open');
     const onScroll = () => {
-      if (scrollFrame || content.hidden || dialog.open) return;
+      if (scrollFrame || readingBlocked()) return;
       scrollFrame = requestAnimationFrame(() => {
-        scrollFrame = 0; if (epoch !== renderEpoch || content.hidden) return;
+        scrollFrame = 0; if (epoch !== renderEpoch || readingBlocked()) return;
         if (targetY !== null && Math.abs(scrollY - targetY) < 2) return;
         targetY = null;
         documentBody.removeAttribute('data-at-heading');

@@ -82,9 +82,10 @@ async function startViewerServer({ assetStatus = 200, assetStatuses = null, reso
   return { baseUrl: `http://127.0.0.1:${server.address().port}`, server, state };
 }
 
-async function launchPage({ hasTouch = false } = {}) {
+async function launchPage({ hasTouch = false, scrollbars = false } = {}) {
   const channel = process.platform === "win32" ? "chrome" : "chromium";
-  const context = await chromium.launchPersistentContext("", { channel, headless: true, hasTouch, viewport: { width: 1280, height: 900 } });
+  const context = await chromium.launchPersistentContext("", { channel, headless: true, hasTouch,
+    ...(scrollbars ? { ignoreDefaultArgs: ["--hide-scrollbars"] } : {}), viewport: { width: 1280, height: 900 } });
   return { context, page: await context.newPage() };
 }
 
@@ -224,29 +225,43 @@ test("a short screen can reach each loaded picture without advancing or starting
     await page.route("**/s/api/content", async route => {
       const response = await route.fetch();
       const data = await response.json();
-      for (const step of data.steps) step.instruction = "表示された予約の内容を確認します。".repeat(20);
+      // Keep the image off screen even when a host uses narrow fallback glyphs.
+      for (const step of data.steps) step.instruction = Array(20).fill("表示された予約の内容を確認します。").join("\n");
       await route.fulfill({ response, json: data });
     });
     await page.setViewportSize({ width: 320, height: 568 });
     await openReader(page, baseUrl);
     await page.locator("#share-content[data-print-ready=true]").waitFor();
+    const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     const jump = page.locator(".reader-picture-jump");
     const current = page.locator(".reader-current");
     for (const [number, selector, width, height] of [[1, ".reader-spot", 320, 568], [2, ".reader-image-zoom", 568, 320]]) {
       await page.setViewportSize({ width, height });
       await chooseStep(page, number);
       const target = page.locator("#reader-step-" + number + " " + selector);
-      await jump.waitFor();
+      await jump.waitFor({ timeout: 4000 });
       assert.equal(await jump.innerText(), "手順" + number + "の画像へ");
+      assert.equal(await jump.evaluate(el => getComputedStyle(el).transform), "none", "motion must not shift the touch target");
       assert.ok(await jump.evaluate(el => {
         const r = el.getBoundingClientRect(), menu = document.querySelector(".reader-toc summary").getBoundingClientRect();
         return r.left >= menu.right && r.width >= 44 && r.height >= 44 && r.right <= innerWidth &&
           el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
       }));
       assert.ok(await target.evaluate(el => el.getBoundingClientRect().top >= innerHeight));
+      if (number === 1) {
+        await target.evaluate(el => {
+          if (el.getBoundingClientRect().height < 48) throw new Error("expected a close-up with a label");
+          scrollBy(0, el.getBoundingClientRect().top - innerHeight + 45);
+        });
+        await settle();
+        assert.ok(await jump.isVisible(), "a cropped close-up still needs a shortcut");
+      }
       if (number === 1) await jump.press("Enter");
-      else await jump.tap();
-      await jump.waitFor({ state: "hidden" });
+      else await jump.tap({ timeout: 5000 });
+      await jump.waitFor({ state: "hidden", timeout: 4000 });
+      await page.setViewportSize({ width: width + 8, height });
+      await settle();
+      assert.equal(await jump.isVisible(), false, "the revealed control no longer needs a shortcut");
       assert.ok(await target.evaluate(el => {
         const r = el.getBoundingClientRect(), toolbar = document.querySelector(".reader-dock");
         return document.activeElement === el && r.bottom <= innerHeight && r.top >= toolbar.getBoundingClientRect().bottom;
@@ -270,7 +285,7 @@ test("shared highlights magnify only the painted output, follow the selected fra
   const { baseUrl, server, state } = await startViewerServer({ multiImage: true, marks });
   let context;
   try {
-    const launched = await launchPage(); context = launched.context; const page = launched.page;
+    const launched = await launchPage({ scrollbars: true }); context = launched.context; const page = launched.page;
     await page.setViewportSize({ width: 320, height: 680 });
     await page.goto(`${baseUrl}/s/#token=${SHARE_TOKEN}`);
     assert.equal(await page.locator(".reader-spots").count(), 0);
@@ -544,8 +559,16 @@ test("shared practice is optional, operates on painted pixels only and resets wi
     const requests = []; page.on("request", request => { if (request.url().startsWith("http")) requests.push(request.resourceType()); });
     const target = exercise.locator(".reader-target"), next = exercise.locator(".practice-next");
     await chooseStep(page, 2);
+    const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const article = () => page.locator(".reader-document").evaluate(el => [el.clientWidth, scrollY]);
+    await settle();
+    const chosen = await article();
     await launch.click();
+    await settle();
+    assert.deepEqual(await article(), chosen, "scroll locking must not resize the article or move its bookmark");
     await page.keyboard.press("Escape");
+    await settle();
+    assert.deepEqual(await article(), chosen);
     assert.equal(await page.locator(".reader-current").innerText(), "2 / 3", "closing without any practice keeps the article position");
     await chooseStep(page, 1);
     await launch.click();
