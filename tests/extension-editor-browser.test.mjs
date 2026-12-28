@@ -227,6 +227,13 @@ test("visible editor commands stay in the spoken name when the header contracts 
     }, id);
     await page.reload();
     await page.locator("#cloudSaveState[data-state=changed]").waitFor();
+    await page.setViewportSize({ width: 320, height: 480 });
+    const pending = page.locator("#cloudSaveState");
+    assert.equal(await pending.innerText(), "クラウドに未反映");
+    const fallback = await reserveScrollbar(page);
+    assert.ok(await pending.evaluate(el => el.getBoundingClientRect().height <= Math.ceil(parseFloat(getComputedStyle(el).lineHeight))));
+    await fallback.evaluate(el => el.remove());
+    await page.setViewportSize({ width: 390, height: 844 });
     await editImage("クラウドへ更新", "クラウドへ更新", "[data-editor-cancel]");
     await page.setViewportSize({ width: 600, height: 740 });
     await editImage("クラウドへ更新", "クラウドへ更新", "[data-editor-save]");

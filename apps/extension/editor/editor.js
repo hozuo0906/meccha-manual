@@ -596,7 +596,7 @@ async function refreshCloudReference(reference) {
   const saved = draft.cloudRef.savedFingerprint === await fingerprintDraft(draft);
   if (version !== cloudStateVersion) return;
   cloudSaveState.dataset.state = saved ? "synced" : "changed";
-  cloudSaveState.textContent = saved ? "クラウドに保存済み" : "クラウド未反映の変更あり";
+  cloudSaveState.textContent = saved ? "クラウドに保存済み" : "クラウドに未反映";
 }
 
 async function saveOfficeIntent(intent) {
