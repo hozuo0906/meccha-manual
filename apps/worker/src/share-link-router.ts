@@ -522,14 +522,22 @@ const SHARE_JS = `(() => {
     if (!response.ok) throw new Error('asset unavailable');
     return true;
   }
-  async function loadImage(image, assetId, status, error, retry, zoom, annotations = []) {
+  async function loadImage(image, assetId, status, error, retry, zoom, annotations, releaseTransfer) {
     const epoch = renderEpoch, signal = imageController.signal;
     const active = () => epoch === renderEpoch && !signal.aborted;
     let sourceUrl;
     try {
-      const response = await fetch('/s/api/assets/' + encodeURIComponent(assetId), { headers: { Accept: 'image/*', 'X-Share-Grant': grant }, credentials: 'same-origin', cache: 'no-store', signal });
-      if (!checkAssetResponse(response, epoch)) return;
-      const blob = await response.blob(); if (!active()) return;
+      let blob;
+      try {
+        const response = await fetch('/s/api/assets/' + encodeURIComponent(assetId), { headers: { Accept: 'image/*', 'X-Share-Grant': grant }, credentials: 'same-origin', cache: 'no-store', signal });
+        if (!checkAssetResponse(response, epoch)) return;
+        blob = await response.blob();
+      } finally {
+        // Keep a transfer slot only until the body is available. Decoding
+        // still counts toward pending images and the total work limit.
+        releaseTransfer();
+      }
+      if (!active()) return;
       // For annotated images the source is private to this paint. Only
       // attach the composited result to the reader, and release the source.
       const source = annotations.length ? new Image() : image;
@@ -873,19 +881,20 @@ const SHARE_JS = `(() => {
     // Reserve each pending slot before enabling print or practice. Work is
     // local to this render and prioritized again whenever a slot is released.
     const queue = [];
-    let running = 0, scheduled = 0;
+    let running = 0, fetching = 0, scheduled = 0;
     const drain = () => {
       if (epoch !== renderEpoch || content.hidden || !queue.length) return;
       if (deadline <= Date.now()) { endAccess(true); return; }
-      while (queue.length && running < 8) {
+      // Bound simultaneous requests and allow two extra paints to overlap.
+      while (queue.length && fetching < 8 && running < 10) {
         // Reserve one of each eight starts for the oldest remaining asset.
         // A slow cover can then load alongside a restored chapter at the end.
         const inOrder = scheduled++ % 8 === 1;
         const closest = queue[0].retry || inOrder ? 0 : queue.reduce((best, job, i) =>
           Math.abs(job.index - currentIndex) < Math.abs(queue[best].index - currentIndex) ? i : best, 0);
         const [job] = queue.splice(closest, 1);
-        running++;
-        void job.load().finally(() => { running--; drain(); });
+        running++; fetching++;
+        void job.load(() => { fetching--; drain(); }).finally(() => { running--; drain(); });
       }
     };
     findImage.addEventListener('click', () => {
@@ -960,8 +969,8 @@ const SHARE_JS = `(() => {
         };
         zoom.addEventListener('click', () => openZoom(zoom, 'fit'));
         zoomForStep[index] = (trigger, active) => openZoom(trigger, 'context', spots?.forPractice(active));
-        const load = async () => {
-          await loadImage(image, step.assetId, status, error, retry, zoom, step.annotations || []);
+        const load = async releaseTransfer => {
+          await loadImage(image, step.assetId, status, error, retry, zoom, step.annotations || [], releaseTransfer);
           if (epoch !== renderEpoch) return;
           const keepHeading = index < currentIndex && targetY !== null && Math.abs(scrollY - targetY) < 2;
           if (!image.hidden && !zoom.disabled && step.annotations?.length) {

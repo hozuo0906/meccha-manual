@@ -292,6 +292,19 @@ test("200 pending images prioritize the chosen step, with status and recovery be
     const launched = await launchPage(); context = launched.context; const page = launched.page;
     await page.setViewportSize({ width: 390, height: 844 });
     await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.addInitScript(() => {
+      const decode = HTMLImageElement.prototype.decode;
+      const paint = Promise.withResolvers();
+      window.decodes = 0;
+      window.allowPaint = paint.resolve;
+      HTMLImageElement.prototype.decode = async function () {
+        if (this.src.startsWith("blob:")) {
+          window.decodes++;
+          await paint.promise;
+        }
+        return decode.call(this);
+      };
+    });
     await page.route(baseUrl + "/s/api/assets/**", async route => {
       const n = Number(route.request().url().split("asset-").at(-1));
       const retry = started.includes(n);
@@ -301,7 +314,7 @@ test("200 pending images prioritize the chosen step, with status and recovery be
       else if (n === 3 && !retry) {
         await missing.promise;
         return route.fulfill({ status: 503, json: { code: "ASSET_UNAVAILABLE" } });
-      } else if (n !== 170) await held.promise;
+      } else if (n !== 170 && n !== 9) await held.promise;
       return route.fulfill({ status: 200, contentType: "image/svg+xml", body:
         '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="135"><rect width="240" height="135" fill="white"/></svg>' });
     });
@@ -310,8 +323,12 @@ test("200 pending images prioritize the chosen step, with status and recovery be
     await chooseStep(page, 170);
     assert.equal(started.length, 8);
     first.resolve();
+    await page.waitForFunction(() => window.decodes >= 3, null, { timeout: 7000 });
+    assert.deepEqual(started.slice(8), [170, 9], "overlap two transfers, prioritize the chosen step and also advance the oldest image");
+    assert.equal(await page.locator(".reader-practice").isDisabled(), true);
+    assert.equal(await page.locator(".reader-print").isDisabled(), true);
+    await page.evaluate(() => window.allowPaint());
     await page.locator("#reader-step-170 .reader-image-frame img").waitFor();
-    assert.equal(started[8], 170);
     const note = page.locator(".reader-print-note");
     const onScreen = el => {
       const r = el.getBoundingClientRect();

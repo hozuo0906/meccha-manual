@@ -38,6 +38,7 @@ export function createReaderZoom() {
   targetButton.type = "button";
   targetButton.id = "zoomTarget";
   targetButton.className = "secondary";
+  targetButton.title = "選んだ操作箇所を中央に戻す";
   targetButton.hidden = true;
   get("dismissZoom").before(targetButton);
   let factor = 1;
@@ -58,11 +59,18 @@ export function createReaderZoom() {
     outline.hidden = true;
     canvas.style.width = width + "px";
     canvas.style.height = height + "px";
+    // The help line participates in flex layout. Resolve it before
+    // centering the picture and measuring the first outline.
+    const canEnlarge = factor < 4 && width <= view.clientWidth && height <= view.clientHeight;
+    canvas.toggleAttribute("data-enlarge", canEnlarge);
+    get("zoomHelp").textContent = canEnlarge
+      ? "画像の読みたい箇所を押すと拡大します"
+      : "スクロールや矢印キーで移動できます";
     view.scrollLeft = width * focus.x - view.clientWidth / 2;
     view.scrollTop = height * focus.y - view.clientHeight / 2;
     // Several marked actions can fit on screen at once. Keep the active one
     // identifiable without changing the canvas or covering the marked text.
-    if (mode === "target" && dialog.hasAttribute("data-inspecting")) {
+    if (mode === "target" && (dialog.hasAttribute("data-inspecting") || !targetGroup.hidden)) {
       const rect = prior.target;
       outline.style.left = (canvas.offsetLeft + rect.x * width) + "px";
       outline.style.top = (canvas.offsetTop + rect.y * height) + "px";
@@ -74,11 +82,6 @@ export function createReaderZoom() {
     prior.center = center();
     prior.width = view.clientWidth;
     prior.height = view.clientHeight;
-    const canEnlarge = factor < 4 && width <= view.clientWidth && height <= view.clientHeight;
-    canvas.toggleAttribute("data-enlarge", canEnlarge);
-    get("zoomHelp").textContent = canEnlarge
-      ? "画像の読みたい箇所を押すと拡大します"
-      : "スクロールや矢印キーで移動できます";
     get("actualZoom").textContent = Math.round(factor * 100) + "%";
     lower.disabled = factor <= min;
     higher.disabled = factor >= 4;
@@ -192,7 +195,8 @@ export function createReaderZoom() {
     const marks = validPracticeRectangles(screenshot.annotations);
     const inspecting = Boolean(trigger?.matches("[data-inspect-image], #writingList button, #copyChoices button"));
     dialog.toggleAttribute("data-inspecting", inspecting);
-    targetGroup.hidden = !inspecting || marks.length < 2;
+    // Zoom has its own cursor. Looking ahead never presses a practice target.
+    targetGroup.hidden = marks.length < 2;
     if (targetGroup.hidden) get("dismissZoom").before(targetButton);
     else get("inspectNext").before(targetButton);
     targetButton.setAttribute("aria-live", "polite");

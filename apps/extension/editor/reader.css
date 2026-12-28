@@ -104,9 +104,12 @@
 #readerZoom #inspectTargets #zoomTarget { font-variant-numeric:tabular-nums }
 @media (max-width:520px) {
   #readerZoom:has(#inspectTargets:not([hidden])) header { display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 5px }
-  #readerZoom:has(#inspectTargets:not([hidden])) h2 { -webkit-line-clamp:1 }
+  #readerZoom:has(#inspectTargets:not([hidden])) h2 { font-size:15px;line-height:1.45;text-wrap:balance }
   #inspectTargets { grid-column:1/-1;grid-row:2;justify-self:center;margin-left:0 }
   #readerZoom:has(#inspectTargets:not([hidden])) #dismissZoom { grid-column:2;grid-row:1 }
+}
+@media (max-width:380px) and (min-height:440px) {
+  #readerZoom:has(#inspectTargets:not([hidden])) h2 { -webkit-line-clamp:3 }
 }
 #readerZoom footer { flex-wrap:wrap }
 #manualPreview[data-single=true] #readerSteps section { animation:reader-step 150ms ease-out }

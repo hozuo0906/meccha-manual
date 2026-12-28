@@ -224,10 +224,26 @@ discardPrompt.addEventListener("keydown", event => {
 function confirmDiscard(owner, discard) {
   const prompt = discardPrompt;
   if (!owner.open || prompt.open) return;
+  // Native focus restoration can put the visible caret at the start of
+  // a scrolled field. Restore synchronously, before another edit is possible.
+  const field = owner.querySelector("input:focus");
+  const start = field?.selectionStart, end = field?.selectionEnd;
+  const direction = field?.selectionDirection, left = field?.scrollLeft;
+  function keep(event) {
+    if (event.submitter?.value === "discard") return;
+    event.preventDefault();
+    prompt.close("keep");
+    if (start != null && owner.open && document.activeElement === field) {
+      field.setSelectionRange(start, end, direction);
+      field.scrollLeft = left;
+    }
+  }
   prompt.returnValue = "keep";
+  prompt.onsubmit = keep;
+  prompt.oncancel = keep;
   prompt.onclose = () => {
     if (prompt.open) return;
-    prompt.onclose = null;
+    prompt.onclose = prompt.onsubmit = prompt.oncancel = null;
     if (owner.open && prompt.returnValue === "discard") discard();
   };
   prompt.showModal();
@@ -453,14 +469,18 @@ function setImageState(step, state, reason = null) {
 function updateImageSummary() {
   const unresolved = unresolvedSteps();
   const pending = draft.steps.filter((step) => ["queued", "capturing"].includes(imageStatus(step))).length;
-  const ready = draft.steps.filter(step => imageStatus(step) === "ready" && screenshotFor(step));
-  const reviewed = ready.every(step => wasManuallyReviewed(screenshotFor(step)));
-  const total = ready.length + unresolved.length;
+  // Count the same picture once in the outline and the output summary.
+  // If one reference failed, repairing it is still required.
+  const outstanding = new Set(unresolved.map(step => screenshotFor(step) || step));
+  const ready = new Set(draft.steps.filter(step => imageStatus(step) === "ready")
+    .map(screenshotFor).filter(screen => screen && !outstanding.has(screen)));
+  const reviewed = [...ready].every(wasManuallyReviewed);
+  const total = ready.size + outstanding.size;
   const progress = document.querySelector("#reviewProgress");
   progress.max = Math.max(total, 1);
-  progress.value = ready.length;
+  progress.value = ready.size;
   progress.setAttribute("aria-label", reviewed ? "画像の確認状況" : "画像の準備状況");
-  const complete = ready.length === total && total > 0;
+  const complete = ready.size === total && total > 0;
   progress.closest(".review-progress").dataset.complete = String(complete);
   const done = document.querySelector("#reviewDone");
   done.hidden = !complete;
@@ -476,7 +496,7 @@ function updateImageSummary() {
   stepNavigation.inert = imageDialog.open || editorViewStates.has(selectedStepId);
   const count = document.querySelector("#reviewCount");
   const label = pending ? "準備中 " : reviewed ? "画像確認 " : "画像準備 ";
-  const value = pending ? pending + "件" : ready.length + " / " + total;
+  const value = pending ? pending + "件" : ready.size + " / " + total;
   if (count.textContent !== label + value) {
     const number = document.createElement("span");
     number.textContent = value;
@@ -1701,12 +1721,19 @@ function renderOutputSummary() {
   }
   document.querySelector("#outputSummaryTitle").textContent = title.value || "無題の手順書";
   const unresolved = unresolvedSteps();
-  const images = new Set(draft.steps.filter(step => imageStatus(step) !== "none").map(screenshotFor).filter(Boolean));
-  const checked = [...images].filter(wasManuallyReviewed).length;
-  const masked = [...images].filter(screen => screen.masks?.length).length;
-  const summary = [draft.steps.length + "手順", "画像" + images.size + "枚"];
+  // A copied step can point at the same pixels. Offer one way back per
+  // image and keep optional checks separate from blocking repairs.
+  const firstUse = new Map();
+  for (const step of draft.steps) {
+    const screen = screenshotFor(step);
+    if (screen && imageStatus(step) !== "none" && !firstUse.has(screen)) firstUse.set(screen, step);
+  }
+  const images = [...firstUse.keys()];
+  const optional = unresolved.length ? [] : images.filter(screen => !wasManuallyReviewed(screen)).map(screen => firstUse.get(screen));
+  const masked = images.filter(screen => screen.masks?.length).length;
+  const summary = [draft.steps.length + "手順", "画像" + images.length + "枚"];
   if (unresolved.length) summary.push("要確認" + unresolved.length + "件");
-  else if (images.size) summary[1] += checked === images.size ? "を確認済み" : "を準備済み";
+  else if (images.length) summary[1] += optional.length ? "を準備済み" : "を確認済み";
   if (masked) summary.push("黒塗りあり " + masked + "枚");
   document.querySelector("#outputSummary").textContent = draft.steps.length ? summary.join("・") : "手順がまだありません";
 
@@ -1716,7 +1743,9 @@ function renderOutputSummary() {
     outputGate.close("review");
     selectStep(step.id);
     focusReviewTarget();
-    status.textContent = "手順" + step.order + "の画像を確認してください。すべての画像を確認した後で、元の確認画面に戻れます。";
+    status.textContent = optional.length
+      ? "手順" + step.order + "の画像に目視確認の記録がありません。画像全体を確認し、必要な箇所を隠してください。"
+      : "手順" + step.order + "の画像を確認してください。すべての画像を確認した後で、元の確認画面に戻れます。";
   };
   const visualOnly = unresolved.length > 0 && unresolved.every(needsVisualCheck);
   const grouped = unresolved.length > 1 && visualOnly;
@@ -1730,13 +1759,15 @@ function renderOutputSummary() {
   }
   const rows = document.createElement("div");
   rows.className = "review-list";
-  for (const step of unresolved) {
+  const note = "目視確認の記録なし " + optional.length + "枚";
+  for (const step of optional.length ? optional : unresolved) {
     if (visualOnly && !grouped && step === unresolved[0]) continue;
     const row = button("手順" + step.order, () => openReview(step), "secondary");
     row.dataset.reviewKey = String(step.order);
     const label = document.createElement("span");
     label.textContent = step.instruction?.trim().split(/\r?\n/u, 1)[0] || "説明なし";
-    if (!visualOnly) {
+    if (optional.length === 1) label.textContent = note;
+    else if (!visualOnly && !optional.length) {
       const problem = document.createElement("small");
       problem.textContent = imageLabel(step);
       label.append(problem);
@@ -1744,11 +1775,11 @@ function renderOutputSummary() {
     row.append(label, icon("next"));
     rows.append(row);
   }
-  if (grouped) {
+  if (grouped || optional.length > 1) {
     const details = document.createElement("details");
     details.open = Boolean(expanded);
     const select = document.createElement("summary");
-    select.textContent = "手順を選んで確認する（" + unresolved.length + "件）";
+    select.textContent = optional.length ? note : "手順を選んで確認する（" + unresolved.length + "件）";
     select.dataset.reviewKey = "list";
     details.append(select, rows);
     issues.append(details);

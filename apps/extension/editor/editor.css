@@ -485,7 +485,7 @@ dialog::backdrop { background:#172d3666 }
   font-size:12px;line-height:1.5;padding:1px 5px;font-weight:650
 }
 #editWording:disabled .writing-candidates { background:var(--muted) }
-#writingFromOutput { justify-content:flex-start;padding-inline:10px;gap:8px;background:var(--soft);color:var(--teal-dark);font-size:14px;flex:none }
+#writingFromOutput { justify-content:flex-start;padding-inline:10px;gap:8px;background:var(--soft);color:var(--teal-dark);font-size:14px;flex:none;text-wrap:balance }
 #writingDialog { border:none;background:white;color:var(--ink);border-radius:18px;padding:0;box-shadow:var(--shadow);width:min(620px,94vw);max-width:none;max-height:calc(100dvh - 36px) }
 #writingDialog[open] { display:flex;flex-direction:column;animation:sheet-in .16s ease-out }
 #writingDialog header { padding:22px 24px 14px;border-bottom:1px solid var(--border) }

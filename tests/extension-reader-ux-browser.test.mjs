@@ -6,7 +6,7 @@ import { chromium, assertPracticeControl, assertPracticeSlice } from "./support/
 
 // Real editor modules and local draft store, with a synthetic two-frame
 // exercise. Fulfill requests in memory instead of starting a remote service.
-async function withReader(run, { overlap = false, wide = false, stepCount = 3, finalCheck = false } = {}) {
+async function withReader(run, { overlap = false, wide = false, stepCount = 3, finalCheck = false, cropped = false } = {}) {
   const root = fileURLToPath(new URL("../apps/extension/", import.meta.url));
   const base = "http://127.0.0.1:17041";
   const context = await chromium.launchPersistentContext("", {
@@ -29,10 +29,11 @@ async function withReader(run, { overlap = false, wide = false, stepCount = 3, f
       return route.fulfill({ path });
     });
     await page.goto(base + "/seed");
-    await page.evaluate(async ({ overlap, wide, stepCount, finalCheck }) => {
+    await page.evaluate(async ({ overlap, wide, stepCount, finalCheck, cropped }) => {
       const { draftStore } = await import("/storage/draft-store.js");
       const sheet = document.createElement("canvas");
-      sheet.width = 1200; sheet.height = 680;
+      const heading = cropped ? "「予約を更新しました。」と、予約名の横の「確定」を確認します。" : "日付と状態を確認します。";
+      sheet.width = 1200; sheet.height = cropped ? 220 : 680;
       const ctx = sheet.getContext("2d");
       ctx.fillStyle = "#f1f7f7"; ctx.fillRect(0, 0, sheet.width, sheet.height);
       const frame = { type: "rectangle", color: "#a14eba", width: .13, height: .1, strokeWidth: 4 };
@@ -45,7 +46,7 @@ async function withReader(run, { overlap = false, wide = false, stepCount = 3, f
       await draftStore.put({
         id: "reader-ux", title: "架空予約の練習",
         steps: [
-          { id: "step-1", order: 1, instruction: "日付と状態を確認します。\nまだ変更は保存されていません。", screenshotId: "screen" },
+          { id: "step-1", order: 1, instruction: heading + "\nまだ変更は保存されていません。", screenshotId: "screen" },
           ...Array.from({ length: stepCount - 2 }, (_, i) => ({
             id: "step-" + (i + 2), order: i + 2, instruction: "説明を読みます。"
           })),
@@ -59,7 +60,7 @@ async function withReader(run, { overlap = false, wide = false, stepCount = 3, f
             { ...frame, id: "second", x: overlap ? .041 : .79, y: overlap ? .101 : .7 }]
         }, ...(finalCheck ? [{ id: "result", dataUrl: sheet.toDataURL(), masks: [], annotations: [] }] : [])]
       });
-    }, { overlap, wide, stepCount, finalCheck });
+    }, { overlap, wide, stepCount, finalCheck, cropped });
     await page.goto(base + "/editor/editor.html#reader-ux");
     await page.locator(".step-article").waitFor();
     const read = () => page.evaluate(async () => (await import("/storage/draft-store.js")).draftStore.get("reader-ux"));
@@ -322,6 +323,49 @@ test("overlapping practice frames count one physical double tap and accept anoth
   }, { overlap: true });
 });
 
+test("a reader can inspect both frames in landscape without advancing a paused rehearsal", { timeout: 30000 }, async () => {
+  await withReader(async page => {
+    const practice = page.locator("#readerPractice");
+    await practice.click();
+    await page.setViewportSize({ width: 390, height: 844 });
+    const trigger = page.locator("#readerSteps .reader-enlarge").first();
+    await trigger.click();
+    const next = page.locator("#inspectNext");
+    const position = page.locator("#zoomTarget");
+    const frame = page.locator("#zoomViewport .inspect-outline");
+    const headingFits = () => page.locator("#zoomHeading").evaluate(el => el.scrollHeight <= el.clientHeight + 1);
+    const visibleAt = x => frame.evaluate((el, fraction) => {
+      const canvas = document.querySelector("#zoomCanvas").getBoundingClientRect();
+      const view = el.parentElement.getBoundingClientRect();
+      const box = el.getBoundingClientRect();
+      return Math.abs(box.left - canvas.left - fraction * canvas.width) <= 1 &&
+        Math.abs(box.top - canvas.top - (fraction === .04 ? .1 : .7) * canvas.height) <= 1 &&
+        box.left >= view.left - 1 && box.right <= view.right + 1 && box.top >= view.top - 1 && box.bottom <= view.bottom + 1;
+    }, x);
+    assert.equal(await visibleAt(.04), true, "the first frame is also aligned before any resize");
+    await page.setViewportSize({ width: 480, height: 320 });
+    await settle(page);
+    assert.equal(await next.isVisible(), true);
+    await next.tap();
+    assert.equal(await position.innerText(), "操作箇所 2 / 2");
+    assert.equal(await visibleAt(.79), true);
+    assert.equal(await headingFits(), true);
+    await page.setViewportSize({ width: 320, height: 568 });
+    await settle(page);
+    assert.equal(await visibleAt(.79), true);
+    assert.equal(await headingFits(), true);
+    await page.locator("#inspectPrevious").press("Enter");
+    assert.equal(await position.innerText(), "操作箇所 1 / 2");
+    assert.equal(await visibleAt(.04), true);
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.activeElement?.classList.contains("reader-enlarge"));
+    await practice.click();
+    await page.locator(".reader-detail-action").waitFor();
+    assert.equal(await page.locator("#practiceProgress").evaluate(el => el.value), 0);
+    assert.match(await page.locator(".reader-target").getAttribute("aria-label"), /1\s*\/\s*2/);
+  }, { cropped: true });
+});
+
 test("phone rehearsal keeps the second target, focus, pan and fitted view through rotation", { timeout: 35000 }, async () => {
   await withReader(async page => {
     const crop = page.locator(".reader-detail-action");
@@ -364,6 +408,11 @@ test("phone rehearsal keeps the second target, focus, pan and fitted view throug
     assert.equal(await visible(), false);
     await reset.tap();
     assert.equal(await visible(), true, "return to the practiced mark, not the first frame");
+    await page.locator("#inspectPrevious").tap();
+    assert.match(await reset.innerText(), /1\s*\/\s*2/);
+    assert.equal(await visible(), false);
+    await page.locator("#inspectNext").tap();
+    assert.equal(await visible(), true);
     await page.locator("#zoomFit").tap();
     await page.setViewportSize({ width: 480, height: 320 });
     await settle(page);
