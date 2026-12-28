@@ -6,7 +6,7 @@ import { chromium, assertPracticeControl, assertPracticeSlice } from "./support/
 
 // Real editor modules and local draft store, with a synthetic two-frame
 // exercise. Fulfill requests in memory instead of starting a remote service.
-async function withReader(run, { overlap = false, wide = false, stepCount = 3, finalCheck = false, cropped = false } = {}) {
+async function withReader(run, { overlap = false, wide = false, stepCount = 3, finalCheck = false, cropped = false, description = "", firstHeading = "" } = {}) {
   const root = fileURLToPath(new URL("../apps/extension/", import.meta.url));
   const base = "http://127.0.0.1:17041";
   const context = await chromium.launchPersistentContext("", {
@@ -29,7 +29,7 @@ async function withReader(run, { overlap = false, wide = false, stepCount = 3, f
       return route.fulfill({ path });
     });
     await page.goto(base + "/seed");
-    await page.evaluate(async ({ overlap, wide, stepCount, finalCheck, cropped }) => {
+    await page.evaluate(async ({ overlap, wide, stepCount, finalCheck, cropped, description, firstHeading }) => {
       const { draftStore } = await import("/storage/draft-store.js");
       const sheet = document.createElement("canvas");
       const heading = cropped ? "「予約を更新しました。」と、予約名の横の「確定」を確認します。" : "日付と状態を確認します。";
@@ -44,14 +44,14 @@ async function withReader(run, { overlap = false, wide = false, stepCount = 3, f
         ctx.fillStyle = "#5e46ac"; ctx.fillRect(1050, 570, 62, 25);
       }
       await draftStore.put({
-        id: "reader-ux", title: "架空予約の練習",
+        id: "reader-ux", title: "架空予約の練習", description,
         steps: [
-          { id: "step-1", order: 1, instruction: heading + "\nまだ変更は保存されていません。", screenshotId: "screen" },
+          { id: "step-1", order: 1, instruction: (firstHeading || heading) + "\nまだ変更は保存されていません。", screenshotId: "screen" },
           ...Array.from({ length: stepCount - 2 }, (_, i) => ({
             id: "step-" + (i + 2), order: i + 2, instruction: "説明を読みます。"
           })),
           { id: "step-" + stepCount, order: stepCount, instruction: "最後にもう一度確認します。", screenshotId: finalCheck ? "result" : "screen" }
-        ],
+        ].slice(0, stepCount),
         screenshots: [{
           id: "screen", dataUrl: sheet.toDataURL(),
           masks: wide ? [{ id: "mask", x: .06, y: .83, width: .07, height: .055 }] :
@@ -60,7 +60,7 @@ async function withReader(run, { overlap = false, wide = false, stepCount = 3, f
             { ...frame, id: "second", x: overlap ? .041 : .79, y: overlap ? .101 : .7 }]
         }, ...(finalCheck ? [{ id: "result", dataUrl: sheet.toDataURL(), masks: [], annotations: [] }] : [])]
       });
-    }, { overlap, wide, stepCount, finalCheck, cropped });
+    }, { overlap, wide, stepCount, finalCheck, cropped, description, firstHeading });
     await page.goto(base + "/editor/editor.html#reader-ux");
     await page.locator(".step-article").waitFor();
     const read = () => page.evaluate(async () => (await import("/storage/draft-store.js")).draftStore.get("reader-ux"));
@@ -87,6 +87,104 @@ async function assertPracticeEntry(toggle) {
 
 const settle = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 
+test("a short overview opens the first instruction before advancing to step two", { timeout: 25000 }, async () => {
+  await withReader(async page => {
+    const scroll = page.locator("#readerScroll");
+    const heading = page.locator("#reader-heading-0");
+    const next = page.locator("#readerNext");
+    const checkFirst = async () => {
+      await settle(page);
+      assert.equal(await page.locator("#readerPosition").textContent(), "手順 1 / 3");
+      assert.ok(await heading.evaluate(el => {
+        const view = document.getElementById("readerScroll").getBoundingClientRect();
+        const box = el.getBoundingClientRect();
+        return box.top >= view.top && box.bottom <= view.bottom;
+      }), "show the first instruction");
+      assert.equal(await next.innerText(), "次へ");
+    };
+    await page.setViewportSize({ width: 480, height: 320 });
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await page.locator("#manualPreview").waitFor({ state: "hidden" });
+    await page.locator("#previewManual").click();
+    await settle(page);
+    assert.ok(await heading.evaluate(el =>
+      el.getBoundingClientRect().top >= document.getElementById("readerScroll").getBoundingClientRect().bottom));
+    assert.equal(await next.innerText(), "手順1へ");
+    await next.tap();
+    await checkFirst();
+    await next.click();
+    assert.equal(await page.locator("#readerPosition").textContent(), "手順 2 / 3");
+    await page.locator("#readerPrev").click();
+    await checkFirst();
+    await scroll.evaluate(el => { el.scrollTop = 0; });
+    await settle(page);
+    assert.equal(await next.getAttribute("aria-label"), "手順1へ");
+    await scroll.focus();
+    await page.keyboard.down("ArrowRight");
+    await page.keyboard.down("ArrowRight");
+    await page.keyboard.up("ArrowRight");
+    await checkFirst();
+    await page.setViewportSize({ width: 500, height: 320 });
+    await checkFirst();
+    await scroll.press("ArrowRight");
+    assert.equal(await page.locator("#readerPosition").textContent(), "手順 2 / 3");
+    await page.locator("#readerPicker").selectOption({ index: 0 });
+    await checkFirst();
+    await scroll.evaluate(el => { el.scrollTop = 0; });
+    await page.setViewportSize({ width: 500, height: 860 });
+    await settle(page);
+    assert.equal(await next.innerText(), "次へ", "large screens need no extra press");
+  }, { description: "研修では12月28日が「今日」です。翌29日10時の予約で、日時・顧客・担当者を確認します。架空の教材です。" });
+});
+
+test("a partially visible condition in the first heading is not mistaken for a complete step", { timeout: 45000 }, async () => {
+  const condition = "予約日時と顧客名と担当者を照合し、重複の警告がないことと、予約名と担当者の両方が一致したことを確認した場合だけ「予約を確定」を押します。";
+  for (const stepCount of [1, 3]) {
+    await withReader(async page => {
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("Escape");
+      await page.locator("#manualPreview").waitFor({ state: "hidden" });
+      await page.setViewportSize({ width: 390, height: 780 });
+      await page.locator("#previewManual").click();
+      const next = page.locator("#readerNext");
+      const heading = page.locator("#reader-heading-0");
+      const measure = () => heading.evaluate(el => {
+        const view = document.getElementById("readerScroll").getBoundingClientRect();
+        const box = el.getBoundingClientRect();
+        return { top: box.top - view.top, visible: view.bottom - box.top, height: box.height, window: innerHeight };
+      });
+      await settle(page);
+      // Leave the start of the instruction on screen, regardless of the font.
+      const full = await measure();
+      await page.setViewportSize({ width: 390, height: Math.round(full.window - full.visible + 60) });
+      await settle(page);
+      const partial = await measure();
+      assert.ok(partial.visible >= 50 && partial.visible < partial.height);
+      assert.equal(await next.innerText(), "手順1へ");
+      assert.ok(await next.isEnabled());
+      await next.focus();
+      await page.keyboard.down("Enter");
+      await page.keyboard.down("Enter");
+      await page.keyboard.up("Enter");
+      await settle(page);
+      const aligned = await measure();
+      assert.ok(aligned.top >= 0 && aligned.top <= 50);
+      assert.equal(await page.locator("#readerPosition").textContent(), "手順 1 / " + stepCount);
+      if (stepCount === 1) {
+        assert.ok(aligned.visible >= aligned.height);
+        assert.ok(await next.isDisabled());
+        assert.equal(await page.locator("#readerScroll:focus").count(), 1);
+      } else {
+        assert.ok(aligned.visible < aligned.height, "this instruction is taller than the reading area");
+        assert.equal(await next.innerText(), "次へ");
+        await next.click();
+        assert.equal(await page.locator("#readerPosition").textContent(), "手順 2 / 3");
+      }
+    }, { stepCount, description: "架空の明日の予約を確認します。".repeat(7), firstHeading: condition.repeat(stepCount === 1 ? 1 : 5) });
+  }
+});
+
 test("keyboard practice goes from 200 entries to the content and back through the current step", { timeout: 35000 }, async () => {
   await withReader(async page => {
     const start = page.locator("#readerPractice");
@@ -106,8 +204,11 @@ test("keyboard practice goes from 200 entries to the content and back through th
     assert.equal(await page.locator("#readerPractice:focus").count(), 1, "pointer keeps the toggle");
     await key("Enter", "#readerScroll");
     await page.locator(".reader-target").waitFor();
+    assert.match(await page.locator("#practicePrompt").textContent(), /Tab/);
     await key("Tab", ".reader-target");
+    assert.match(await page.locator("#practicePrompt").textContent(), /Enter/);
     await key("Shift+Tab", "#readerScroll");
+    assert.match(await page.locator("#practicePrompt").textContent(), /Tab/);
     await key("Shift+Tab", current);
     await checkStep(1);
     await key("End", current);
@@ -153,7 +254,9 @@ test("keyboard practice goes from 200 entries to the content and back through th
     await page.setViewportSize({ width: 390, height: 844 });
     await key("Space", "#readerScroll");
     await page.locator(".reader-detail-action").waitFor();
+    assert.match(await page.locator("#practicePrompt").innerText(), /Tab/);
     await key("Tab", ".reader-detail-action");
+    assert.match(await page.locator("#practicePrompt").innerText(), /Enter/);
     await page.keyboard.press("Enter");
     assert.equal(await page.locator("#practiceProgress").evaluate(el => el.value), 1);
     await page.keyboard.down("Escape");

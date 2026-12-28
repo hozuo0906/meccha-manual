@@ -8,7 +8,7 @@ Status: Accepted
 |---|---|---|
 | FR-004、005、009、022、NFR-001、004、006、007、ADR-0040 | [端末内の編集](../05-api/extension-recording-and-review.md)。短縮案で選択中の任意入力欄の数を示し、空欄から項目名・最後の確認点を補う。画像の拡大、未反映入力の破棄確認、原本保全、画像番号、確認待ちと準備済みの区別 | extension-editor-browser、extension-sidepanel-browser |
 | FR-002～005、012～014、024、NFR-001、007、DEC-121 | 認証前の確認から画像へ移動。手順単位の要確認数、目視確認すべき画像数、目視の記録がない準備済み画像から最初の手順への移動、保存先の表示を区別。未描画・差し替え・欠落・メニュー越しの確認、長押し、連打と遅い保存を検査。認証と出力条件は維持 | extension-editor-browser、extension-cloud-claim、extension-office-wiring、office-auth-runtime-browser |
-| FR-004、013、016、NFR-004、006、007、DEC-122、123 | [閲覧と練習](../02-ux/experience-principles.md)。タップ位置、複数の枠の拡大と練習の独立、目次、全体表示と回転、中断した結果・残りの枠・枠の後の最終確認、軽減設定、拡大中の Esc と中断の区別 | extension-reader-ux-browser、share-viewer-browser |
+| FR-004、013、016、NFR-004、006、007、DEC-122、123 | [閲覧と練習](../02-ux/experience-principles.md)。タップ位置、複数の枠の拡大と練習の独立、目次、長い概要から手順1への移動、練習のフォーカスに合うキー案内、全体表示と回転、中断した結果・残りの枠・枠の後の最終確認、軽減設定、拡大中の Esc と中断の区別 | extension-reader-ux-browser、share-viewer-browser |
 | FR-013、016、NFR-001、004、007 | [共有画像の取得順と復帰](../05-api/api-contracts.md)。同時取得の上限と描画待ち、200件の後半を優先、遅い画像と失敗の区別、手順の一時移動・再読込・元の位置、ロゴ欠落、印刷抑止、拒否・期限・再表示・遅延応答 | share-viewer-browser、[試験例](../09-delivery/tsm-author-reader-2026-12-28.md) |
 
 ## 2026-12-28 目次の移動とサンプル編集（DEC-125）

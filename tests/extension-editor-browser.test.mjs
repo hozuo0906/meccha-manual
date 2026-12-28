@@ -654,7 +654,7 @@ test("guided copy previews the shorter manual and only rewrites selected templat
         assert.equal(await page.locator(selector + ":focus").count(), 1, size + " reaches " + selector);
       }
       const jump = page.locator("#copyJump");
-      assert.equal(await jump.textContent(), "入力欄へ（2）");
+      assert.equal(await jump.textContent(), "入力欄へ（全2件）");
       await jump.press("Enter");
       const first = page.locator("#copyChoices input[type=text]").first();
       assert.ok(await first.evaluate(el => el === document.activeElement), size + " reaches the first optional field");
@@ -697,7 +697,7 @@ test("guided copy previews the shorter manual and only rewrites selected templat
     const selected = page.locator('#copyChoices input[value="step-4"]');
     const last = page.locator('#copyChoices input[value="step-9"]');
     await selected.uncheck();
-    assert.equal(await jump.textContent(), "入力欄へ（1）");
+    assert.equal(await jump.textContent(), "入力欄へ（全1件）");
     await jump.click();
     assert.equal(await page.getByRole("textbox", { name: "手順6 最後に確認すること（任意）" }).evaluate(el => el === document.activeElement), true, "skip a deselected field");
     await last.uncheck();

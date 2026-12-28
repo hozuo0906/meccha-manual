@@ -342,7 +342,7 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
       showOmitted.hidden = !expanded && !hidden;
     }
     jump.hidden = !countPrompts;
-    if (countPrompts) jump.textContent = "入力欄へ（" + countPrompts + "）";
+    if (countPrompts) jump.textContent = "入力欄へ（全" + countPrompts + "件）";
     const missing = missingSteps(selected);
     const nextKey = JSON.stringify(missing.map((step) => step.id));
     if (missingKey !== nextKey) textOnly.checked = false;

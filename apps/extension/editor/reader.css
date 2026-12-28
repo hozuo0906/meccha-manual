@@ -126,6 +126,16 @@
   from { box-shadow:0 0 0 7px #0867627a }
   to { box-shadow:0 0 0 0 transparent }
 }
+/* A short window still needs room for the screenshot below the instruction. */
+@media (max-height:420px) {
+  #manualPreview[data-single=false] #readerSteps section { padding-block:10px }
+  #manualPreview[data-single=false] #readerSteps h3 {
+    font-size:16px;line-height:1.5;grid-template-columns:24px minmax(0,1fr);gap:8px
+  }
+  #manualPreview[data-single=false] #readerSteps h3 span { width:24px;height:24px;font-size:14px }
+  #manualPreview[data-single=false] .reader-context { margin:4px 0 0;line-height:1.45 }
+  #manualPreview[data-single=false] .reader-visual { margin-top:6px }
+}
 @media (min-width:769px) and (min-height:561px) {
   #manualPreview[data-practice=true] #readerScroll { padding-block:12px }
   #manualPreview[data-practice=true] .reader-paper { padding-block:16px }
