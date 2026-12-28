@@ -1419,6 +1419,10 @@ test("short windows show the image, privacy guidance and both decisions before a
       try {
         for (const size of [[320,480],[320,568],[361,480],[416,320],[480,320],[769,330],[769,516]]) {
           await checkControls(...size);
+          const saved = await page.locator("#saveState").evaluate(node =>
+            node.getBoundingClientRect().height <= Math.ceil(parseFloat(getComputedStyle(node).lineHeight))
+          );
+          assert.ok(saved, size.join("×") + " keeps the local save label on one line");
           const tooSmall = await page.locator(".prev-step,.next-step,.edit-instruction:visible,#editWording:visible,.step-menu summary").evaluateAll(controls =>
             controls.filter(control => {
               const r = control.getBoundingClientRect();

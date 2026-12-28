@@ -333,7 +333,13 @@ test("a reader can inspect both frames in landscape without advancing a paused r
     const next = page.locator("#inspectNext");
     const position = page.locator("#zoomTarget");
     const frame = page.locator("#zoomViewport .inspect-outline");
-    const headingFits = () => page.locator("#zoomHeading").evaluate(el => el.scrollHeight <= el.clientHeight + 1);
+    const headingFits = () => page.locator("#zoomHeading").evaluate(el => {
+      const visible = el.getBoundingClientRect().height;
+      el.style.webkitLineClamp = "unset";
+      const natural = el.getBoundingClientRect().height;
+      el.style.removeProperty("-webkit-line-clamp");
+      return natural <= visible + 1;
+    });
     const visibleAt = x => frame.evaluate((el, fraction) => {
       const canvas = document.querySelector("#zoomCanvas").getBoundingClientRect();
       const view = el.parentElement.getBoundingClientRect();
@@ -350,10 +356,12 @@ test("a reader can inspect both frames in landscape without advancing a paused r
     assert.equal(await position.innerText(), "操作箇所 2 / 2");
     assert.equal(await visibleAt(.79), true);
     assert.equal(await headingFits(), true);
-    await page.setViewportSize({ width: 320, height: 568 });
-    await settle(page);
-    assert.equal(await visibleAt(.79), true);
-    assert.equal(await headingFits(), true);
+    for (const [width, height] of [[521, 360], [568, 320], [600, 320], [601, 320], [844, 390], [320, 320], [320, 568]]) {
+      await page.setViewportSize({ width, height });
+      await settle(page);
+      assert.equal(await visibleAt(.79), true, "show the entire second frame at " + width);
+      assert.equal(await headingFits(), true, "keep the confirmation text at " + width);
+    }
     await page.locator("#inspectPrevious").press("Enter");
     assert.equal(await position.innerText(), "操作箇所 1 / 2");
     assert.equal(await visibleAt(.04), true);
@@ -417,6 +425,13 @@ test("phone rehearsal keeps the second target, focus, pan and fitted view throug
     await page.setViewportSize({ width: 480, height: 320 });
     await settle(page);
     assert.equal(await stage.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1), true);
+    const help = page.locator("#zoomHelp");
+    assert.match(await help.innerText(), /押すと拡大/);
+    assert.equal(await help.evaluate(el => {
+      const r = el.getBoundingClientRect();
+      return r.width > 100 && r.top >= document.querySelector("#zoomViewport").getBoundingClientRect().bottom - 1 &&
+        r.bottom <= innerHeight && r.right <= document.querySelector("#zoomSmaller").getBoundingClientRect().left;
+    }), true);
     const overview = await page.locator("#zoomCanvas").boundingBox();
     await page.touchscreen.tap(overview.x + overview.width * .71, overview.y + overview.height * .68);
     assert.equal(await page.locator("#actualZoom").innerText(), "100%");
@@ -425,6 +440,18 @@ test("phone rehearsal keeps the second target, focus, pan and fitted view throug
     ]);
     assert.ok(Math.abs(point[0] - .71) < .02 && Math.abs(point[1] - .68) < .02, "tap on the overview centers the chosen location");
     assert.equal(await page.locator("#zoomCanvas").getAttribute("data-enlarge"), null);
+    for (const width of [480, 479, 420, 419, 320]) {
+      await page.setViewportSize({ width, height: 320 });
+      await settle(page);
+      assert.match(await help.innerText(), /矢印キー/);
+      assert.equal(await help.evaluate(el => {
+        const r = el.getBoundingClientRect();
+        const controls = document.querySelector("#zoomSmaller").getBoundingClientRect();
+        return r.width > 90 && r.height >= 16 && r.bottom <= innerHeight &&
+          r.top >= document.querySelector("#zoomViewport").getBoundingClientRect().bottom - 1 &&
+          (r.bottom <= controls.top || r.right <= controls.left);
+      }), true, width + " keeps panning help visible without covering the image or controls");
+    }
     await page.keyboard.press("Escape");
     await page.waitForFunction(() => document.activeElement?.classList.contains("reader-enlarge"));
     assert.match(await page.locator("#practiceCount").innerText(), /1\s*\/\s*4/);

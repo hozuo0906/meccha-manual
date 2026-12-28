@@ -783,6 +783,7 @@ dialog::backdrop { background:#172d3666 }
   .description-popover,.header-office-menu { top:96px;max-height:calc(100dvh - 112px) }
 }
 @media (max-width:360px) {
+  .editor-header { padding-inline:8px }
   .zoom-controls button:last-child { display:none }
   .header-actions button,.header-actions summary { padding:0 }
   .reader-bar button,.reader-footer button { padding:6px }

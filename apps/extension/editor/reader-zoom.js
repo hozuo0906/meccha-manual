@@ -64,8 +64,8 @@ export function createReaderZoom() {
     const canEnlarge = factor < 4 && width <= view.clientWidth && height <= view.clientHeight;
     canvas.toggleAttribute("data-enlarge", canEnlarge);
     get("zoomHelp").textContent = canEnlarge
-      ? "画像の読みたい箇所を押すと拡大します"
-      : "スクロールや矢印キーで移動できます";
+      ? "画像を押すと拡大"
+      : "スクロールや矢印キーで移動";
     view.scrollLeft = width * focus.x - view.clientWidth / 2;
     view.scrollTop = height * focus.y - view.clientHeight / 2;
     // Several marked actions can fit on screen at once. Keep the active one
