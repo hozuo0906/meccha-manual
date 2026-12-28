@@ -286,7 +286,15 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
     // The bottom padding is not an additional step.
     continuation.hidden = !scrollAreas.some((area) => area.scrollHeight - area.clientHeight - area.scrollTop > 16);
   }
-  const resize = new ResizeObserver(updateContinuation);
+  const resize = new ResizeObserver(() => {
+    // A shorter window moves scrolling from the list to the whole form.
+    // Keep the active field in view without moving focus or the selection.
+    const active = document.activeElement;
+    if (dialog.open && fields.contains(active) && active.matches('input[type="text"], #copyName')) {
+      active.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+    updateContinuation();
+  });
   for (const area of scrollAreas) {
     area.addEventListener("scroll", updateContinuation);
     resize.observe(area);

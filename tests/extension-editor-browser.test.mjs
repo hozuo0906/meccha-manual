@@ -830,6 +830,25 @@ test("guided copy uses only author-entered option names for known selection inst
       assert.equal(await state.inputValue(), "取り消す例");
     }
     await assertVisibleSelectionAfterEscape(page, state);
+    // Closing and opening the short layout switches the scrolling container
+    // between the choices and the whole form while the field still has focus.
+    const tail = options.last();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await tail.fill("内容を確認したら一覧の通知と予約の状態を照合します。");
+    await tail.press("End");
+    await tail.press("Shift+ArrowLeft");
+    const range = () => tail.evaluate(el => [el.selectionStart, el.selectionEnd, el.selectionDirection, el.value]);
+    const expected = await range();
+    for (const [width, height] of [[390, 480], [320, 310], [320, 640]]) {
+      await page.setViewportSize({ width, height });
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.ok(await tail.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        return el === document.activeElement && [box.top + 2, box.bottom - 2].every(y =>
+          document.elementFromPoint(box.left + box.width / 2, y) === el);
+      }), width + "x" + height + " must keep the active option visible before the next keystroke");
+      assert.deepEqual(await range(), expected);
+    }
     await click("#cancelCopy");
     await click("#discardText");
     await page.locator("#copyDialog").waitFor({ state: "hidden" });
