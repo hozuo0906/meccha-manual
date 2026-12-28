@@ -928,6 +928,90 @@ test("guided copy uses only author-entered option names for known selection inst
   });
 });
 
+test("guided copy can name anonymous actions while inspecting the original image", { timeout: 35_000 }, async () => {
+  await withLocalReader(12, async (page, id) => {
+    const read = () => page.evaluate(async () => (await import("/storage/draft-store.js")).draftStore.list());
+    await page.evaluate(async draftId => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      const source = await draftStore.get(draftId);
+      const lines = [
+        "画面を下へスクロールする", "リンクを操作する", "ボタンを操作する", "メニューを操作する", "操作対象を操作する",
+        "リンクを操作する\n担当者の追記", "リンクを操作する", "【予約】をクリック", "保護された入力欄を操作する",
+        "リンクを操作する", "対象のリンクを開きます。", "次のページへ移動する"
+      ];
+      source.steps.forEach((step, i) => {
+        Object.assign(step, {
+          at: i * 100, instruction: lines[i], kind: i === 0 ? "scroll" : i === 6 ? "input" : i === 11 ? "navigation" : "click",
+          imageState: { status: "protected", version: 1 }, privacyReview: { reviewRequired: true }
+        });
+        if (i === 9) delete step.at;
+        source.screenshots[i].privacyReview = { reviewRequired: true };
+        source.screenshots[i].masks = [];
+      });
+      await draftStore.put(source);
+    }, id);
+    await page.setViewportSize({ width: 320, height: 480 });
+    await page.reload();
+    const [original] = await read();
+    const click = selector => page.locator(selector).click();
+    await click("#quickCopyCompact");
+    const fields = page.locator("#copyChoices input[type=text]");
+    const link = fields.first();
+    const jump = page.locator("#copyJump");
+    const caption = page.locator("#copyChoices li").nth(1).locator("label > span").first();
+    assert.equal(await fields.count(), 5);
+    assert.deepEqual(await fields.evaluateAll(nodes => nodes.map(n => n.value)), Array(5).fill(""));
+    assert.equal(await jump.innerText(), "入力欄へ（全5件）");
+    await jump.click();
+    assert.ok(await fields.evaluateAll(nodes => nodes.every(el => {
+      const visible = el.closest("label").querySelector("span").firstChild.textContent;
+      return el.getAttribute("aria-label").includes(visible);
+    })), "speech input can identify a field by its visible label");
+    assert.equal(await link.getAttribute("aria-label"), "手順1 リンクの名前（任意）");
+    assert.equal(await link.getAttribute("maxlength"), "64");
+    assert.equal(await link.getAttribute("autocomplete"), "off");
+    await page.locator(".copy-prompt button").first().click();
+    await page.locator("#zoomHeading").waitFor();
+    assert.match(await page.locator("#zoomHeading").textContent(), /手順 1.*リンクの名前/);
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Tab");
+    assert.ok(await link.evaluate(el => document.activeElement === el));
+    await link.fill(" 初回カウンセリング ");
+    assert.match(await caption.textContent(), /「初回カウンセリング」を開きます。見つからない場合は下にスクロール/);
+    await click("#applyWording");
+    assert.match(await caption.textContent(), /「初回カウンセリング」を開く見つからない場合は下にスクロールする/);
+    await click("#showOmitted");
+    await click('#copyChoices input[value="step-1"]');
+    assert.equal(await link.getAttribute("aria-label"), "手順2 リンクの名前（任意）");
+    assert.doesNotMatch(await caption.textContent(), /スクロール/);
+    await click('#copyChoices input[value="step-1"]');
+    await click("#applyWording");
+    await fields.nth(1).fill("「確認」");
+    await fields.nth(2).fill("対象<例>");
+    await fields.nth(3).fill("残さない名前");
+    await click('#copyChoices input[value="step-5"]');
+    assert.equal(await jump.innerText(), "入力欄へ（全4件）");
+    await jump.click();
+    assert.ok(await fields.last().evaluate(el => document.activeElement === el));
+    await click("#saveCopy");
+    await page.locator("#openCopy").waitFor();
+    const all = await read();
+    assert.deepEqual(all.find(entry => entry.id === id), original);
+    const copy = all.find(entry => entry.id !== id);
+    assert.deepEqual(copy.steps.slice(0, 3).map(s => s.instruction), [
+      "「初回カウンセリング」を開きます。\n見つからない場合は下にスクロールしてください。",
+      "「確認」を押します。", "「対象<例>」を開きます。"
+    ]);
+    assert.equal(copy.steps[3].instruction, original.steps[5].instruction);
+    assert.ok(copy.steps.every(s => s.privacyReview.reviewRequired));
+    assert.doesNotMatch(JSON.stringify(copy), /残さない名前/);
+    assert.equal(JSON.stringify(copy).split("初回カウンセリング").length, 2);
+    await click("#closeCopy");
+    await click("#quickCopyCompact");
+    assert.equal(await link.inputValue(), "");
+  });
+});
+
 test("copying selected steps keeps the original and never reuses its cloud destination or excluded images", { timeout: 35_000 }, async () => {
   await withLocalReader(5, async (page, id) => {
     const click = (selector) => page.locator(selector).click();
@@ -1975,6 +2059,38 @@ test("review the wording of an already checked manual before sharing without cha
     await page.locator("#outputGate[open]").waitFor();
     assert.equal(await prompt.isVisible(), false);
     assert.equal(await page.locator("#reviewProgress").evaluate((element) => element.value), 7);
+  });
+});
+
+test("writing review can name a plain copied link without changing its scroll note", { timeout: 25_000 }, async () => {
+  await withLocalReader(5, async (page, id) => {
+    const read = () => page.evaluate(async key => (await import("/storage/draft-store.js")).draftStore.get(key), id);
+    await page.evaluate(async key => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      const draft = await draftStore.get(key);
+      const note = "\n見つからない場合は左にスクロールする";
+      const plain = "リンクを操作する";
+      const lines = [plain + note, plain + "\n手動の説明", plain + note + note, plain + note + "\n", "「予約」を開く" + note];
+      draft.steps.forEach((step, i) => Object.assign(step, { at: i + 1, kind: "click", instruction: lines[i] }));
+      await draftStore.put(draft);
+    }, id);
+    await page.reload();
+    const before = await read();
+    await page.locator("#step-step-1 canvas").waitFor();
+    const open = page.locator("#editWording");
+    assert.ok(await open.isVisible());
+    await open.click();
+    const field = page.locator("#writingFields [data-kind=target]");
+    assert.equal(await field.count(), 1);
+    assert.equal(await page.locator("#writingPolite").isChecked(), false);
+    await field.fill("初回カウンセリング");
+    await page.locator("#writingApply").click();
+    await page.waitForFunction(() => document.querySelector("#status").textContent.includes("1手順の操作文を更新"));
+    await page.reload();
+    const after = await read();
+    assert.equal(after.steps[0].instruction, "「初回カウンセリング」を開く\n見つからない場合は左にスクロールする");
+    assert.deepEqual(after.steps.slice(1), before.steps.slice(1));
+    assert.deepEqual(after.screenshots, before.screenshots);
   });
 });
 

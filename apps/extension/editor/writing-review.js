@@ -1,16 +1,6 @@
-import { proposeInstruction, proposedSteps, quoteLabel, selectionField } from "./step-cleanup.js";
+import { clickTarget, proposeInstruction, proposedSteps, selectionField } from "./step-cleanup.js";
 import { paintReaderImage } from "./reader-zoom.js";
 import { guardReviewDismissal } from "./review-input.js";
-
-// Limit edits to exact recorder phrases. A field value is always written by
-// the author. Never infer names or success from pixels, URLs or DOM text.
-const targets = new Map([
-  ["対象のリンクを開きます。", ["リンク", "を開きます。", "を開く"]],
-  ["対象のボタンを押します。", ["ボタン", "を押します。", "を押す"]],
-  ["対象のメニューを開きます。", ["メニュー", "を開きます。", "を開く"]],
-  ["対象の箇所をクリックします。", ["操作箇所", "をクリックします。", "をクリック"]]
-]);
-const note = /^見つからない場合は[上下左右]にスクロール(?:してください。|する)$/u;
 
 function suggestion(step, index, steps) {
   const before = step.instruction;
@@ -24,15 +14,11 @@ function suggestion(step, index, steps) {
     ...change, kind: "option", label: field + "で選ぶ項目名", placeholder: "選択肢の名前",
     text: (value, checked) => value ? proposeInstruction(step, { optionName: value, polite: checked || before.includes("選びます。") }) : base(checked)
   };
-  const parts = polite.split("\n");
-  const target = targets.get(parts[0]);
-  if (step.kind === "click" && target && (parts.length === 1 || (parts.length === 2 && note.test(parts[1])))) {
-    const [name, politeSuffix, simpleSuffix] = target;
-    return { ...change, kind: "target", label: name + "の名前", placeholder: "画面に表示される名前",
-      text: (value, checked) => value
-        ? quoteLabel(value) + (checked || before === polite ? politeSuffix : simpleSuffix) + (parts[1] ? "\n" + parts[1] : "")
-        : base(checked) };
-  }
+  const target = clickTarget(step, { includeCopy: true });
+  if (target) return {
+    ...change, kind: "target", label: target.label, placeholder: "画面に表示される名前",
+    text: (value, checked) => value ? target.text(value, checked) : base(checked)
+  };
   if (index === steps.length - 1 && step.kind === "navigation" &&
       /^(?:切り替わった|「[^「」\r\n]{1,64}」をクリックした後の)画面を確認します。$/u.test(polite)) {
     return { ...change, kind: "result", label: "最後に確認すること", placeholder: "完了時の表示や、変わった箇所",

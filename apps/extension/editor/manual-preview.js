@@ -404,10 +404,11 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     if (single || current !== 0 || !body.firstElementChild) return false;
     const view = scroll.getBoundingClientRect();
     const section = body.firstElementChild;
-    // Once aligned (16px inset plus rounding), a heading taller than the
-    // viewport must still allow the reader to scroll and continue.
+    // A condition or warning may follow the heading. Once aligned (16px
+    // inset plus rounding), allow even a very long instruction to advance.
+    const end = section.querySelector(".reader-context") || section.querySelector("h3");
     return section.getBoundingClientRect().top > view.top + 18 &&
-      section.querySelector("h3").getBoundingClientRect().bottom > view.bottom;
+      end.getBoundingClientRect().bottom > view.bottom;
   }
   function updateReadingAction() {
     const first = beforeFirstStep();

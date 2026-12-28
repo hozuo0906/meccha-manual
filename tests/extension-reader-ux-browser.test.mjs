@@ -135,7 +135,7 @@ test("a short overview opens the first instruction before advancing to step two"
     await page.setViewportSize({ width: 500, height: 860 });
     await settle(page);
     assert.equal(await next.innerText(), "次へ", "large screens need no extra press");
-  }, { description: "研修では12月28日が「今日」です。翌29日10時の予約で、日時・顧客・担当者を確認します。架空の教材です。" });
+  }, { description: "研修では12月28日が「今日」です。翌29日10時の予約で、日時・顧客・担当者を確認します。この教材では練習用の予約を使います。\n実際の予約は変更されません。" });
 });
 
 test("a partially visible condition in the first heading is not mistaken for a complete step", { timeout: 45000 }, async () => {
@@ -183,6 +183,39 @@ test("a partially visible condition in the first heading is not mistaken for a c
       }
     }, { stepCount, description: "架空の明日の予約を確認します。".repeat(7), firstHeading: condition.repeat(stepCount === 1 ? 1 : 5) });
   }
+});
+
+test("the first check below a visible heading remains one tap away", { timeout: 25000 }, async () => {
+  await withReader(async page => {
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await page.locator("#manualPreview").waitFor({ state: "hidden" });
+    await page.setViewportSize({ width: 390, height: 1080 });
+    await page.locator("#previewManual").click();
+    const next = page.locator("#readerNext");
+    const measure = () => page.locator("#readerSteps .reader-context").first().evaluate(el => {
+      const view = document.getElementById("readerScroll").getBoundingClientRect();
+      const box = el.getBoundingClientRect();
+      return { top: box.top - view.top, remaining: view.bottom - box.bottom, height: box.height, window: innerHeight };
+    });
+    await settle(page);
+    const full = await measure();
+    assert.equal(await next.innerText(), "次へ");
+    await page.setViewportSize({ width: 390, height: Math.round(full.window - full.remaining - full.height / 2) });
+    await settle(page);
+    const partial = await measure();
+    assert.ok(partial.top > 0 && partial.remaining < 0 && partial.remaining > -partial.height, "only the check is cut off");
+    assert.equal(await next.innerText(), "手順1へ");
+    await next.tap();
+    await settle(page);
+    const aligned = await measure();
+    assert.ok(aligned.top > 0 && aligned.remaining >= 0);
+    assert.equal(await page.locator("#readerPosition").textContent(), "手順 1 / 3");
+    assert.equal(await next.innerText(), "次へ");
+  }, {
+    description: "研修では「今日」の翌日にある仮予約を確定します。登場人物は架空です。".repeat(5),
+    firstHeading: "「明日」を選びます。\n日付が翌日に切り替わったことを確認します。"
+  });
 });
 
 test("keyboard practice goes from 200 entries to the content and back through the current step", { timeout: 35000 }, async () => {
