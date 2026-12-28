@@ -50,6 +50,57 @@ test("unauthenticated sample edits only in memory, resets fixture and sends zero
       assert.equal(await page.getByLabel("タイトル", { exact: true }).inputValue(), MANUAL_SAMPLE_DETAIL.draft.title);
       const openSteps = async () => { if (width <= 760) await page.locator(".manual-mobile-actions").getByRole("button", { name: "手順", exact: true }).click(); };
       const openTools = async () => { if (width <= 1100 && !await page.locator(".manual-context-tools[data-panel-open=true]").count()) await page.getByRole("button", { name: "操作案内", exact: true }).filter({ visible: true }).click(); };
+      const limits = page.locator(".sample-limits");
+      const summary = limits.locator("summary");
+      const openLimits = async () => {
+        await openTools();
+        if (!await limits.evaluate(el => el.open)) await summary.click();
+      };
+      const edit = page.getByRole("button", { name: "説明を編集", exact: true });
+      const editHere = async number => {
+        assert.equal(await edit.count(), 1);
+        await edit.click();
+        assert.ok(await page.getByLabel("手順 " + number + "の説明", { exact: true }).evaluate(el => {
+          const r = el.getBoundingClientRect();
+          return el === document.activeElement && document.elementFromPoint(r.left + 10, r.top + 10) === el;
+        }), "edit the selected instruction in view");
+      };
+      assert.match(await page.locator("#cloud-message").textContent(), /画像を押すと拡大.*次の手順.*変更は消えます/);
+      const reorder = page.getByRole("group", { name: "手順の並べ替え" });
+      assert.deepEqual(await reorder.getByRole("button").allTextContents(), ["上へ", "下へ"]);
+      assert.equal(await limits.evaluate(el => el.open), false);
+      assert.equal(await page.locator(".manual-mobile-actions").getByRole("button", { name: "共有", includeHidden: true }).count(), 0);
+      if (width === 390) {
+        await page.waitForFunction(() => document.querySelector(".cloud-step-image")?.naturalWidth === 800);
+        const scrollPosition = () => page.locator(".manual-step-center").evaluate(el => el.scrollTop);
+        const before = await scrollPosition();
+        await editHere(1);
+        assert.equal(await scrollPosition(), before, "stay in place for a fully visible field");
+        assert.ok(await page.locator(".manual-step-paging button").last().evaluate(button =>
+          button.getBoundingClientRect().top >= button.closest(".manual-step-center").getBoundingClientRect().top
+        ), "the next button stays fully visible");
+        await edit.focus();
+        for (const viewport of [{width:1024,height:768},{width:390,height:844}]) {
+          await page.setViewportSize(viewport);
+          await page.locator(".sample-edit:visible:focus").waitFor();
+        }
+        await page.setViewportSize({ width: 320, height: 320 });
+        await editHere(1);
+        assert.ok(await page.locator(".cloud-step textarea").evaluate(field => {
+          const box = field.getBoundingClientRect();
+          const view = field.closest(".manual-step-center").getBoundingClientRect();
+          return box.top - 5 >= view.top && box.bottom + 5 <= view.bottom;
+        }), "the fixed bars leave room for the entire focused field");
+        await page.getByRole("button", { name: "操作案内", exact: true }).click();
+        await summary.click();
+        await page.waitForFunction(() => {
+          const limits = document.querySelector(".sample-limits .cloud-note");
+          const panel = limits.closest(".manual-context-tools");
+          return limits.getBoundingClientRect().bottom <= panel.getBoundingClientRect().bottom + 1;
+        });
+        await page.keyboard.press("Escape");
+        await page.setViewportSize({ width, height });
+      }
       for (const [index, step] of MANUAL_SAMPLE_DETAIL.steps.entries()) {
         await openSteps();
         // Navigation is the ordinary editor navigation, fed by the sample fixture.
@@ -60,6 +111,7 @@ test("unauthenticated sample edits only in memory, resets fixture and sends zero
         await page.waitForFunction(() => { const image = document.querySelector(".cloud-step-image"); return image?.complete && image.naturalWidth === 800 && !image.hidden; });
         assert.equal(new URL(await page.locator(".cloud-step-image").getAttribute("src"), origin).pathname, step.assetUrl);
         assert.equal(await badge.isVisible(), true);
+        await editHere(index + 1);
         await page.getByRole("button", { name: "画像を拡大して確認", exact: true }).click();
         const dialog = page.getByRole("dialog", { name: "手順画像を拡大して確認" });
         await dialog.waitFor();
@@ -73,6 +125,7 @@ test("unauthenticated sample edits only in memory, resets fixture and sends zero
       assert.equal(await page.getByLabel("説明", { exact: true }).inputValue(), MANUAL_SAMPLE_DETAIL.draft.description);
       assert.equal(await page.getByLabel("説明", { exact: true }).isDisabled(), false);
       const state = () => page.evaluate(() => globalThis.sampleSnapshot());
+      assert.equal((await state()).dirty, false, "focusing an instruction does not edit it");
       const keys = () => page.locator(".manual-step-nav ol button").evaluateAll(buttons => buttons.map(button => button.dataset.stepKey));
       const closePanels = async () => { if (await page.locator(".manual-panel-backdrop:visible").count()) await page.keyboard.press("Escape"); };
       const history = async (name) => { await openTools(); await page.getByRole("button", { name, exact: true }).click(); };
@@ -102,6 +155,7 @@ test("unauthenticated sample edits only in memory, resets fixture and sends zero
       assert.equal((await state()).editorState.steps[0].title, "編集した手順");
       assert.equal((await state()).editorState.steps[0].instruction, "操作を編集しました");
       await page.getByRole("button", { name: "下へ", exact: true }).click();
+      await editHere(2);
       assert.equal((await keys())[1], "sample-step-1");
       assert.equal(await page.getByLabel("手順 2の説明", { exact: true }).inputValue(), "操作を編集しました");
       await page.getByRole("button", { name: "上へ", exact: true }).click();
@@ -132,7 +186,16 @@ test("unauthenticated sample edits only in memory, resets fixture and sends zero
       assert.equal(added.assetId, undefined);
       assert.equal(added.assetUrl, undefined);
       assert.equal((await state()).editorState.steps.length, 7);
-      await openTools();
+      await editHere(2);
+      await openLimits();
+      assert.equal(await summary.textContent(), "このサンプルで使えない機能");
+      if (width <= 1100) {
+        await summary.focus();
+        await page.keyboard.press("Tab");
+        assert.equal(await page.locator(".manual-context-tools .manual-panel-close:focus").count(), 1);
+        await page.keyboard.press("Shift+Tab");
+        assert.ok(await summary.evaluate(el => el === document.activeElement));
+      }
       const addImage = page.getByRole("button", { name: "画像を追加する", exact: true });
       assert.equal(await addImage.isDisabled(), true);
       await addImage.dispatchEvent("click");
@@ -150,17 +213,18 @@ test("unauthenticated sample edits only in memory, resets fixture and sends zero
       assert.match(await page.locator("#cloud-message").textContent(), /保存するにはアカウント登録／ログインが必要/);
       await page.locator(".manual-editor").dispatchEvent("submit");
       assert.match(await page.locator("#cloud-message").textContent(), /アカウント登録／ログイン/);
-      for (const selector of [".manual-share", ".manual-mobile-actions .primary"]) {
-        assert.equal(await page.locator(selector).isDisabled(), true);
-        assert.match(await page.locator(selector).getAttribute("title"), /登録／ログイン/);
-        await page.locator(selector).dispatchEvent("click");
-      }
+      await openLimits();
+      const share = limits.locator(".manual-share");
+      assert.equal(await share.isVisible(), true);
+      assert.equal(await share.isDisabled(), true);
+      assert.match(await share.getAttribute("title"), /登録／ログイン/);
+      await share.dispatchEvent("click");
       await page.locator(".share-form").dispatchEvent("submit");
       assert.equal(await page.locator(".share-form button[type=submit]").isDisabled(), true);
       assert.equal(await page.locator(".manual-share-drawer").isVisible(), false);
       assert.equal(await page.locator("[data-save-for-print]").count(), 0, "unregistered samples have no cloud save shortcut");
       for (const name of ["PDF・印刷プレビュー", "Wordで書き出す", "PowerPointで書き出す", "チームの見た目", "矢印・文字を追加", "切り抜き", "画像を差し替える"]) {
-        await openTools();
+        await openLimits();
         const button = page.getByRole("button", { name, exact: true });
         assert.equal(await button.isDisabled(), true);
         await button.dispatchEvent("click"); // Exercise handler gates even on disabled DOM.
@@ -169,7 +233,7 @@ test("unauthenticated sample edits only in memory, resets fixture and sends zero
       assert.equal(await page.locator(".image-editor-dialog,.branding-dialog,.manual-print-dialog").count(), 0);
       await openTools();
       const note = page.locator(".manual-context-tools > .cloud-note").first();
-      assert.match(await note.textContent(), /編集できます/);
+      assert.match(await note.textContent(), /「説明を編集」.*「取り消す」/);
       assert.match(await note.textContent(), /ページを離れると編集内容は消えます/);
       assert.equal(await note.isVisible(), true);
       await closePanels();
@@ -178,6 +242,20 @@ test("unauthenticated sample edits only in memory, resets fixture and sends zero
         await page.locator("[data-step-add]").evaluate(button => { for (let i = 0; i < 195; i++) button.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
         assert.equal((await state()).editorState.steps.length, 200);
         assert.equal(await page.locator("[data-step-add]").isDisabled(), true);
+        await closePanels();
+        const search = page.getByRole("searchbox", { name: "手順を探す" });
+        const current = page.locator('.manual-step-nav [aria-current="step"]');
+        await search.press("Tab");
+        assert.ok(await current.evaluate(node => node === document.activeElement));
+        await page.keyboard.press("Home");
+        assert.equal(await current.getAttribute("data-step-key"), "sample-step-1");
+        await page.keyboard.press("End");
+        assert.ok(await current.evaluate(node => node === node.closest("ol").lastElementChild.firstElementChild));
+        await page.keyboard.press("Home");
+        await page.keyboard.press("Tab");
+        assert.equal(await page.locator(".manual-step-nav :focus").count(), 0, "skip the remaining 199 entries");
+        await page.keyboard.press("Shift+Tab");
+        assert.ok(await current.evaluate(node => node === document.activeElement));
       }
       await openTools();
       const beforeReload = await state();
@@ -218,6 +296,17 @@ test("unauthenticated sample edits only in memory, resets fixture and sends zero
       await page.keyboard.press("Enter");
       await badge.waitFor();
       assert.equal(new URL(page.url()).pathname, "/manuals/sample");
+      if (width === 390) {
+        const remove = page.getByRole("button", { name: "この手順を削除", exact: true });
+        for (let i = 0; i < MANUAL_SAMPLE_DETAIL.steps.length; i++) await remove.click();
+        assert.equal(await edit.isDisabled(), true);
+        assert.equal(await page.locator(".manual-mobile-actions button:first-child:focus").count(), 1);
+        await page.setViewportSize({width:1366,height:768});
+        await page.locator("[data-step-add]:focus").waitFor();
+        await page.keyboard.press("Enter");
+        assert.equal(await edit.isEnabled(), true);
+        await editHere(1);
+      }
       assert.deepEqual(writes, []);
       assert.deepEqual(errors, []);
       assert.deepEqual(violations, []);

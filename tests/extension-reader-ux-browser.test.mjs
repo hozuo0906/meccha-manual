@@ -6,7 +6,7 @@ import { chromium, assertPracticeControl, assertPracticeSlice } from "./support/
 
 // Real editor modules and local draft store, with a synthetic two-frame
 // exercise. Fulfill requests in memory instead of starting a remote service.
-async function withReader(run, { overlap = false, wide = false } = {}) {
+async function withReader(run, { overlap = false, wide = false, stepCount = 3 } = {}) {
   const root = fileURLToPath(new URL("../apps/extension/", import.meta.url));
   const base = "http://127.0.0.1:17041";
   const context = await chromium.launchPersistentContext("", {
@@ -29,7 +29,7 @@ async function withReader(run, { overlap = false, wide = false } = {}) {
       return route.fulfill({ path });
     });
     await page.goto(base + "/seed");
-    await page.evaluate(async ({ overlap, wide }) => {
+    await page.evaluate(async ({ overlap, wide, stepCount }) => {
       const { draftStore } = await import("/storage/draft-store.js");
       const sheet = document.createElement("canvas");
       sheet.width = 1200; sheet.height = 680;
@@ -46,8 +46,10 @@ async function withReader(run, { overlap = false, wide = false } = {}) {
         id: "reader-ux", title: "架空予約の練習",
         steps: [
           { id: "step-1", order: 1, instruction: "日付と状態を確認します。\nまだ変更は保存されていません。", screenshotId: "screen" },
-          { id: "step-2", order: 2, instruction: "説明を読みます。" },
-          { id: "step-3", order: 3, instruction: "最後にもう一度確認します。", screenshotId: "screen" }
+          ...Array.from({ length: stepCount - 2 }, (_, i) => ({
+            id: "step-" + (i + 2), order: i + 2, instruction: "説明を読みます。"
+          })),
+          { id: "step-" + stepCount, order: stepCount, instruction: "最後にもう一度確認します。", screenshotId: "screen" }
         ],
         screenshots: [{
           id: "screen", dataUrl: sheet.toDataURL(),
@@ -57,7 +59,7 @@ async function withReader(run, { overlap = false, wide = false } = {}) {
             { ...frame, id: "second", x: overlap ? .041 : .79, y: overlap ? .101 : .7 }]
         }]
       });
-    }, { overlap, wide });
+    }, { overlap, wide, stepCount });
     await page.goto(base + "/editor/editor.html#reader-ux");
     await page.locator(".step-article").waitFor();
     const read = () => page.evaluate(async () => (await import("/storage/draft-store.js")).draftStore.get("reader-ux"));
@@ -83,6 +85,80 @@ async function assertPracticeEntry(toggle) {
 }
 
 const settle = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+
+test("keyboard practice goes from 200 entries to the content and back through the current step", { timeout: 35000 }, async () => {
+  await withReader(async page => {
+    const start = page.locator("#readerPractice");
+    const key = async (name, expected) => {
+      await page.keyboard.press(name);
+      assert.equal(await page.locator(expected + ":focus").count(), 1, name + " goes to " + expected);
+    };
+    const current = '#readerToc [aria-current="step"]';
+    const checkStep = async number => {
+      assert.equal(await page.locator("#readerPosition").innerText(), "手順 " + number + " / 200");
+      assert.deepEqual(await page.locator("#readerToc button").evaluateAll(buttons =>
+        buttons.flatMap((button, i) => button.tabIndex === 0 ? [i + 1] : [])), [number]);
+      assert.equal(await page.locator(current).getAttribute("tabindex"), "0");
+    };
+    await page.setViewportSize({ width: 1366, height: 850 });
+    await start.click();
+    assert.equal(await page.locator("#readerPractice:focus").count(), 1, "pointer keeps the toggle");
+    await key("Enter", "#readerScroll");
+    await page.locator(".reader-target").waitFor();
+    await key("Tab", ".reader-target");
+    await key("Shift+Tab", "#readerScroll");
+    await key("Shift+Tab", current);
+    await checkStep(1);
+    await key("End", current);
+    await checkStep(200);
+    await key("ArrowUp", current);
+    await checkStep(199);
+    await key("Tab", "#readerScroll");
+    await key("Shift+Tab", current);
+    await key("Shift+Tab", "#readerPractice");
+    await key("Space", "#readerPractice");
+    assert.equal(await start.getAttribute("aria-label"), "練習を再開");
+    await key("Tab", current);
+    await key("Home", current);
+    await checkStep(1);
+    await key("Shift+Tab", "#readerPractice");
+    await key("Space", "#readerScroll");
+    await checkStep(199);
+    await key("Shift+Tab", current);
+    await key("ArrowDown", current);
+    await page.locator(".reader-target").waitFor();
+    await key("Tab", "#readerScroll");
+    await key("Tab", ".reader-target");
+    assert.equal(await page.locator("#practiceProgress").evaluate(el => el.value), 0);
+    await key("Shift+Tab", "#readerScroll");
+    await key("Shift+Tab", current);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await settle(page);
+    assert.equal(await page.locator("#readerPicker:focus").count(), 1, "compact contents retains focus");
+    assert.equal(await page.locator("#readerPicker").evaluate(el => el.selectedIndex), 199);
+    await page.keyboard.press("ArrowUp");
+    await checkStep(199);
+    await page.setViewportSize({ width: 1366, height: 850 });
+    await settle(page);
+    assert.equal(await page.locator(current + ":focus").count(), 1, "wide contents retains focus");
+    assert.ok(await page.locator(current).evaluate(el => {
+      const row = el.getBoundingClientRect();
+      const list = el.closest("ol").getBoundingClientRect();
+      return row.top >= list.top - 1 && row.bottom <= list.bottom + 1;
+    }), "the newly visible contents list shows the selected row");
+    await key("Home", current);
+    await key("Shift+Tab", "#readerPractice");
+    await key("Enter", "#readerPractice");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await key("Space", "#readerScroll");
+    await page.locator(".reader-detail-action").waitFor();
+    await key("Tab", ".reader-detail-action");
+    await page.keyboard.press("Enter");
+    assert.equal(await page.locator("#practiceProgress").evaluate(el => el.value), 1);
+    await page.keyboard.press("Escape");
+    await page.locator("#manualPreview").waitFor({ state: "hidden" });
+  }, { stepCount: 200 });
+});
 
 test("a wide field keeps its masked detail, label and whole location together on a small screen", { timeout: 30000 }, async () => {
   await withReader(async page => {

@@ -275,8 +275,12 @@
       <button id="readerPractice" type="button" data-icon="play" aria-pressed="false" aria-label="操作を練習" hidden><span>操作を練習</span></button>
     </header>
     <div class="reader-layout">
-      <nav aria-label="プレビューの目次"><h2>目次</h2><ol id="readerToc"></ol></nav>
-      <div id="readerScroll" tabindex="0" aria-label="手順書の内容">
+      <nav aria-label="プレビューの目次" aria-describedby="readerKeys">
+        <h2>目次<span aria-hidden="true">↑ ↓ で移動</span></h2>
+        <span id="readerKeys" class="sr-only">上下キーで手順を移動、Tabキーで本文へ移ります。</span>
+        <ol id="readerToc"></ol>
+      </nav>
+      <div id="readerScroll" role="region" tabindex="0" aria-label="手順書の内容" aria-describedby="readerPosition">
         <article class="reader-paper">
           <header>
             <img id="previewLogo" alt="" hidden>

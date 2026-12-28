@@ -1,3 +1,12 @@
+## 2026-12-28 DEC-125 長い目次と初回の編集
+
+Status: Accepted
+
+2026-12-28 10:39 JST に [Issue #70 の記録](https://github.com/hozuo0906/meccha-manual/issues/70#issuecomment-8123399666) と main を照合。[PR #304](https://github.com/hozuo0906/meccha-manual/pull/304) は `8b62c2b` に統合済み。0.2.1 の限定検証で操作練習、検証サイト更新後の匿名読取17項目と一時接続の解除を確認した。
+
+- `codex/reader-keyboard-20261228` は上記の版から分けた拡張 0.2.2 と Web の候補。200件の目次を通過する手間、画面幅変更時の操作位置、サンプルの画像と説明の不一致を扱う。[要件・検査](../01-product/requirements-traceability.md) と [判断](decision-log.md) を参照。
+- 次は同じコミットで検査、レビューと未解決事項を確認する。端末で利用できる版、検証サイトへの反映状況と受入の残件は [Issue #70](https://github.com/hozuo0906/meccha-manual/issues/70) を参照。下記は前回までの記録とする。
+
 ## 2026-12-27 DEC-124 一覧・検索・操作箇所の確認
 
 Status: Accepted

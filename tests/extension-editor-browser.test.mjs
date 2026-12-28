@@ -4870,6 +4870,14 @@ test("preview keyboard navigation keeps the focused contents entry aligned with 
           && row.top >= list.top - 1 && row.bottom <= list.bottom + 1;
       }), true, key + " keeps the active entry visible and focused");
     }
+    const scroll = page.locator("#readerScroll");
+    await scroll.evaluate(node => { node.scrollTop = node.scrollHeight; });
+    await page.locator('#readerToc li:last-child [aria-current="step"]:focus').waitFor();
+    await page.keyboard.press("Tab");
+    assert.equal(await page.locator("#readerScroll:focus").count(), 1);
+    await scroll.evaluate(node => { node.scrollTop = 0; });
+    await page.locator('#readerToc li:first-child [aria-current="step"]').waitFor();
+    assert.equal(await page.locator("#readerScroll:focus").count(), 1, "scrolling while reading never steals focus");
   });
 });
 

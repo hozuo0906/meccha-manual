@@ -508,7 +508,8 @@ dialog::backdrop { background:#172d3666 }
 .reader-footer button { min-width:44px }
 .reader-layout { display:grid;grid-template-columns:clamp(238px,21vw,320px) 1fr;flex:1;min-height:0 }
 .reader-layout>nav { display:flex;flex-direction:column;min-height:0;background:white;border-right:1px solid var(--border) }
-.reader-layout>nav h2 { padding:24px 24px 14px }
+.reader-layout>nav h2 { display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 10px;padding:24px 24px 14px }
+.reader-layout>nav h2 span { color:var(--muted);font-size:13px;font-weight:500;letter-spacing:normal }
 #readerToc { list-style:none;padding:6px 14px 20px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin }
 #readerToc button { display:block;width:100%;font-size:14px;line-height:1.7;overflow-wrap:anywhere;text-align:left;color:var(--muted);background:white;padding:10px 12px;margin-bottom:4px;font-weight:500 }
 #readerToc button span { display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-overflow:ellipsis }

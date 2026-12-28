@@ -2,6 +2,14 @@
 
 Status: Accepted
 
+## 2026-12-28 目次とサンプルの操作（DEC-125）
+
+| 画面 | 確認する状態と復帰先 | 対応試験 |
+|---|---|---|
+| 拡張のプレビュー | 200手順の先頭と末尾、練習の開始と途中再開、本文のスクロール、幅変更後の現在行と選択欄、ポインター操作の維持 | extension-reader-ux-browser、extension-editor-browser |
+| Web の編集 | 手順17での検索と解除、Tab の往復、幅変更、保存・画像編集中の共有拒否と解除 | cloud-manual-uiux-browser、cloud-manual-sharing-failure-browser |
+| 公開サンプル | 6手順と3画像の対応、移動・追加後の説明欄、320×320 の固定バー、操作案内と制限、200手順、読み直しと取り消し、送信なし | manual-sample、manual-sample-browser |
+
 ## 2026-12-27 一覧・編集・練習の追加確認（DEC-124）
 
 | 画面 | 失敗・復帰を含む確認 | 対応試験 |
