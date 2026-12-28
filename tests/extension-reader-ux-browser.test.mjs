@@ -359,9 +359,9 @@ test("a reduced wide image supports both a drag and a tap on the visible text", 
     const start = await ratio();
     assert.ok(parseInt(start) < 100);
     assert.ok(await view.evaluate(n => n.scrollHeight > n.clientHeight));
-    assert.match(await help.innerText(), /押すと拡大/);
+    assert.match(await help.innerText(), /見たい部分を押すと拡大、ドラッグで移動/);
     const box = await view.boundingBox();
-    const x = box.x + box.width * .33, y = box.y + box.height * .6;
+    const x = Math.round(box.x + box.width * .33), y = Math.round(box.y + box.height * .6);
     const before = await view.evaluate(n => n.scrollTop);
     await page.mouse.move(x, y);
     await page.mouse.down();
@@ -378,11 +378,20 @@ test("a reduced wide image supports both a drag and a tap on the visible text", 
       await settle(page);
       assert.equal(await ratio(), "100%");
       const enlarged = await canvas.boundingBox();
-      assert.ok(Math.abs(enlarged.x + ax * enlarged.width - box.x - box.width / 2) < 6);
-      assert.ok(Math.abs(enlarged.y + ay * enlarged.height - box.y - box.height / 2) < 6);
+      // Magnification can add scrollbars and reflow the help line. Measure the
+      // resulting visible area rather than the previous outer box.
+      const center = await view.evaluate(n => {
+        const b = n.getBoundingClientRect();
+        return { x: b.left + n.clientLeft + n.clientWidth / 2, y: b.top + n.clientTop + n.clientHeight / 2 };
+      });
+      const dx = enlarged.x + ax * enlarged.width - center.x;
+      const dy = enlarged.y + ay * enlarged.height - center.y;
+      assert.ok(Math.abs(dx) < 3 && Math.abs(dy) < 3, "after zoom dx=" + dx + ", dy=" + dy);
       assert.equal(await page.locator("#practiceProgress").evaluate(n => n.value), 0);
     };
     await tap(false);
+    // Reserve space even on platforms with overlay scrollbars.
+    await page.addStyleTag({ content: "#zoomViewport { border-right:20px solid transparent; border-bottom:20px solid transparent }" });
     await page.locator("#zoomTarget").tap();
     await page.keyboard.press("ArrowUp");
     await settle(page);
@@ -618,7 +627,7 @@ test("phone rehearsal keeps the second target, focus, pan and fitted view throug
     await settle(page);
     assert.equal(await stage.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1), true);
     const help = page.locator("#zoomHelp");
-    assert.match(await help.innerText(), /押すと拡大/);
+    assert.equal(await help.innerText(), "見たい部分を押すと拡大");
     assert.equal(await help.evaluate(el => {
       const r = el.getBoundingClientRect();
       return r.width > 100 && r.top >= document.querySelector("#zoomViewport").getBoundingClientRect().bottom - 1 &&

@@ -66,7 +66,7 @@ export function createReaderZoom() {
     const canEnlarge = factor < 1 || (factor < 4 && fits);
     canvas.toggleAttribute("data-enlarge", canEnlarge);
     get("zoomHelp").textContent = canEnlarge
-      ? (fits ? "画像を押すと拡大" : "押すと拡大、ドラッグで移動")
+      ? (fits ? "見たい部分を押すと拡大" : "見たい部分を押すと拡大、ドラッグで移動")
       : "スクロールや矢印キーで移動";
     view.scrollLeft = width * focus.x - view.clientWidth / 2;
     view.scrollTop = height * focus.y - view.clientHeight / 2;
