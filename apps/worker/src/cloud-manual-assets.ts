@@ -507,11 +507,14 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
 @media(max-height:605px) {
   .manual-share-drawer {padding-inline:12px}
   .share-titlebar {margin-bottom:4px}
-  .manual-share-drawer .share-audience {margin-block:6px}
-  .share-summary {padding-block:6px;gap:0}
+  .manual-share-drawer .share-audience {margin-block:6px;line-height:1.45}
+  .share-summary {padding:5px 10px;gap:0;line-height:1.45}
+  .share-summary .source-readers {margin-inline-start:8px}
   .share-form {gap:6px}
-  .share-form label {gap:3px}
-  #share-permissions {padding-block:6px}
+  .share-form label {gap:3px;line-height:1.45}
+  .share-form input:not([type=checkbox]) {min-height:44px}
+  .expiry-recheck:empty {display:none}
+  #share-permissions {padding:6px 9px;line-height:1.45}
 }
 @media(max-width:520px) {
   .cloud-step-actions {align-items:flex-end}
@@ -709,6 +712,13 @@ export const CLOUD_MANUAL_JS = `(() => {
   function validPasscode(value) { const text = String(value || ""); return Array.from(text).length >= 12 && Array.from(text).length <= 128 && new TextEncoder().encode(text).byteLength <= 512 && !/[\\u0000-\\u001f\\u007f-\\u009f]/.test(text); }
   async function loadShareMetadata(manualId) { try { const result = await json(shareEndpoint(manualId)); return { state: result?.share || null, error: null }; } catch (error) { return { state: null, error }; } }
   function shareIsActive() { return Boolean(shareState && !shareState.revokedAt); }
+  const shareSignInRisk = "ログインが切れている場合、未保存の変更は失われます。";
+  function closeAfterShareSignOut(action, uncertain = false) {
+    const earlier = uncertain ? "前回の作成結果は不明です。" : "";
+    const lost = dirty ? "未保存の変更は残っていません。" : "";
+    showManualAccessLost(earlier + "ログイン状態を確認できないため、手順書を閉じました。" + lost +
+      "再ログインし、共有設定で" + action + "状況を確認してください。");
+  }
   async function revokeShare(manualId) {
     if (!mode.canWrite || detailData?.permissions?.canEdit === false || !shareState?.shareLinkId) return;
     if (shareBusy) {
@@ -734,7 +744,7 @@ export const CLOUD_MANUAL_JS = `(() => {
     } catch (error) {
       if (!current()) return;
       if (error?.status === 401) {
-        showManualAccessLost("ログイン状態を確認できないため、手順書を閉じました。再ログインし、共有設定で停止状況を確認してください。");
+        closeAfterShareSignOut("停止");
       } else if (Number.isInteger(error?.status) && error.status >= 400 && error.status < 500) {
         setMessage(error.message || "共有リンクを停止できません。", "error");
       } else {
@@ -795,7 +805,8 @@ export const CLOUD_MANUAL_JS = `(() => {
         "原稿　" + name,
         "有効期限　" + shareDeadline(retry.body),
         "",
-        "編集中の変更は保存も送信もしません。"
+        "編集中の変更は保存も送信もしません。",
+        shareSignInRisk
       ].join("\\n"))) return;
     }
     const passcode = retry?.body.passcode ?? form.querySelector("[data-share-passcode]").value;
@@ -841,8 +852,7 @@ export const CLOUD_MANUAL_JS = `(() => {
       if (current()) {
         shareToken = null;
         if (error.status === 401) {
-          const unknown = retry ? "前回の作成結果は不明です。" : "";
-          showManualAccessLost(unknown + "ログイン状態を確認できないため、手順書を閉じました。再ログインし、共有設定で発行状況を確認してください。");
+          closeAfterShareSignOut("発行", !!retry);
         } else if ([400, 403, 409].includes(error.status)) {
           sharePending = null;
           setMessage(error.message, "error");
@@ -1175,7 +1185,8 @@ export const CLOUD_MANUAL_JS = `(() => {
         "保存済みの原稿　" + name,
         "有効期限　" + shareDeadline(link),
         "",
-        "停止後はこのリンクから開けません。保存済みのPDFや印刷物は回収できません。"
+        "停止後はこのリンクから開けません。保存済みのPDFや印刷物は回収できません。",
+        ...(dirty ? [shareSignInRisk] : [])
       ].join("\\n");
       if (window.confirm(message)) revokeShare(manualId);
     });
@@ -1272,8 +1283,8 @@ export const CLOUD_MANUAL_JS = `(() => {
     form.addEventListener("submit", (event) => { event.preventDefault(); checkDeadline(); issueShare(data.manual.id, form); });
     const audience = make("p", "", "cloud-note share-audience");
     audience.append(make("span", "リンク作成後の変更は反映されません。"),
-      make("span", "リンクとパスコードを知る人が閲覧できます。"),
-      make("b", "リンクとパスコードは別々に伝えてください。"));
+      make("span", "リンクとパスコードで誰でも読めます。"),
+      make("b", "この2つは別々に伝えてください。"));
     // A local redraw can occur while this same revision is being shared.
     panel.append(audience, canEdit && busy && shareRequest.form ? shareRequest.form : form);
     return panel;
@@ -2030,7 +2041,7 @@ export const CLOUD_MANUAL_JS = `(() => {
       } else {
         const pending = pendingForDraft(detailData);
         const images = pending?.images ?? editorState.steps.filter(step => imageUrlFor(step)).length;
-        const contents = make("span", (pending?.steps ?? editorState.steps.length) + " 手順　画像 " + images + " 枚");
+        const contents = make("span", (pending?.steps ?? editorState.steps.length) + "手順　画像" + images + "枚");
         contents.append(make("span", "メンバーも原稿を閲覧可", "source-readers"));
         summary.append(make("strong", pending?.title || editorState.title || "名称未設定"), contents);
         if (pending && dirty) summary.append(make("span", "未保存の変更は配布版に含まれません。"));

@@ -237,9 +237,16 @@ test("cloud sharing keeps explicit failures, dirty edits, and stale delayed resp
     assert.equal(await retry.count(), 1);
     assert.equal(await page.locator("[data-share-passcode]").inputValue(), "");
     assert.equal(postBodies.length, sent);
+    await drawer.getByRole("button",{name:"閉じる",exact:true}).click();
+    await page.locator(".manual-title").fill("共有しない改題");
+    await page.getByRole("button",{name:"共有",exact:true}).click();
     failureStatus = 401;
-    await retry.click();
+    let warning;
+    page.once("dialog", async dialog => { warning = dialog.message(); await dialog.accept(); });
+    await drawer.getByRole("button", { name:"保存済みの原稿で再試行" }).click();
+    assert.match(warning, /未保存の変更は失われます/);
     await result.filter({hasText:/前回の作成結果.*ログイン/}).waitFor();
+    assert.match(await result.innerText(), /未保存の変更は残っていません/);
     assert.ok(JSON.stringify(postBodies.at(-1)) === JSON.stringify(uncertain));
     assert.equal(await drawer.count(), 0);
     assert.deepEqual(await list.allTextContents(), ["画面を更新する"]);

@@ -99,17 +99,27 @@ test("cloud manual sharing requires confirmation, keeps token in memory, and sto
     assert.match(await notice.innerText(), /編集不可。PDF保存・印刷は可能です。/u);
     assert.match(await notice.innerText(), /共有を停止しても、保存済みのPDFや印刷物は回収できません。/u);
     assert.match(await drawer.innerText(), /メンバーも原稿を閲覧可\s*リンク作成後の変更は反映されません/u);
-    assert.match(await drawer.innerText(), /リンクとパスコードを知る人が閲覧できます。\s*リンクとパスコードは別々に伝えてください/u);
+    assert.match(await drawer.innerText(), /リンクとパスコードで誰でも読めます。\s*この2つは別々に伝えてください/u);
     assert.doesNotMatch(await drawer.innerText(), /閲覧専用/u);
-    for (const [width, height] of [[1366, 768], [390, 844], [320, 568]]) {
+    for (const [width, height, roomy] of [[1366, 768], [390, 844], [320, 568], [320, 568, true]]) {
       await page.setViewportSize({ width, height });
-      assert.ok(await drawer.evaluate(panel => {
-        const notice = panel.querySelector("#share-permissions").getBoundingClientRect();
-        const check = panel.querySelector("[data-share-confirm]").getBoundingClientRect();
-        const issue = panel.querySelector("button[type=submit]").getBoundingClientRect();
-        return panel.scrollWidth <= panel.clientWidth + 1 && notice.top >= 0 && notice.bottom <= check.top &&
-          check.bottom <= issue.top && issue.bottom <= innerHeight + 1;
-      }), width + "pxでも注意書き、確認欄、作成ボタンが順に収まる");
+      const layout = await drawer.evaluate((panel, extra) => {
+        // Leave space for a classic scrollbar and less condensed glyphs.
+        const sheet = document.styleSheets[0];
+        const rule = extra && sheet.insertRule(".manual-share-drawer {border-right:14px solid transparent;letter-spacing:0.3px}");
+        try {
+          const notice = panel.querySelector("#share-permissions").getBoundingClientRect();
+          const check = panel.querySelector("[data-share-confirm]").getBoundingClientRect();
+          const issue = panel.querySelector("button[type=submit]").getBoundingClientRect();
+          return {
+            overflow:panel.scrollWidth - panel.clientWidth, top:notice.top,
+            noticeGap:check.top - notice.bottom, issueGap:issue.top - check.bottom,
+            remaining:innerHeight - issue.bottom, height:issue.height
+          };
+        } finally { if (extra) sheet.deleteRule(rule); }
+      }, roomy);
+      assert.ok(layout.overflow <= 1 && layout.top >= 0 && layout.noticeGap >= 0 && layout.issueGap >= 0 &&
+        layout.remaining >= -1 && layout.height >= 44, width + "pxでも注意書き、確認欄、作成ボタンが順に収まる " + JSON.stringify(layout));
     }
     await page.getByLabel("パスコード（必須・12〜128文字）", { exact: true }).fill("十分に長い共有用コードです");
     await page.getByRole("button", { name: "共有リンクを作成" }).click();
@@ -243,6 +253,7 @@ test("cloud manual sharing requires confirmation, keeps token in memory, and sto
     await retrySaved.click();
     assert.equal(createBodies.length, 3, "再試行の取消では送信しない");
     assert.match(requestPrompt, /保存済みの原稿[\s\S]*共有テスト[\s\S]*有効期限[\s\S]*保存も送信もしません/);
+    assert.match(requestPrompt, /ログインが切れている場合、未保存の変更は失われます/);
     assert.ok(!requestPrompt.includes("保存したくない変更") &&
       !requestPrompt.includes(createBody.passcode) && !requestPrompt.includes(createBody.token));
     page.once("dialog", dialog => dialog.accept());
