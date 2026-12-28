@@ -1465,6 +1465,9 @@ export const CLOUD_MANUAL_JS = `(() => {
         const field = canvas.querySelector(".cloud-step textarea");
         if (!field || field.disabled) return;
         field.focus({ preventScroll: true });
+        const box = field.getBoundingClientRect(), viewport = canvas.getBoundingClientRect();
+        // Preserve the image and page controls when the field and its focus ring already fit.
+        if (box.top - 5 >= viewport.top && box.bottom + 5 <= viewport.bottom) return;
         const label = field.closest("label");
         const target = label && label.offsetHeight + 12 <= canvas.clientHeight ? label : field;
         target.scrollIntoView({ block: "center", behavior: "instant" });
@@ -1637,7 +1640,8 @@ export const CLOUD_MANUAL_JS = `(() => {
     });
     mobileSteps.addEventListener("blur", event => {
       if (!event.relatedTarget && !mobileSteps.getClientRects().length && !detail.inert) {
-        (navList.querySelector('button[tabindex="0"]') || stepSearch).focus();
+        const fallback = !findStep.hidden ? stepSearch : canEdit ? add : back;
+        (navList.querySelector('button[tabindex="0"]') || fallback).focus();
       }
     });
     mobileShare.dataset.mobileShare = "";
@@ -2020,7 +2024,7 @@ export const CLOUD_MANUAL_JS = `(() => {
     if (innerWidth > breakpoint) {
       panel.querySelector(".manual-panel-close")?.click();
       if (panel.matches(".manual-step-nav")) {
-        (panel.querySelector("[aria-current=step]") || panel.querySelector("[data-step-add]"))?.focus();
+        (panel.querySelector("[aria-current=step], [data-step-add]:enabled") || detail.querySelector(".manual-back"))?.focus();
       } else {
         panel.querySelector("button:enabled:not(.manual-panel-close)")?.focus({ preventScroll: true });
       }

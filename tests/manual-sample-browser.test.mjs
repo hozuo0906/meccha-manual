@@ -71,6 +71,14 @@ test("unauthenticated sample edits only in memory, resets fixture and sends zero
       assert.equal(await limits.evaluate(el => el.open), false);
       assert.equal(await page.locator(".manual-mobile-actions").getByRole("button", { name: "共有", includeHidden: true }).count(), 0);
       if (width === 390) {
+        await page.waitForFunction(() => document.querySelector(".cloud-step-image")?.naturalWidth === 800);
+        const scrollPosition = () => page.locator(".manual-step-center").evaluate(el => el.scrollTop);
+        const before = await scrollPosition();
+        await editHere(1);
+        assert.equal(await scrollPosition(), before, "stay in place for a fully visible field");
+        assert.ok(await page.locator(".manual-step-paging button").last().evaluate(button =>
+          button.getBoundingClientRect().top >= button.closest(".manual-step-center").getBoundingClientRect().top
+        ), "the next button stays fully visible");
         await edit.focus();
         for (const viewport of [{width:1024,height:768},{width:390,height:844}]) {
           await page.setViewportSize(viewport);
@@ -288,6 +296,17 @@ test("unauthenticated sample edits only in memory, resets fixture and sends zero
       await page.keyboard.press("Enter");
       await badge.waitFor();
       assert.equal(new URL(page.url()).pathname, "/manuals/sample");
+      if (width === 390) {
+        const remove = page.getByRole("button", { name: "この手順を削除", exact: true });
+        for (let i = 0; i < MANUAL_SAMPLE_DETAIL.steps.length; i++) await remove.click();
+        assert.equal(await edit.isDisabled(), true);
+        assert.equal(await page.locator(".manual-mobile-actions button:first-child:focus").count(), 1);
+        await page.setViewportSize({width:1366,height:768});
+        await page.locator("[data-step-add]:focus").waitFor();
+        await page.keyboard.press("Enter");
+        assert.equal(await edit.isEnabled(), true);
+        await editHere(1);
+      }
       assert.deepEqual(writes, []);
       assert.deepEqual(errors, []);
       assert.deepEqual(violations, []);
