@@ -4586,6 +4586,9 @@ test("a manually added step accepts a sanitized image and opens the editor", { t
       await draftStore.put({ id: "manual-upload-fixture", title: "合成画像の確認", description: "", steps: [{ id: "manual-step", order: 1, instruction: "手動で追加した手順" }], screenshots: [] });
     });
     await page.goto(`${baseUrl}/editor/editor.html#manual-upload-fixture`);
+    // The editor can still be waiting for IndexedDB after the load event.
+    await page.locator("#step-manual-step .image-file-actions summary").click();
+    await page.getByRole("button", { name: "画像を選ぶ", exact: true }).waitFor();
     const input = page.locator(".image-upload-panel input[type=file]");
     assert.equal(await input.count(), 1, "画像がない手順には画像追加欄を表示する");
     const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");

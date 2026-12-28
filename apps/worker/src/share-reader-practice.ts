@@ -73,6 +73,24 @@ export const SHARE_PRACTICE_JS = `
     let lastPress = null;
     let currentDetail = null;
     const active = () => dialog.open && canUse();
+    function revealWithinBody(control, edge) {
+      const available = body.getBoundingClientRect(), rect = control.getBoundingClientRect();
+      if (rect.top < available.top + edge) body.scrollTop -= available.top + edge - rect.top;
+      else if (rect.bottom > available.bottom - edge) body.scrollTop += rect.bottom - available.bottom + edge;
+    }
+    // Image coordinates are recalculated on resize. Only keep the actual
+    // keyboard target in view, without pulling readers past the instructions.
+    let revealFrame = 0;
+    const resize = new ResizeObserver(() => {
+      cancelAnimationFrame(revealFrame);
+      const focused = document.activeElement;
+      if (!marker || ![marker.hit, detail, viewSwitch].includes(focused)) return;
+      revealFrame = requestAnimationFrame(() => {
+        if (focused === document.activeElement && focused.isConnected && focused.getClientRects().length && active()) {
+          revealWithinBody(focused, 8);
+        }
+      });
+    });
     function clearDetail() {
       currentDetail = null;
       marker?.showView();
@@ -241,11 +259,8 @@ export const SHARE_PRACTICE_JS = `
         else if (marks.some(mark => !pressed.has(mark))) show(index);
         else advance();
         if (focused && marker) {
+          if (index === from) revealWithinBody(marker.hit, 8);
           const available = body.getBoundingClientRect(), hit = marker.hit.getBoundingClientRect();
-          if (index === from) {
-            if (hit.bottom > available.bottom - 8) body.scrollTop += hit.bottom - available.bottom + 8;
-            else if (hit.top < available.top + 8) body.scrollTop -= available.top + 8 - hit.top;
-          }
           if (index === from || (hit.top >= available.top && hit.bottom <= available.bottom)) {
             marker.hit.focus({ preventScroll: true });
           }
@@ -255,6 +270,7 @@ export const SHARE_PRACTICE_JS = `
       marker.hit.setAttribute('aria-describedby', describedBy);
     }
     function detach() {
+      resize.disconnect(); cancelAnimationFrame(revealFrame);
       clearPicture();
       document.body.classList.remove('reader-practice-open');
       dialog.remove();
@@ -303,6 +319,7 @@ export const SHARE_PRACTICE_JS = `
       if (!canUse() || dialog.open || !launch.isConnected) return;
       document.body.append(dialog); dialog.showModal();
       document.body.classList.add('reader-practice-open');
+      resize.observe(body); resize.observe(sheet); resize.observe(copy);
       if (result.hidden) show(index);
       else finish();
     });
@@ -354,6 +371,7 @@ export const SHARE_PRACTICE_JS = `
 `;
 
 export const SHARE_PRACTICE_CSS = `
+.practice-caption {text-wrap:balance;line-break:strict;word-break:auto-phrase;overflow-wrap:anywhere}
 .reader-practice,.practice-next,.shared-practice[data-complete] .practice-close {white-space:nowrap;background:var(--teal);border-color:var(--teal);color:white}
 .practice-next[data-skip] {background:white;color:var(--muted);border-color:#789099}
 .reader-practice::before {content:"";display:inline-block;margin-right:8px;border:5px solid transparent;border-left:8px solid currentColor;border-right:0}

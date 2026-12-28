@@ -125,8 +125,9 @@ test("sample enables only in-memory editing and retains entry gates beyond disab
     const start = CLOUD_MANUAL_JS.indexOf("async function " + name + "(");
     assert.ok(start > 0, name);
     const definition = CLOUD_MANUAL_JS.slice(start, CLOUD_MANUAL_JS.indexOf("\n  }", start) + 4);
-    // Single-line share functions end before the next function declaration.
-    const source = name === "issueShare" || name === "revokeShare" ? CLOUD_MANUAL_JS.slice(start).split("\n")[0] : definition;
+    // Exercise the actual guard for either a single-line or a block declaration.
+    const firstLine = CLOUD_MANUAL_JS.slice(start).split("\n", 1)[0];
+    const source = firstLine.trimEnd().endsWith("}") ? firstLine : definition;
     const call = runInNewContext(source + "; " + name, { mode });
     await call();
   }

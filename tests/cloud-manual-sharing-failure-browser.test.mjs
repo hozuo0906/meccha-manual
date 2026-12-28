@@ -29,6 +29,8 @@ test("cloud sharing keeps explicit failures, dirty edits, and stale delayed resp
   const shares = new Map();
   const postBodies = [];
   let failureStatus = null;
+  let metadataStatus = 200;
+  let canEdit = true;
   let revokeFailureStatus = null;
   const revokeBodies = [];
   let delayedManualId = null;
@@ -47,13 +49,17 @@ test("cloud sharing keeps explicit failures, dirty edits, and stale delayed resp
     const detailMatch = url.pathname.match(new RegExp(`/api/workspaces/${workspaceId}/manuals/(manual-[12])$`));
     if (detailMatch && request.method === "GET") {
       const manual = manuals.find((item) => item.id === detailMatch[1]);
-      json(200, { manual: { id: manual.id, title: manual.title }, draft: { id: manual.draftId, contentVersion: "0123456789abcdef0123456789abcdef", title: manual.title, description: "Description", updatedAt: "v1" }, steps: [{ id: `${manual.id}-step`, position: 1, title: "Step", instruction: "Instruction" }], permissions: { canEdit: true } });
+      json(200, { manual: { id: manual.id, title: manual.title }, draft: { id: manual.draftId, contentVersion: "0123456789abcdef0123456789abcdef", title: manual.title, description: "Description", updatedAt: "v1" }, steps: [{ id: `${manual.id}-step`, position: 1, title: "Step", instruction: "Instruction" }], permissions: { canEdit } });
       return;
     }
     const shareMatch = url.pathname.match(new RegExp(`/api/workspaces/${workspaceId}/manuals/(manual-[12])/share-links$`));
     if (shareMatch) {
       const manualId = shareMatch[1];
-      if (request.method === "GET") { json(200, { share: shares.get(manualId) || null }); return; }
+      if (request.method === "GET") {
+        if (metadataStatus !== 200) json(metadataStatus, { message: "共有設定の取得失敗" });
+        else json(200, { share: shares.get(manualId) || null });
+        return;
+      }
       let body = ""; for await (const chunk of request) body += chunk;
       if (request.method === "POST") {
         const parsed = JSON.parse(body); postBodies.push({ manualId, body: parsed });
@@ -120,6 +126,9 @@ test("cloud sharing keeps explicit failures, dirty edits, and stale delayed resp
       assert.equal(postBodies.length, expectedPostCount);
       await page.locator("#cloud-message").filter({hasText:`拒否 ${status}`}).waitFor();
       assert.equal(postBodies.at(-1)?.body.confirmed, true);
+      assert.equal(await page.locator(".share-form[aria-busy=true]").count(), 0);
+      assert.equal(await page.locator(".share-form :is(input,button):enabled").count(), 4);
+      assert.equal(await page.locator("[data-share-passcode]").inputValue(), passcode);
       assert.equal(await page.locator("input.share-link-value").count(), 0);
       await captureSharingEvidence(page, `share-create-rejected-${status}`, { operation: "create-rejected", responseStatus: status, exposedLinkCount: await page.locator("input.share-link-value").count() });
     }
@@ -197,6 +206,92 @@ test("cloud sharing keeps explicit failures, dirty edits, and stale delayed resp
     assert.equal(failedShareLinkId, transportFailedShareLinkId);
     assert.equal(revokeBodies.at(-1)?.body.shareLinkId, failedShareLinkId);
     await captureSharingEvidence(page, "share-revoke-retry-completed", { operation: "retry-revoke-same-link", retryTargetsSameLink: revokeBodies.at(-1)?.body.shareLinkId === failedShareLinkId, exposedLinkCount: await page.locator("input.share-link-value").count(), serverSharePresent: shares.has("manual-2") });
+
+    // Reopening another active manual with the same name must not replace the last
+    // uncertain operation or expose its link or passcode.
+    const openSettings = async (i, reload = false) => {
+      if (reload) await page.reload();
+      else {
+        await page.getByRole("button", {name:"閉じる",exact:true}).click();
+        await page.getByRole("button", {name:"手順書一覧",exact:true}).click();
+      }
+      await list.nth(i).click();
+      await page.getByRole("button",{name:"共有",exact:true}).click();
+    };
+    const drawer = page.locator(".manual-share-drawer");
+    const retry = drawer.getByRole("button", {name:"同じ条件で再試行",exact:true});
+    const result = page.locator("#cloud-message");
+    manuals[1].title = manuals[0].title;
+    await openSettings(1, true);
+    failureStatus = 503;
+    await fillShareForm();
+    await retry.waitFor();
+    const uncertain = postBodies.at(-1);
+    assert.equal(uncertain.manualId, "manual-2");
+    const sent = postBodies.length;
+    await openSettings(0);
+    await drawer.getByRole("button", {name:"共有を停止"}).waitFor();
+    assert.equal(await drawer.locator("input").count(), 0);
+    assert.equal(await retry.count(), 0);
+    await openSettings(1);
+    assert.equal(await retry.count(), 1);
+    assert.equal(await page.locator("[data-share-passcode]").inputValue(), "");
+    assert.equal(postBodies.length, sent);
+    await drawer.getByRole("button",{name:"閉じる",exact:true}).click();
+    await page.locator(".manual-title").fill("共有しない改題");
+    await page.getByRole("button",{name:"共有",exact:true}).click();
+    failureStatus = 401;
+    let warning;
+    page.once("dialog", async dialog => { warning = dialog.message(); await dialog.accept(); });
+    await drawer.getByRole("button", { name:"保存済みの原稿で再試行" }).click();
+    assert.match(warning, /未保存の変更は失われます/);
+    await result.filter({hasText:/前回の作成結果.*ログイン/}).waitFor();
+    assert.match(await result.innerText(), /未保存の変更は残っていません/);
+    assert.ok(JSON.stringify(postBodies.at(-1)) === JSON.stringify(uncertain));
+    assert.equal(await drawer.count(), 0);
+    assert.deepEqual(await list.allTextContents(), ["画面を更新する"]);
+    await openSettings(1, true);
+    assert.equal(postBodies.length, sent + 1);
+    assert.equal(await retry.count(), 0);
+    failureStatus = 401;
+    await fillShareForm();
+    await result.filter({hasText:/ログイン/}).waitFor();
+    assert.doesNotMatch(await result.innerText(), /前回の作成結果|再試行/);
+    assert.equal(await drawer.count(), 0);
+    assert.deepEqual(await list.allTextContents(), ["画面を更新する"]);
+    assert.equal(postBodies.length, sent + 2);
+
+    // A rejected stop does not mean that access to the edition has ended.
+    revokeFailureStatus = 401;
+    await openSettings(0, true);
+    page.once("dialog", dialog => dialog.accept());
+    await drawer.getByRole("button", {name:"共有を停止"}).click();
+    await result.filter({hasText:/ログイン.*停止状況/}).waitFor();
+    assert.equal(await drawer.count(), 0);
+    assert.ok(shares.has("manual-1"));
+    const stops = revokeBodies.length;
+    metadataStatus = 403;
+    await openSettings(0, true);
+    assert.match(await drawer.innerText(), /権限.*発行者.*管理者.*題名.*停止の完了/);
+    assert.doesNotMatch(await drawer.innerText(), /再読み込み|共有中|作成済み/);
+    assert.equal(await drawer.locator("input,.danger,form").count(), 0);
+    metadataStatus = 503;
+    await openSettings(0, true);
+    assert.match(await drawer.innerText(), /時間をおいて再読み込み/);
+    canEdit = false;
+    metadataStatus = 403;
+    await page.reload();
+    await list.first().click();
+    const audience = page.locator("#manual-save-audience");
+    await audience.waitFor();
+    for (const width of [320, 1366]) {
+      await page.setViewportSize({width, height:568});
+      assert.match(await audience.innerText(), /共有の停止は発行者か.*管理者に依頼/);
+      assert.equal(await page.getByRole("button", {name:"共有", exact:true}).count(), 0);
+      assert.ok(await audience.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    }
+    assert.equal(postBodies.length, sent + 2);
+    assert.equal(revokeBodies.length, stops);
   } finally {
     await context?.close();
     server.closeAllConnections?.();
@@ -204,8 +299,11 @@ test("cloud sharing keeps explicit failures, dirty edits, and stale delayed resp
   }
 });
 
-for (const method of ["POST", "DELETE"]) {
-  test(`cloud image editing waits for delayed share ${method} and remains usable afterwards`, { timeout: 60_000 }, async () => {
+for (const [method, status] of [["POST", 200], ["DELETE", 200], ["POST", 401], ["DELETE", 401]]) {
+  const scenario = status === 401
+    ? `cloud warns before editing during a delayed share ${method} and closes on sign-out`
+    : `cloud image editing waits for delayed share ${method} and remains usable afterwards`;
+  test(scenario, { timeout: 60_000 }, async () => {
     let releaseShare;
     let markShareStarted;
     const shareStarted = new Promise((resolve) => { markShareStarted = resolve; });
@@ -227,11 +325,15 @@ for (const method of ["POST", "DELETE"]) {
       if (path === "/api/workspaces/team/assets/image") return send(png, "image/png");
       if (path.endsWith("/share-links")) {
         if (request.method === "GET") return send({ share });
-        // Do not resolve the mutation until the image-start attempt has run.
+        // Hold the response until the editor has been used with the drawer closed.
         let body = ""; for await (const chunk of request) body += chunk;
         mutations.push(request.method);
         markShareStarted();
         await shareResponse;
+        if (status === 401) {
+          response.writeHead(401, { "content-type": "application/json", "cache-control": "no-store" });
+          return response.end(JSON.stringify({ error: "not_authenticated" }));
+        }
         if (request.method === "POST") {
           share = { shareLinkId: "synthetic-share", expiresAt: JSON.parse(body).expiresAt, permission: "read_only", viewerPath: "/s/" };
           return send(share);
@@ -281,6 +383,21 @@ for (const method of ["POST", "DELETE"]) {
       }
       await shareStarted;
       await page.locator(".manual-share-drawer").getByRole("button", { name: "閉じる", exact: true }).click();
+      const notice = page.locator("#cloud-message.warning");
+      assert.equal(await notice.isVisible(), true);
+      assert.match(await notice.innerText(), method === "POST" ? /作成中/u : /停止中/u);
+      assert.match(await notice.innerText(), /完了してから編集.*未保存の変更は失われます/u);
+      if (status === 401) {
+        await page.locator(".manual-title").fill("応答を待つ間だけの入力");
+        releaseShare();
+        const result = page.locator("#cloud-message");
+        await result.filter({ hasText: "未保存の変更は残っていません" }).waitFor();
+        assert.match(await result.innerText(), method === "POST" ? /発行状況/u : /停止状況/u);
+        assert.equal(await page.locator(".manual-title,.manual-share-drawer,.cloud-step").count(), 0);
+        assert.deepEqual(mutations, [method]);
+        assert.deepEqual(errors, []);
+        return;
+      }
       for (const name of ["矢印・文字を追加", "切り抜き"]) {
         await page.getByRole("button", { name, exact: true }).click();
         await page.waitForFunction(() => document.querySelector("#cloud-message.warning")?.textContent === "共有操作の完了後に画像を編集してください。" || Boolean(document.querySelector("#imageEditorDialog canvas")));

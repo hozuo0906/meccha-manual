@@ -996,6 +996,41 @@ test("product sessionはメール未設定を表示せずD1手順書surfaceへ�
   assert.match(app.innerHTML, /id="manual-nav-link"[^>]*href="\/manuals"/);
 });
 
+test("D1の参加先を選んでも一覧は自分の保存先を示し、管理者にだけ配布前の注意を示す", async () => {
+  const workspace = { id: "11111111-1111-4111-8111-111111111111", name: "参加先", slug: "sales", status: "active", created_at: "2026-08-09T00:00:00Z" };
+  for (const [authMode, role] of [["product", "owner"], ["access", "admin"], ["product", "viewer"], ["access", "editor"]]) {
+    const me = { userId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", displayName: "自分", role, status: "active", joinedAt: workspace.created_at };
+    const editor = { ...me, userId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", displayName: "編集担当", role: "editor" };
+    const session = {
+      user: { id: me.userId }, workspaces: [workspace], authMode, manuals: { status: "ready" }, members: { status: "ready" }
+    };
+    const calls = [];
+    const harness = createHarness({ fetch: async path => {
+      calls.push(path);
+      return Response.json({ workspaceId: workspace.id, currentUserRole: role, members: [me, editor] });
+    } });
+    harness.api.replaceCurrentSession(session);
+    harness.api.renderShell(session);
+    await harness.element("members-reload-button").listeners.get("click")();
+    await waitForCondition(() => harness.api.getWorkspaceMembersState()?.status === "loaded", "初回一覧が読み込まれませんでした");
+    const html = harness.app.innerHTML;
+    assert.match(html, /現在のワークスペース：参加先/u);
+    assert.match(html, /id="manual-nav-link"[^>]*href="\/manuals"[^>]*>手順書<span class="nav-scope">自分の保存先/u);
+    assert.deepEqual(calls, [`/api/workspaces/${workspace.id}/members`]);
+    if (role === "owner" || role === "admin") {
+      assert.match(html, /閲覧者も、ここに保存した原稿を読めます/u);
+      assert.match(html, /共有を停止.*停止の完了を確認.*権限を戻すと、停止していないリンクが再び使える/u);
+      assert.match(html, /リンクを発行した人か管理できる人に停止を依頼/u);
+      assert.equal(html.includes("退任時は新しい管理責任者に利用停止を依頼"), role === "owner");
+      for (const action of role === "owner" ? ["save", "stop", "transfer"] : ["save", "stop"]) {
+        assert.match(html, new RegExp(`id="member-${action}-${editor.userId}"[^>]*aria-describedby="member-handoff-note"`));
+      }
+    } else {
+      assert.doesNotMatch(html, /member-add-form|member-handoff-note|担当者を変更する前に/u);
+    }
+  }
+});
+
 test("product logoutはprovider設定を再利用してpassword formを表示しない", async () => {
   const session = {
     user: { id: "product-user-1" },
@@ -2986,6 +3021,7 @@ test("メンバー一覧を明示操作で読み込みowner/adminだけに変更
   assert.match(harness.app.innerHTML, /編集担当さんの<\/span>権限を保存/);
   assert.match(harness.app.innerHTML, /編集担当さんの<\/span>利用を停止/);
   assert.doesNotMatch(harness.app.innerHTML, /member-stop-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/);
+  assert.doesNotMatch(harness.app.innerHTML, /member-handoff-note|nav-scope/u);
 });
 
 test("editor/viewerのメンバー画面は一覧だけを表示し変更操作を出さない", async () => {
@@ -3126,6 +3162,25 @@ test("参加コード追加はコードを画面から消して最新一覧を�
 
   const form = harness.element("member-add-form");
   const joinCode = `mmj_${"A".repeat(43)}`;
+  assert.match(harness.app.innerHTML, /<option value="" disabled selected>権限を選択/u);
+  const submit = () => form.listeners.get("submit")({ preventDefault() {}, currentTarget: form });
+  // A valid code alone must not silently choose editor or an unsupported role.
+  for (const role of ["", "owner"]) {
+    let hint = "";
+    form.elements.memberJoinCode = { value: joinCode };
+    form.elements.memberRole = { value: role, setCustomValidity(message) { hint = message; } };
+    await submit();
+    assert.match(hint, /権限を選んでください/u);
+    assert.equal(calls.some(call => call.method === "POST"), false);
+  }
+  form.elements.memberJoinCode = { value: "invalid" };
+  form.elements.memberRole = { value: "viewer" };
+  await submit();
+  assert.equal(harness.api.getWorkspaceMembersState().addDraftRole, "viewer");
+  assert.match(harness.app.innerHTML, /<option value="viewer" selected>閲覧者/u);
+  assert.match(harness.app.innerHTML, /閲覧者として追加/u);
+  assert.doesNotMatch(harness.app.innerHTML, /<option value="editor" selected>編集者/u);
+  assert.equal(calls.some(call => call.method === "POST"), false);
   form.elements.memberJoinCode = { value: `  ${joinCode}  ` };
   form.elements.memberRole = { value: "viewer" };
   await form.listeners.get("submit")({ preventDefault() {}, currentTarget: form });
@@ -3138,7 +3193,69 @@ test("参加コード追加はコードを画面から消して最新一覧を�
   assert.deepEqual(JSON.parse(post.body), { joinCode, role: "viewer" });
   assert.doesNotMatch(harness.app.innerHTML, new RegExp(joinCode));
   assert.equal(harness.api.getWorkspaceMembersState().message, "メンバーを追加しました。");
+  assert.match(harness.app.innerHTML, /<option value="" disabled selected>権限を選択/u);
+  assert.equal(harness.api.getWorkspaceMembersState().addDraftRole, "");
   assert.equal(harness.focusedId(), "members-message");
+});
+
+test("メンバー追加の入力は同じ管理者と保存先だけで保持し、遅い応答や権限の回復で復元しない", async () => {
+  const first = "11111111-1111-4111-8111-111111111111", second = "22222222-2222-4222-8222-222222222222";
+  const firstOwner = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", nextOwner = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const workspaces = [first, second].map((id, i) => ({ id, name: "研修店", slug: "team-" + i, status: "active", created_at: "2026-08-09T00:00:00Z" }));
+  const started = deferred();
+  let role = "owner", account = firstOwner, pending;
+  const result = id => Response.json({ workspaceId: id, currentUserRole: role, members: [
+    { userId: account, displayName: "担当者", role, status: "active", joinedAt: null }
+  ] });
+  const { api, app, element } = createHarness({
+    fetch: async (path, options = {}) => {
+      assert.equal(options.method || "GET", "GET");
+      if (pending) { started.resolve(); return pending.promise; }
+      return result(path.split("/")[3]);
+    }
+  });
+  const login = (id, status = "ready") => {
+    account = id;
+    const session = { user: { id }, authMode: "product", workspaces, manuals: { status: "ready" }, members: { status } };
+    api.replaceCurrentSession(session); api.renderShell(session);
+  };
+  const typeDraft = () => {
+    element("member-role").listeners.get("change")({ currentTarget: { value: "viewer" } });
+    element("member-join-code").listeners.get("input")({ currentTarget: { value: "draft-code" } });
+    assert.equal(element("member-add-submit").textContent, "閲覧者として追加");
+  };
+  const cleared = () => {
+    assert.ok(!api.getWorkspaceMembersState()?.addDraftJoinCode);
+    assert.ok(!api.getWorkspaceMembersState()?.addDraftRole);
+    assert.doesNotMatch(app.innerHTML, /draft-code|閲覧者として追加/u);
+  };
+  login(firstOwner);
+  await api.loadWorkspaceMembers(first);
+  typeDraft();
+  await api.loadWorkspaceMembers(first);
+  assert.match(app.innerHTML, /value="draft-code"/u);
+  assert.match(app.innerHTML, /閲覧者として追加/u);
+  role = "viewer";
+  await api.loadWorkspaceMembers(first); cleared();
+  role = "owner";
+  await api.loadWorkspaceMembers(first); cleared();
+  typeDraft();
+  pending = deferred();
+  const slow = api.loadWorkspaceMembers(first);
+  await started.promise;
+  api.selectCurrentWorkspace({ currentTarget: { value: second } });
+  pending.resolve(result(first)); pending = null;
+  await slow;
+  await api.loadWorkspaceMembers(second); cleared();
+  assert.equal(api.getWorkspaceMembersState().workspaceId, second);
+  typeDraft();
+  login(nextOwner);
+  api.selectCurrentWorkspace({ currentTarget: { value: second } });
+  await api.loadWorkspaceMembers(second); cleared();
+  typeDraft();
+  login(nextOwner, "migration"); cleared();
+  login(nextOwner);
+  await api.loadWorkspaceMembers(second); cleared();
 });
 
 test("参加コード消費後に応答を読めなくても再送せず最新一覧で結果を確認する", async () => {
@@ -3504,6 +3621,7 @@ test("不正な参加コードは入力値とエラー関連付けを保ち入�
   form.elements.memberRole = { value: "editor" };
   await form.listeners.get("submit")({ preventDefault() {}, currentTarget: form });
   assert.match(harness.app.innerHTML, /value="bad&lt;code"/);
+  assert.match(harness.app.innerHTML, /<option value="editor" selected>編集者/u);
   assert.match(harness.app.innerHTML, /aria-invalid="true" aria-describedby="member-join-code-error"/);
   assert.match(harness.app.innerHTML, /参加コードの形式を確認してください/);
   assert.equal(harness.focusedId(), "member-join-code");
