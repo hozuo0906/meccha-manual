@@ -388,8 +388,13 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     next.disabled = last && !exercising;
     if (!exercising) showNextAction(last, false);
     const link = contents.children[index]?.querySelector("button");
-    contents.querySelector("[aria-current]")?.removeAttribute("aria-current");
+    const previous = contents.querySelector("[aria-current]");
+    if (previous && previous !== link) {
+      previous.tabIndex = -1;
+      previous.removeAttribute("aria-current");
+    }
     if (!link) return;
+    link.tabIndex = 0;
     link.setAttribute("aria-current", "step");
     const item = link.getBoundingClientRect();
     const list = contents.getBoundingClientRect();
@@ -449,12 +454,17 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
         index = Number(section.dataset.index);
       }
     }
-    if (current !== index) mark(index);
+    if (current !== index) {
+      const inContents = contents.contains(document.activeElement);
+      mark(index);
+      if (inContents) contents.querySelector('[aria-current="step"]')?.focus({ preventScroll: true });
+    }
   }
   function showStep(step, index) {
     const [heading, ...more] = (step.instruction?.trim() || "（説明なし）").split(/\r?\n/);
     const link = document.createElement("button");
     link.type = "button";
+    link.tabIndex = -1;
     const name = document.createElement("span");
     name.textContent = (index + 1) + ". " + heading;
     picker.add(new Option(name.textContent, String(index)));
@@ -527,7 +537,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     if (!frame && !single) frame = requestAnimationFrame(trackScroll);
   }, { passive: true });
   mode.addEventListener("click", () => { setMode(!single); go(current); });
-  practice.addEventListener("click", () => {
+  practice.addEventListener("click", (event) => {
     if (exercising) {
       pausedStep = (pressed.size || current) && pressed.size < progress.max ? current : null;
       setPractice(false);
@@ -540,6 +550,9 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     setMode(true);
     if (pausedStep === null) startPractice();
     else go(pausedStep);
+    // Start at the instructions. The next Tab reaches the first action
+    // without skipping text or waiting for an image to finish painting.
+    if (event.detail === 0 && document.activeElement === practice) scroll.focus({ preventScroll: true });
   });
   get("practiceReplay").addEventListener("click", startPractice);
   get("practiceResume").addEventListener("click", () => {
@@ -549,6 +562,13 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     go(pending);
   });
   picker.addEventListener("change", () => go(picker.selectedIndex));
+  // The compact picker and the list are two views of the same control.
+  // Only transfer focus if the focused view disappears during a resize.
+  dialog.addEventListener("focusout", (event) => {
+    if (!dialog.open || event.relatedTarget || event.target.getClientRects().length) return;
+    if (contents.contains(event.target)) picker.focus({ preventScroll: true });
+    else if (event.target === picker) contents.querySelector('[aria-current="step"]')?.focus();
+  });
   prev.addEventListener("click", () => go(current - 1));
   next.addEventListener("click", advance);
   get("backToEdit").addEventListener("click", () => dialog.close());

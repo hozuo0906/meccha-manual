@@ -21,7 +21,7 @@ Status: Accepted
 
 新規保存時に確認した個人ワークスペースをサーバーで照合する。既存の保存結果を確認するだけの経路では本文や画像を再送しない。PDF は認証済みの既存 API で同じ保存結果と版を取得し、Web 上の印刷プレビューへ戻る。ブラウザの印刷画面でファイルの保存を確定する。
 
-拡張 0.2.0、0.2.1 は引き継ぎ先の fragment に `claimProtocol=2` を付け、`meccha-manual/cloud-claim-v2` のメッセージだけを受ける。古い Web 画面から原稿や画像を取り出すことはできない。Web 更新後に改めて操作する。旧拡張と新しい Web の組み合わせも含めた対応範囲と失敗時の扱いは [ゲストの保存・出力契約](guest-onboarding-and-claim-api.md) に従う（DEC-121）。
+拡張 0.2.0、0.2.1、0.2.2 は引き継ぎ先の fragment に `claimProtocol=2` を付け、`meccha-manual/cloud-claim-v2` のメッセージだけを受ける。古い Web 画面から原稿や画像を取り出すことはできない。Web 更新後に改めて操作する。旧拡張と新しい Web の組み合わせも含めた対応範囲と失敗時の扱いは [ゲストの保存・出力契約](guest-onboarding-and-claim-api.md) に従う（DEC-121）。
 
 Web 版 Word・PowerPoint の出力時は既存の同一オリジンの `/manuals` と手順書の詳細 API で個人領域、権限、表示中の保存版を再照合する。照合に編集途中の本文は送信しない。[端末での Office 出力](manual-local-office-export-api.md) を参照。
 
