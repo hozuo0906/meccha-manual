@@ -1,4 +1,4 @@
-export const APP_ASSET_VERSION = "sha256-90e42fe4fe887f61";
+export const APP_ASSET_VERSION = "sha256-ba142663c27039ac";
 
 export const APP_HTML = `<!doctype html>
 <html lang="ja">
@@ -296,11 +296,11 @@ html:has(#recording-guide[open]) { overflow: hidden; }
 .recording-guide-note { border-top: 1px solid var(--border); padding-top: 16px; font-size: .875rem; }
 
 @media (prefers-reduced-motion: no-preference) {
-  #recording-guide[open] { animation: guide-open .16s ease-out; }
+  #recording-guide[open] { animation: guide-open 200ms cubic-bezier(.33,0,.1,1); }
   .recording-help svg:last-child { transition: transform .16s ease; }
   .recording-help:hover svg:last-child { transform: translateX(2px); }
 }
-@keyframes guide-open { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes guide-open { from { transform: translateY(4px); } }
 
 .eyebrow {
   margin: 0 0 12px;

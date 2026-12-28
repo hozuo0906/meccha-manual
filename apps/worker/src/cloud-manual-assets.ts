@@ -263,11 +263,11 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
 .manual-step-label {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .manual-step-nav li button:hover {background:#f4f8f8}
 .manual-step-nav li button[aria-current=step] {color:#064f4c;font-weight:700;background:var(--manual-mint);box-shadow:inset 4px 0 var(--manual-teal)}
-.manual-step-nav [aria-current=step] .manual-step-number {background:var(--manual-teal);color:white;animation:manual-select 140ms ease-out}
+.manual-step-nav [aria-current=step] .manual-step-number {background:var(--manual-teal);color:white;animation:manual-select 150ms cubic-bezier(.33,0,.1,1)}
 .manual-step-nav>button {flex:none}
 .manual-step-nav [data-step-add] {color:var(--manual-teal);border-color:var(--manual-teal)}
 .manual-step-center {padding:16px clamp(20px,2.3vw,40px) 28px;overflow:auto;scroll-padding-block:16px}
-.manual-step-center .cloud-step {max-width:1050px;margin:auto;animation:manual-fade 140ms ease-out}
+.manual-step-center .cloud-step {max-width:1050px;margin:auto;animation:manual-step-in 150ms cubic-bezier(.33,0,.1,1)}
 .manual-read-title {min-width:0;flex:1;font-size:18px;line-height:1.55;overflow-wrap:anywhere;margin:0;max-height:18dvh;overflow:auto}
 @media(max-width:760px) {.manual-read-title {grid-column:2/-1;grid-row:1;font-size:16px}}
 .manual-title-wrap {display:flex;align-items:center;gap:6px;flex:1;min-width:0}
@@ -363,7 +363,7 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
 .manual-share-drawer {
   box-sizing:border-box;position:fixed;z-index:20;right:0;top:0;bottom:0;width:min(434px,100vw);
   background:white;box-shadow:0 0 0 100vmax #15262b40,-10px 0 48px #10272a1f;
-  padding:24px;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;animation:manual-drawer 160ms ease-out;
+  padding:24px;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;animation:manual-drawer 200ms cubic-bezier(.33,0,.1,1);
 }
 .share-titlebar {display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:20px}
 .manual-share-drawer h3 {font-size:22px;line-height:44px;margin:0}
@@ -418,7 +418,7 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
   .manual-context-tools {display:none}
   .manual-context-tools[data-panel-open=true] {
     display:block;position:fixed;right:0;top:0;bottom:0;width:330px;z-index:15;
-    padding:0 16px 16px;background:white;animation:manual-drawer 160ms ease-out;scroll-padding-top:68px;
+    padding:0 16px 16px;background:white;animation:manual-drawer 200ms cubic-bezier(.33,0,.1,1);scroll-padding-top:68px;
   }
   .manual-workspace [data-panel-open=true] button.manual-panel-close {display:flex;width:auto;margin-left:auto;justify-content:center;border-color:var(--manual-control)}
   .manual-tools-heading {display:flex;position:sticky;top:0;z-index:1;align-items:center;background:#fff;border-bottom:1px solid var(--manual-line);margin-bottom:12px;padding:8px 0;font-size:16px}
@@ -461,7 +461,7 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
   .manual-step-nav[data-panel-open=true],.manual-context-tools[data-panel-open=true] {
     display:flex;flex-direction:column;position:fixed;inset:auto 0 0;max-height:82dvh;width:100%;
     padding:16px 16px max(16px,env(safe-area-inset-bottom));background:#fff;
-    z-index:15;border:none;border-radius:18px 18px 0 0;animation:manual-sheet 160ms ease-out;
+    z-index:15;border:none;border-radius:18px 18px 0 0;animation:manual-sheet 200ms cubic-bezier(.33,0,.1,1);
   }
   .manual-step-nav[data-panel-open=true] {height:82dvh;padding-top:10px}
   .manual-step-nav h2 {height:44px;flex:none}
@@ -570,9 +570,9 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
 }
 @keyframes manual-select {from{transform:scale(.9)}}
 @keyframes manual-saving {to{opacity:.35}}
-@keyframes manual-fade {from{opacity:.72;transform:translateY(3px)}}
-@keyframes manual-sheet {from{transform:translateY(18px);opacity:.85}}
-@keyframes manual-drawer {from{transform:translateX(18px);opacity:.85}}
+@keyframes manual-step-in {from{transform:translateY(3px)}}
+@keyframes manual-sheet {from{transform:translateY(6px)}}
+@keyframes manual-drawer {from{transform:translateX(6px)}}
 @media(forced-colors:active) {
   .manual-step-nav li button[aria-current=step],.cloud-list-button[aria-current=true] {border:2px solid Highlight;border-inline-start-width:5px}
   .manual-step-nav [aria-current=step] .manual-step-number,.manual-list-current,.manual-toolbar .cloud-save-state,.manual-print-state,.cloud-empty-guide li::before {border:1px solid currentColor}

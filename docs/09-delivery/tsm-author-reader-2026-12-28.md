@@ -48,6 +48,7 @@ Status: Accepted
 
 ## 参考にした公開実装
 
+- [Fluent UIの時間設定](https://github.com/microsoft/fluentui/blob/2a7b620d972da33efc97f8f19030cb7d6e41910b/packages/tokens/src/global/durations.ts)と[減速の曲線](https://github.com/microsoft/fluentui/blob/2a7b620d972da33efc97f8f19030cb7d6e41910b/packages/tokens/src/global/curves.ts)（[MIT](https://github.com/microsoft/fluentui/blob/2a7b620d972da33efc97f8f19030cb7d6e41910b/LICENSE)）を参考に、Webで手順の切替は150ms、共有設定や保存の表示は200msにした。本文の濃さは変えず、位置だけ3〜6px動かす。幅320pxの共有設定では動き始めにも「閉じる」の枠が見えるようにする。動きを減らす設定ではその場で表示する。
 - [PhotoSwipe の画像位置計算](https://github.com/dimsemenov/PhotoSwipe/blob/v5.4.4/src/js/slide/slide.js) と [タップ操作](https://github.com/dimsemenov/PhotoSwipe/blob/v5.4.4/src/js/gestures/tap-handler.js)（[MIT](https://github.com/dimsemenov/PhotoSwipe/blob/v5.4.4/LICENSE)）を参考に、加工済みの画像内で押した位置を比率で扱った。枠の移動、拡大、練習の判定は分けている。
 - [p-limit の並行実行制御](https://github.com/sindresorhus/p-limit/blob/v6.2.0/index.js)（[MIT](https://github.com/sindresorhus/p-limit/blob/v6.2.0/license)）を参考に、読み込みが終わるたびに次の処理を開始する。閲覧許可と表示の世代を照合し、選択先・再試行・先頭側を考慮して次の画像を決める。
 - [axe-core 4.10.3](https://github.com/dequelabs/axe-core/tree/v4.10.3) は隔離した手元の検査で使用。自動判定で保留になる背景色、画面外にある操作、読み上げ用の参照先は別に調べる。キーボード・強制配色・動きの軽減はブラウザー上でも操作する。

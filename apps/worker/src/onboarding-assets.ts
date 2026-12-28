@@ -46,7 +46,7 @@ body{background:#f2f6f7;color:#183039}main{border:1px solid #d7e2e5;border-top:4
   .save-summary-actions #save-cancel {min-width:76px;flex:1 0 76px;padding-inline:8px}
 }
 @media(prefers-reduced-motion:no-preference){
-  .save-summary:not([hidden]) {animation:save-in 180ms ease-out}
+  .save-summary:not([hidden]) {animation:save-in 200ms cubic-bezier(.33,0,.1,1)}
 }
 @media(forced-colors:active){.save-access,#save-destination-note {border:1px solid CanvasText}}
 [hidden]{display:none!important}
@@ -56,8 +56,8 @@ body{background:#f2f6f7;color:#183039}main{border:1px solid #d7e2e5;border-top:4
 #onboarding[data-completed] :is(.prep,.intro,.boundary,.flow,.status-label,.action-note){display:none}
 #onboarding[data-completed] .actions{padding-top:10px;gap:20px}
 #onboarding[data-completed] button{width:min(100%,340px)}
-@media(prefers-reduced-motion:no-preference){#onboarding[data-completed] .actions{animation:save-in .2s ease-out}}
-@keyframes save-in{from{opacity:.6;transform:translateY(4px)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:no-preference){#onboarding[data-completed] .actions{animation:save-in 200ms cubic-bezier(.33,0,.1,1)}}
+@keyframes save-in{from{transform:translateY(4px)}}
 `;
 
 export const ONBOARDING_JS = `(() => {

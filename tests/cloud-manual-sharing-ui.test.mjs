@@ -61,11 +61,36 @@ test("cloud manual sharing requires confirmation, keeps token in memory, and sto
         return box.top + 44 <= tools.top && document.documentElement.scrollWidth <= innerWidth;
       }), width + "pxで単一手順の本文にすぐ入力できる");
     }
-    await page.getByRole("button", { name: "共有", exact: true }).click();
+    await page.setViewportSize({width:320, height:568});
+    await page.emulateMedia({reducedMotion:"no-preference"});
     const drawer = page.locator(".manual-share-drawer");
+    await drawer.evaluate(panel => {
+      panel.addEventListener("animationstart", () => {
+        const entrance = panel.getAnimations().find(animation => animation.animationName === "manual-drawer");
+        if (!entrance) return;
+        const duration = entrance.effect.getTiming().duration;
+        const close = panel.querySelector(".share-titlebar button");
+        const frames = [0, .25, .5, .75, 1].map(fraction => {
+          entrance.currentTime = duration * fraction;
+          return {
+            opacity: Number(getComputedStyle(panel).opacity),
+            edge: innerWidth - close.getBoundingClientRect().right
+          };
+        });
+        globalThis.__shareMotion = { duration, frames };
+      }, { once:true });
+    });
+    await page.getByRole("button", { name: "共有", exact: true }).click();
     const notice = drawer.locator("#share-permissions");
     const confirm = drawer.getByRole("checkbox", { name: "共有する内容と有効期限を確認しました" });
     await confirm.waitFor();
+    await page.waitForFunction(() => globalThis.__shareMotion);
+    const motion = await page.evaluate(() => globalThis.__shareMotion);
+    assert.ok(motion.duration > 0 && motion.duration <= 250);
+    assert.ok(motion.frames.every(frame => frame.opacity === 1 && frame.edge >= 5),
+      "狭い画面で動き始めても本文の濃さを保ち、閉じるボタンとフォーカス枠が収まる");
+    await page.emulateMedia({reducedMotion:"reduce"});
+    assert.equal(await drawer.evaluate(panel => getComputedStyle(panel).animationName), "none");
     assert.equal(await notice.count(), 1, "発行前に相手の操作と共有停止の限界を案内する");
     assert.equal(await confirm.getAttribute("aria-describedby"), "share-permissions");
     assert.match(await notice.innerText(), /編集不可。PDF保存・印刷は可能です。/u);
