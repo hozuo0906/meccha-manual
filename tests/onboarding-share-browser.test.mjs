@@ -50,6 +50,10 @@ test("guest share claim returns to manual sharing settings without auto-issuing 
     }, { handoffId, operationId, claimIntentId, draftFingerprint });
     await page.goto(`${baseUrl}/onboarding/continue#handoff=${handoffId}&extensionId=${extensionId}&action=share`);
     await page.getByRole("button", { name: "保存先を準備する" }).click();
+    await page.locator("#save-summary").waitFor();
+    assert.match(await page.locator("#save-access").innerText(), /メンバーも、保存した原稿を閲覧できます/u);
+    assert.match(await page.locator("#save-link-note").innerText(), /リンクは保存後に「共有設定」で作成します/u);
+    assert.equal(claimIntentCalls + claimCalls + sharePosts, 0);
     await page.getByRole("button", { name: "この内容で保存する" }).click();
     await page.getByRole("button", { name: "共有設定を開く" }).waitFor({ timeout: 3_000 });
     assert.equal(bootstrapCalls, 1);
@@ -477,6 +481,8 @@ test("PDF returns once to the confirmed cloud revision and fails closed on missi
     await begin.click();
     await confirm.waitFor();
     assert.match(await page.locator("#save-purpose").innerText(), /PDFに保存/u);
+    assert.match(await page.locator("#save-access").innerText(), /メンバーも、保存した原稿を閲覧できます/u);
+    assert.match(await page.locator("#save-link-note").innerText(), /保存だけでは共有リンクは作成されません/u);
     assert.equal(requests.some(([, path]) => path.startsWith("/api/onboarding/claim")), false, "no transfer before explicit confirmation");
     assert.equal(await page.evaluate(() => JSON.stringify(sessionStorage).includes("SYNTHETIC_PRIVATE_BOOKING")), false);
     await confirm.click();

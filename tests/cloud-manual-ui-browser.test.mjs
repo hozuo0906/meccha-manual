@@ -223,6 +223,11 @@ test("cloud manual editor keeps local edits until one batch save and reloads ret
       response.end(JSON.stringify({ manual: { id: manualId, title: currentTitle }, draft: { title: currentTitle, description: currentDescription, updatedAt }, steps: currentSteps, permissions: { canEdit: true } }));
       return;
     }
+    if (url.pathname === `/api/workspaces/${workspaceId}/manuals/${manualId}/share-links` && request.method === "GET") {
+      response.setHeader("content-type", "application/json; charset=utf-8");
+      response.end(JSON.stringify({ share: { shareLinkId: "share-in-use", expiresAt: new Date(Date.now() + 86400000).toISOString(), revokedAt: null } }));
+      return;
+    }
     if (url.pathname === `/api/workspaces/${workspaceId}/manuals/${manualId}/draft` && request.method === "PATCH") {
       let body = "";
       for await (const chunk of request) body += chunk;
@@ -254,8 +259,18 @@ test("cloud manual editor keeps local edits until one batch save and reloads ret
     await page.goto(`${baseUrl}/manuals`);
     assert.equal(await page.locator(".cloud-brand-name").textContent(), "めっちゃマニュアル");
     assert.equal(await page.locator("#cloud-list").getAttribute("class"), "cloud-list");
+    assert.match(await page.locator(".library-scope").innerText(), /個人ワークスペースの原稿\s*保存先のメンバーも閲覧できます。\s*参加先の手順書はこの一覧に表示されません/u);
     await page.getByRole("button", { name: "業務手順" }).click();
     await page.getByLabel("タイトル", { exact: true }).waitFor();
+    const saveButton = page.getByRole("button", { name: "変更を保存", exact: true });
+    assert.equal(await saveButton.getAttribute("aria-describedby"), "manual-save-audience");
+    const audience = page.locator("#manual-save-audience");
+    assert.equal(await audience.isVisible(), true);
+    assert.match(await audience.textContent(), /原稿保存先のメンバーも閲覧できます。保存しても配布済みのリンクの内容は変わりません/u);
+    assert.equal(await audience.locator("span").first().evaluate(element => {
+      const rect = element.getBoundingClientRect();
+      return rect.left >= 0 && rect.top >= 0 && rect.bottom <= innerHeight && rect.right <= innerWidth;
+    }), true);
     await page.locator("img.cloud-step-image").waitFor();
     await page.waitForFunction(() => document.querySelector("img.cloud-step-image")?.naturalWidth >= 900);
     assert.ok(await page.locator(".cloud-step input, .cloud-step textarea").first().evaluate((field) => field.getBoundingClientRect().height >= 44));
@@ -305,6 +320,16 @@ test("cloud manual editor keeps local edits until one batch save and reloads ret
     assert.equal(await page.getByLabel("タイトル", { exact: true }).inputValue(), "保存中に変更したタイトル");
     assert.deepEqual(await page.getByLabel("タイトル", { exact: true }).evaluate((input) => ({ active: document.activeElement === input, selected: [input.selectionStart, input.selectionEnd] })), { active: true, selected: [0, "保存中に変更したタイトル".length] });
     assert.match(await page.locator("#cloud-message").textContent(), /入力が変更されました/);
+    await page.getByRole("button", { name: "共有", exact: true }).click();
+    const sharePanel = page.locator(".manual-share-drawer");
+    assert.equal(await sharePanel.locator(".saved-source").textContent(), "保存済みの原稿保存前タイトル", "編集中も停止対象には最後に保存を確認した名前を使う");
+    let stopMessage;
+    page.once("dialog", async dialog => { stopMessage = dialog.message(); await dialog.dismiss(); });
+    await sharePanel.getByRole("button", { name: "共有を停止" }).click();
+    assert.match(stopMessage, /保存済みの原稿.*保存前タイトル/u);
+    assert.doesNotMatch(stopMessage, /業務手順|保存中に変更したタイトル/u);
+    await sharePanel.getByRole("button", { name: "閉じる" }).click();
+    assert.equal(await titleField.inputValue(), "保存中に変更したタイトル");
 
     await page.getByRole("button", { name: "変更を保存" }).click();
     await page.getByText("手順書を表示しています。").waitFor();

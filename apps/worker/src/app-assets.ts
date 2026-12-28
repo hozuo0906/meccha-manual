@@ -1,4 +1,4 @@
-export const APP_ASSET_VERSION = "sha256-f0c6a31129227c35";
+export const APP_ASSET_VERSION = "sha256-90e42fe4fe887f61";
 
 export const APP_HTML = `<!doctype html>
 <html lang="ja">
@@ -73,10 +73,31 @@ export const APP_CSS = `
   --shadow: 0 18px 48px rgba(16, 24, 40, 0.12);
   font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
+.nav-item .nav-scope {
+  margin-inline-start:auto;
+  font-size:12px;
+  line-height:1.5;
+  color:inherit;
+}
+@media(max-width:900px) {
+  .sidebar .nav-item:has(.nav-scope) {flex-wrap:wrap;gap:0 6px;padding-block:4px}
+  .nav-item .nav-scope {margin-inline-start:0}
+}
 
 * {
   box-sizing: border-box;
 }
+.member-handoff {
+  margin:12px 20px 18px;
+  padding:12px 16px;
+  border-inline-start:3px solid #14796f;
+  background:#f0f8f6;
+  color:#234644;
+  font-size:14px;
+  line-height:1.75;
+}
+.member-handoff strong {display:block;color:#0d4e48}
+.member-handoff p {margin:4px 0 0;text-wrap:pretty}
 
 body {
   margin: 0;
@@ -734,6 +755,44 @@ a.nav-item:hover {
   color: var(--text);
 }
 
+.members-section {min-width:0}
+.members-section .table-scroll {container: member-list / inline-size}
+.members-section .table :is(th,td):is(:nth-child(2),:nth-child(3)) {width:1%;white-space:nowrap}
+.members-section .workspace-name {overflow-wrap:anywhere}
+.members-section .table td:first-child {width:21%;min-width:136px}
+.members-section .table .badge {white-space:nowrap}
+.member-actions :is(select,button) {white-space:nowrap}
+.member-add-form .primary-button {white-space:nowrap}
+.member-handoff p {overflow-wrap:anywhere}
+@container member-list (max-width:860px) {
+  .members-section .table,.members-section .table tbody {display:block}
+  .members-section .table thead {
+    position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap;
+  }
+  .members-section .table tbody tr {
+    display:grid;grid-template-columns:minmax(0,1fr) max-content max-content;align-items:center;
+    gap:10px 12px;padding:16px 20px;border-top:1px solid var(--border);
+  }
+  .members-section .table tbody tr td:nth-child(n) {
+    display:block;width:auto;min-width:0;padding:0;border:0;
+  }
+  .members-section .table tbody tr td:first-child {display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px}
+  .members-section .table td:first-child .workspace-name {font-size:16px;min-width:0}
+  .members-section .table td:last-child {grid-column:1/-1}
+  .member-actions .inline-select {font-size:16px}
+}
+@container member-list (max-width:505px) {
+  .members-section .table tbody tr {grid-template-columns:max-content minmax(0,1fr);gap:8px;padding:16px}
+  .members-section .table tbody tr td:first-child {display:flex;grid-column:1/-1}
+  .member-actions {display:grid;grid-template-columns:minmax(0,1fr) minmax(126px,1.1fr);gap:8px}
+  .member-actions .inline-select,.member-actions .compact-button {min-width:0;width:100%;padding-inline:6px}
+  .member-actions>span {grid-column:1/-1}
+}
+@container member-list (max-width:268px) {
+  .member-actions {grid-template-columns:minmax(0,1fr)}
+  .member-actions :is(.compact-button,.inline-select) {white-space:normal}
+}
+
 .member-add-form {
   display: grid;
   gap: 8px;
@@ -1093,10 +1152,11 @@ a.nav-item:hover {
     align-items: stretch;
   }
 
-  .topbar > button,
-  .member-header-actions > button {
-    width: 100%;
-  }
+  .topbar > button {width:100%}
+  .members-section .section-header {flex-wrap:wrap;align-items:center}
+  .members-section .section-header > div:first-child {min-width:0;overflow-wrap:anywhere}
+  .member-header-actions {flex:1 0 auto;justify-content:space-between}
+  .member-header-actions > button {white-space:nowrap}
 
   .table th,
   .table td {
@@ -1250,6 +1310,10 @@ const authenticationVersionKey = "meccha-manual-authentication-version";
 const workspaceIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function replaceCurrentSession(nextSession) {
+  if (workspaceMembersState && (memberMigrationInProgress(nextSession) || currentSession?.authMode !== nextSession?.authMode)) {
+    workspaceMembersState = null;
+    workspaceMemberRequestSequence += 1;
+  }
   if (currentSession?.user?.id && currentSession.user.id !== nextSession?.user?.id) {
     currentWorkspaceSelection = null;
     uncertainWorkspaceCreation = null;
@@ -1527,6 +1591,11 @@ const workspaceRoleLabels = {
   editor: "編集者",
   viewer: "閲覧者"
 };
+
+const memberJoinRoles = ["viewer", "editor", "admin"];
+function memberAddLabel(role) {
+  return memberJoinRoles.includes(role) ? workspaceRoleLabels[role] + "として追加" : "メンバーを追加";
+}
 
 const workspaceMemberStatusLabels = {
   active: "利用中",
@@ -2090,6 +2159,7 @@ function prepareWorkspaceMembersState(session, currentWorkspace) {
     currentUserRole: null,
     members: [],
     message: "",
+    addDraftRole: "",
     addDraftJoinCode: "",
     addJoinCodeError: ""
   };
@@ -2167,10 +2237,11 @@ function renderWorkspaceJoinCodeIssuer() {
 function workspaceMemberRows(state) {
   const canManage = state.currentUserRole === "owner" || state.currentUserRole === "admin";
   const saving = state.status === "saving";
+  const handoff = canManage && usesD1ManualSurface() && !manualMigrationInProgress() ? ' aria-describedby="member-handoff-note"' : '';
   return state.members.map((member) => {
     const stopControl = member.userId === currentSession?.user?.id
       ? '<span class="muted">自分自身の利用停止はできません</span>'
-      : '<button id="member-stop-' + escapeHtml(member.userId) + '" class="danger-button compact-button" type="button"' + (saving ? ' disabled' : '') + '><span class="visually-hidden">' + escapeHtml(member.displayName) + 'さんの</span>利用を停止</button>';
+      : '<button id="member-stop-' + escapeHtml(member.userId) + '" class="danger-button compact-button" type="button"' + handoff + (saving ? ' disabled' : '') + '><span class="visually-hidden">' + escapeHtml(member.displayName) + 'さんの</span>利用を停止</button>';
     const roleControl = canManage && member.role !== "owner" && member.status === "active"
       ? '<div class="member-actions">' +
           '<label class="visually-hidden" for="member-role-' + escapeHtml(member.userId) + '">' + escapeHtml(member.displayName) + 'さんの権限</label>' +
@@ -2179,18 +2250,18 @@ function workspaceMemberRows(state) {
               '<option value="' + role + '"' + (member.role === role ? ' selected' : '') + '>' + escapeHtml(workspaceRoleLabels[role]) + '</option>'
             ).join('') +
           '</select>' +
-          '<button id="member-save-' + escapeHtml(member.userId) + '" class="secondary-button compact-button" type="button"' + (saving ? ' disabled' : '') + '><span class="visually-hidden">' + escapeHtml(member.displayName) + 'さんの</span>権限を保存</button>' +
+          '<button id="member-save-' + escapeHtml(member.userId) + '" class="secondary-button compact-button" type="button"' + handoff + (saving ? ' disabled' : '') + '><span class="visually-hidden">' + escapeHtml(member.displayName) + 'さんの</span>権限を保存</button>' +
           stopControl +
           (state.currentUserRole === "owner" && member.userId !== currentSession?.user?.id
-            ? '<button id="member-transfer-' + escapeHtml(member.userId) + '" class="secondary-button compact-button" type="button"' + (saving ? ' disabled' : '') + '><span class="visually-hidden">' + escapeHtml(member.displayName) + 'さんへ</span>管理責任者に移管</button>' : '') +
+            ? '<button id="member-transfer-' + escapeHtml(member.userId) + '" class="secondary-button compact-button" type="button"' + handoff + (saving ? ' disabled' : '') + '><span class="visually-hidden">' + escapeHtml(member.displayName) + 'さんへ</span>管理責任者に移管</button>' : '') +
         '</div>'
       : '<span class="muted">' + (member.role === "owner" ? (state.currentUserRole === "owner" ? '移管先のメンバー行から「管理責任者に移管」を選択してください' : '管理責任者本人が移管できます') : '変更できません') + '</span>';
-    return '<tr>' +
-      '<td><div class="workspace-name">' + escapeHtml(member.displayName) + '</div>' +
+    return '<tr role="row">' +
+      '<td role="cell"><div class="workspace-name">' + escapeHtml(member.displayName) + '</div>' +
         (member.userId === currentSession?.user?.id ? '<span class="muted">あなた</span>' : '') + '</td>' +
-      '<td><span class="badge">' + escapeHtml(workspaceRoleLabels[member.role] || "権限不明") + '</span></td>' +
-      '<td><span class="badge">' + escapeHtml(workspaceMemberStatusLabels[member.status] || "状態不明") + '</span></td>' +
-      '<td>' + roleControl + '</td>' +
+      '<td role="cell"><span class="badge">' + escapeHtml(workspaceRoleLabels[member.role] || "権限不明") + '</span></td>' +
+      '<td role="cell"><span class="badge">' + escapeHtml(workspaceMemberStatusLabels[member.status] || "状態不明") + '</span></td>' +
+      '<td role="cell">' + roleControl + '</td>' +
     '</tr>';
   }).join('');
 }
@@ -2235,22 +2306,33 @@ function renderWorkspaceMembers(currentWorkspace) {
   const addDraftJoinCode = escapeHtml(state.addDraftJoinCode || "");
   const addJoinCodeError = state.addJoinCodeError || "";
   const roleHelp = '<p id="member-role-help" class="muted permission-note">管理者：メンバー管理と設定ができます。編集者：手順書を作成・編集できます。閲覧者：手順書の閲覧だけができます。</p>';
+  const handoff = canManage && usesD1ManualSurface() && !manualMigrationInProgress()
+    ? '<div class="member-handoff"><strong>担当者を変更する前に</strong>' +
+      '<p id="member-handoff-note">手順書の「共有設定」で不要なリンクの「共有を停止」を押し、停止の完了を確認してください。権限を戻すと、停止していないリンクが再び使える場合があります。</p>' +
+      '<p>「自分の保存先」にない手順書は、リンクを発行した人か管理できる人に停止を依頼してください。</p>' +
+      (state.currentUserRole === "owner" ? '<p>移管後も、元の管理責任者は管理者として残ります。退任時は新しい管理責任者に利用停止を依頼してください。</p>' : '') +
+      '</div>'
+    : '';
   return '<section class="section members-section" aria-labelledby="members-heading"' + (saving ? ' aria-busy="true"' : '') + '>' +
     '<div class="section-header"><div><h2 id="members-heading" tabindex="-1">メンバー管理</h2><p class="muted">現在のワークスペース：' + escapeHtml(currentWorkspace.name) + '</p></div>' +
       '<div class="member-header-actions"><span class="badge">' + state.members.length + '件</span><button id="members-reload-button" class="secondary-button compact-button" type="button"' + (saving ? ' disabled' : '') + '>一覧を更新</button></div></div>' +
     memberMessageHtml(state) +
-    (canManage ? roleHelp : '') +
+    (canManage ? roleHelp + handoff : '') +
     (state.members.length
-      ? '<div class="table-scroll" role="region" tabindex="0" aria-label="ワークスペースメンバー一覧"><table class="table"><caption class="visually-hidden">ワークスペースメンバー一覧</caption><thead><tr><th scope="col">名前</th><th scope="col">権限</th><th scope="col">状態</th><th scope="col">操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+      ? '<div class="table-scroll" role="region" tabindex="0" aria-label="ワークスペースメンバー一覧"><table class="table" role="table"><caption class="visually-hidden">ワークスペースメンバー一覧</caption><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">名前</th><th role="columnheader" scope="col">権限</th><th role="columnheader" scope="col">状態</th><th role="columnheader" scope="col">操作</th></tr></thead><tbody role="rowgroup">' + rows + '</tbody></table></div>'
       : '<div class="empty">メンバーがいません。</div>') +
     (canManage
       ? '<form id="member-add-form" class="member-add-form" novalidate>' +
           '<h3>参加コードでメンバーを追加</h3>' +
           '<p class="muted">追加する本人が発行した10分間有効の参加コードを入力してください。コードは成功時に1回だけ使用されます。</p>' +
+          (usesD1ManualSurface() && !manualMigrationInProgress() ? '<p id="member-add-access" class="muted">閲覧者も、ここに保存した原稿を読めます。確定した版だけを渡す場合は、手順書の「共有設定」を使ってください。</p>' : '') +
           '<div class="member-add-grid">' +
             '<div class="field"><label for="member-join-code">参加コード</label><input id="member-join-code" name="memberJoinCode" type="text" autocomplete="off" spellcheck="false" data-max-normalized-length="47" required value="' + addDraftJoinCode + '"' + (addJoinCodeError ? ' aria-invalid="true" aria-describedby="member-join-code-error"' : '') + (saving ? ' disabled' : '') + '><span id="member-join-code-error" class="field-error" role="alert" aria-live="assertive" aria-atomic="true"' + (addJoinCodeError ? '' : ' hidden') + '>' + escapeHtml(addJoinCodeError) + '</span></div>' +
-            '<div class="field"><label for="member-role">権限</label><select id="member-role" name="memberRole" aria-describedby="member-role-help"' + (saving ? ' disabled' : '') + '><option value="editor">編集者</option><option value="viewer">閲覧者</option><option value="admin">管理者</option></select></div>' +
-            '<button class="primary-button" type="submit"' + (saving ? ' disabled' : '') + '>' + (saving ? '保存中' : 'メンバーを追加') + '</button>' +
+            '<div class="field"><label for="member-role">権限</label><select id="member-role" name="memberRole" required autocomplete="off" aria-describedby="member-role-help' + (usesD1ManualSurface() && !manualMigrationInProgress() ? ' member-add-access' : '') + '"' + (saving ? ' disabled' : '') + '>' +
+              '<option value="" disabled' + (!memberJoinRoles.includes(state.addDraftRole) ? ' selected' : '') + '>権限を選択</option>' +
+              memberJoinRoles.map(role => '<option value="' + role + '"' + (role === state.addDraftRole ? ' selected' : '') + '>' + workspaceRoleLabels[role] + '</option>').join('') +
+            '</select></div>' +
+            '<button id="member-add-submit" class="primary-button" type="submit"' + (saving ? ' disabled' : '') + '>' + (saving ? '保存中' : memberAddLabel(state.addDraftRole)) + '</button>' +
           '</div>' +
         '</form>'
       : '<p class="muted permission-note">現在の権限は「' + escapeHtml(workspaceRoleLabels[state.currentUserRole]) + '」です。メンバーの変更は管理責任者または管理者へ依頼してください。</p>') +
@@ -2262,16 +2344,21 @@ async function loadWorkspaceMembers(workspaceId, options = {}) {
   if (!userId || currentWorkspaceSelection?.workspaceId !== workspaceId) return;
   const requestGeneration = sessionGeneration;
   const requestSequence = ++workspaceMemberRequestSequence;
-  const previousMembers = workspaceMembersState?.workspaceId === workspaceId ? workspaceMembersState.members : [];
+  // Keep unsubmitted fields together only for the same account and workspace.
+  const sameScope = workspaceMembersState?.userId === userId && workspaceMembersState.workspaceId === workspaceId;
+  const fields = sameScope ? {
+    addDraftRole: workspaceMembersState.addDraftRole || "",
+    addDraftJoinCode: workspaceMembersState.addDraftJoinCode || "",
+    addJoinCodeError: workspaceMembersState.addJoinCodeError || ""
+  } : {};
   workspaceMembersState = {
     userId,
     workspaceId,
     status: "loading",
-    currentUserRole: workspaceMembersState?.currentUserRole || null,
-    members: previousMembers,
+    currentUserRole: sameScope ? workspaceMembersState.currentUserRole : null,
+    members: sameScope ? workspaceMembersState.members : [],
     message: "",
-    addDraftJoinCode: workspaceMembersState?.addDraftJoinCode || "",
-    addJoinCodeError: workspaceMembersState?.addJoinCodeError || ""
+    ...fields
   };
   if (!options.alreadyRendered) renderShell(currentSession, "", "notice", "members-loading-status");
   try {
@@ -2291,8 +2378,7 @@ async function loadWorkspaceMembers(workspaceId, options = {}) {
       members: payload.members,
       message: options.message || "",
       messageKind: options.messageKind || "notice",
-      addDraftJoinCode: workspaceMembersState?.addDraftJoinCode || "",
-      addJoinCodeError: workspaceMembersState?.addJoinCodeError || ""
+      ...(payload.currentUserRole === "owner" || payload.currentUserRole === "admin" ? fields : {})
     };
     if (
       pendingWorkspaceMemberMutation?.userId === userId &&
@@ -2302,7 +2388,8 @@ async function loadWorkspaceMembers(workspaceId, options = {}) {
     }
     renderShell(currentSession, "", "notice", options.focusId || null);
   } catch (error) {
-    if (requestGeneration !== sessionGeneration || requestSequence !== workspaceMemberRequestSequence) return;
+    if (requestGeneration !== sessionGeneration || requestSequence !== workspaceMemberRequestSequence ||
+        currentSession?.user?.id !== userId || currentWorkspaceSelection?.workspaceId !== workspaceId) return;
     if (isAccessReauthenticationError(error)) {
       replaceCurrentSession(null);
       renderAccessReauthentication();
@@ -2327,8 +2414,7 @@ async function loadWorkspaceMembers(workspaceId, options = {}) {
         ? "ワークスペースへの所属を確認できませんでした。一覧を更新してください。"
         : error.message,
       messageKind: "error",
-      addDraftJoinCode: workspaceMembersState?.addDraftJoinCode || "",
-      addJoinCodeError: workspaceMembersState?.addJoinCodeError || ""
+      ...(preserveKnownRole ? fields : {})
     };
     renderShell(currentSession, "", "notice", "members-message");
   }
@@ -2338,8 +2424,13 @@ async function addWorkspaceMember(event) {
   event.preventDefault();
   const form = event.currentTarget;
   const workspaceId = workspaceMembersState?.workspaceId;
+  if (form.isConnected === false || workspaceMembersState?.status !== "loaded" ||
+      currentSession?.user?.id !== workspaceMembersState.userId || currentWorkspaceSelection?.workspaceId !== workspaceId ||
+      !["owner", "admin"].includes(workspaceMembersState.currentUserRole)) return;
   const joinCodeField = form.elements.memberJoinCode;
   const roleField = form.elements.memberRole;
+  const role = memberJoinRoles.includes(roleField?.value) ? roleField.value : "";
+  workspaceMembersState.addDraftRole = role;
   const joinCode = String(joinCodeField?.value || "").trim();
   workspaceMembersState.addDraftJoinCode = String(joinCodeField?.value || "");
   if (!/^mmj_[A-Za-z0-9_-]{43}$/.test(joinCode)) {
@@ -2350,14 +2441,21 @@ async function addWorkspaceMember(event) {
     return;
   }
   workspaceMembersState.addJoinCodeError = "";
-  if (roleField.value === "admin" && !confirm("管理者はメンバーの追加・権限変更・利用停止を行えます。この権限で追加しますか？")) return;
+  if (!role) {
+    roleField?.setCustomValidity?.("追加するメンバーの権限を選んでください。");
+    roleField?.focus?.();
+    roleField?.reportValidity?.();
+    return;
+  }
+  if (role === "admin" && !confirm("管理者はメンバーの追加・権限変更・利用停止を行えます。この権限で追加しますか？")) return;
   // A join code is a bearer secret. Remove it from the DOM/state before any
   // network result, including ambiguous or failed redemption.
   workspaceMembersState.addDraftJoinCode = "";
+  workspaceMembersState.addDraftRole = "";
   await changeWorkspaceMember(
     workspaceId,
     "/api/workspaces/" + encodeURIComponent(workspaceId) + "/members",
-    { method: "POST", body: JSON.stringify({ joinCode, role: roleField.value }) },
+    { method: "POST", body: JSON.stringify({ joinCode, role }) },
     "メンバーを追加しました。"
   );
 }
@@ -2599,6 +2697,9 @@ async function changeWorkspaceMember(workspaceId, path, requestOptions, successM
           status: "error",
           currentUserRole: null,
           members: [],
+          addDraftRole: "",
+          addDraftJoinCode: "",
+          addJoinCodeError: "",
           message: error.message,
           messageKind: "error"
         }
@@ -2753,7 +2854,7 @@ function manualSidebarHtml(session, activeScreen) {
   const manualNavigation = manualMigrationInProgress(session)
     ? '<span class="nav-item" aria-disabled="true"><span>手順書</span><span class="nav-status">移行中</span></span>'
     : usesD1ManualSurface(session)
-      ? '<a id="manual-nav-link" class="nav-item' + (activeScreen !== "workspace" ? ' active' : '') + '" href="/manuals"' + (activeScreen !== "workspace" ? ' aria-current="page"' : '') + '>手順書</a>'
+      ? '<a id="manual-nav-link" class="nav-item' + (activeScreen !== "workspace" ? ' active' : '') + '" href="/manuals"' + (activeScreen !== "workspace" ? ' aria-current="page"' : '') + '>手順書<span class="nav-scope">自分の保存先</span></a>'
       : '<button id="manual-nav-button" class="nav-item nav-button' + (activeScreen !== "workspace" ? ' active' : '') + '" type="button"' + (activeScreen !== "workspace" ? ' aria-current="page"' : '') + '>手順書</button>';
   return '<aside class="sidebar" aria-label="アプリメニュー">' +
     '<div class="brand"><div class="logo-mark" aria-hidden="true"><span>め</span></div><span>めっちゃマニュアル</span></div>' +
@@ -3768,7 +3869,7 @@ function renderShell(session, notice = "", noticeKind = "notice", focusId = null
           (manualMigration
             ? '<span class="nav-item" aria-disabled="true"><span>手順書</span><span class="nav-status">移行中</span></span>'
             : usesD1ManualSurface(session)
-              ? '<a id="manual-nav-link" class="nav-item" href="/manuals">手順書</a>'
+              ? '<a id="manual-nav-link" class="nav-item" href="/manuals">手順書<span class="nav-scope">自分の保存先</span></a>'
               : '<button id="manual-nav-button" class="nav-item nav-button" type="button">手順書</button>') +
           recordingGuideButton(true) +
         '</nav>' +
@@ -3883,7 +3984,16 @@ function renderShell(session, notice = "", noticeKind = "notice", focusId = null
     if (currentWorkspace?.id) loadWorkspaceMembers(currentWorkspace.id, { focusId: "members-reload-button" });
   });
   document.getElementById("member-add-form")?.addEventListener("submit", addWorkspaceMember);
+  document.getElementById("member-role")?.addEventListener("change", (event) => {
+    const field = event.currentTarget;
+    if (field.isConnected === false || workspaceMembersState?.status !== "loaded") return;
+    field.setCustomValidity?.("");
+    workspaceMembersState.addDraftRole = memberJoinRoles.includes(field.value) ? field.value : "";
+    const submit = document.getElementById("member-add-submit");
+    if (submit) submit.textContent = memberAddLabel(workspaceMembersState.addDraftRole);
+  });
   document.getElementById("member-join-code")?.addEventListener("input", (event) => {
+    if (event.currentTarget.isConnected === false || workspaceMembersState?.status !== "loaded") return;
     clearWorkspaceMemberJoinCodeError(event.currentTarget);
     limitWorkspaceMemberJoinCodeLength(event.currentTarget);
   });
@@ -3894,8 +4004,12 @@ function renderShell(session, notice = "", noticeKind = "notice", focusId = null
     document.getElementById("member-transfer-" + member.userId)?.addEventListener("click", () => transferWorkspaceOwnershipFromUi(member.userId));
     document.getElementById("member-stop-" + member.userId)?.addEventListener("click", () => updateWorkspaceMemberFromUi(member.userId, true));
   }
-  if (effectiveNotice) document.getElementById("shell-message").focus();
-  else if (focusId) document.getElementById(focusId)?.focus();
+  // An unrelated migration notice stays visible without sending a person
+  // correcting the member form back to the top of the workspace.
+  const target = focusId && document.getElementById(focusId);
+  if (!notice && target && focusId.startsWith("member")) target.focus();
+  else if (effectiveNotice) document.getElementById("shell-message").focus();
+  else if (target) target.focus();
 }
 
 async function reloadWorkspaces(event) {
@@ -3999,6 +4113,7 @@ async function loadSession(options = {}) {
           members: [],
           message: "現在の権限を確認できませんでした。もう一度ログインするか、管理者に確認してください。",
           messageKind: "error",
+          addDraftRole: "",
           addDraftJoinCode: "",
           addJoinCodeError: ""
         };

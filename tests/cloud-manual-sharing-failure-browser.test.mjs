@@ -120,6 +120,9 @@ test("cloud sharing keeps explicit failures, dirty edits, and stale delayed resp
       assert.equal(postBodies.length, expectedPostCount);
       await page.locator("#cloud-message").filter({hasText:`拒否 ${status}`}).waitFor();
       assert.equal(postBodies.at(-1)?.body.confirmed, true);
+      assert.equal(await page.locator(".share-form[aria-busy=true]").count(), 0);
+      assert.equal(await page.locator(".share-form :is(input,button):enabled").count(), 4);
+      assert.equal(await page.locator("[data-share-passcode]").inputValue(), passcode);
       assert.equal(await page.locator("input.share-link-value").count(), 0);
       await captureSharingEvidence(page, `share-create-rejected-${status}`, { operation: "create-rejected", responseStatus: status, exposedLinkCount: await page.locator("input.share-link-value").count() });
     }

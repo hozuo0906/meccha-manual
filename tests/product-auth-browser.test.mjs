@@ -5,6 +5,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import worker from "../apps/worker/src/index.ts";
+import { D1WorkspaceRepository } from "../apps/worker/src/infra/d1/workspace-repository.ts";
 import { chromium } from "./support/test-browser.mjs";
 
 const STAGING_ORIGIN = "https://meccha-manual-staging.meccha-iiyatsu.com";
@@ -750,6 +751,85 @@ test("初回ログインのprovider設定失敗はpasswordへfallbackせずretry
   await runProductSessionBrowser({ initialVisit: true, passwordSupported: true, providerFailureRetry: true });
 });
 
+
+test("product session preserves the selected viewer after a bad code and shows each member clearly on a phone", { timeout: 45_000 }, async () => {
+  const fixture = await createFixture();
+  let context;
+  try {
+    const owner = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const learner = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const workspace = "00000000-0000-4000-8000-000000000201";
+    const token = await seedProductBrowserSession(fixture, { expired: false, applicationId: owner });
+    const now = new Date().toISOString();
+    fixture.database.prepare("INSERT INTO identities VALUES (?, 'https://accounts.google.com', 'browser-learner', 'active', ?, ?)").run(learner, now, now);
+    fixture.database.prepare("INSERT INTO profiles VALUES (?, '研修担当', 'ja-JP', 'Asia/Tokyo', ?, ?)").run(learner, now, now);
+    const { code } = await new D1WorkspaceRepository(fixture.env.DB).issueJoinCode(learner, now);
+    const postedRoles = [], errors = [];
+    context = await chromium.launchPersistentContext("", { channel: process.platform === "win32" ? "chrome" : "chromium", headless: true });
+    await context.addCookies([{ name: "__Host-mm_product", value: token, domain: new URL(STAGING_ORIGIN).hostname, path: "/", secure: true, httpOnly: true, sameSite: "Lax" }]);
+    const page = await context.newPage();
+    page.setDefaultTimeout(10_000);
+    page.on("pageerror", error => errors.push(error.name));
+    await page.route("**/*", async route => {
+      const request = route.request();
+      if (new URL(request.url()).origin !== STAGING_ORIGIN) return route.abort();
+      if (request.method() === "POST" && request.url().endsWith("/members")) postedRoles.push(request.postDataJSON().role);
+      const response = await worker.fetch(browserRequest(route), fixture.env, {});
+      await route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: Buffer.from(await response.arrayBuffer()) });
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(STAGING_ORIGIN + "/");
+    await page.locator("#members-reload-button").click();
+    const join = page.locator("#member-join-code"), role = page.locator("#member-role");
+    const add = page.locator("#member-add-submit");
+    await join.fill(code);
+    await add.click();
+    assert.equal(await page.locator("#member-role:focus").count(), 1);
+    assert.equal(await role.inputValue(), "");
+    await role.selectOption("viewer");
+    await join.fill("invalid");
+    await add.click();
+    await page.locator("#member-join-code-error").waitFor();
+    assert.equal(await page.locator("#member-join-code:focus").count(), 1);
+    assert.equal(await role.inputValue(), "viewer");
+    assert.equal(await add.innerText(), "閲覧者として追加");
+    assert.deepEqual(postedRoles, []);
+    await join.fill(code);
+    await add.click();
+    await page.locator("#members-message").filter({ hasText: "メンバーを追加しました" }).waitFor();
+    assert.deepEqual(postedRoles, ["viewer"]);
+    assert.equal(fixture.database.prepare("SELECT role FROM workspace_members WHERE workspace_id = ? AND application_id = ?").get(workspace, learner).role, "viewer");
+    assert.equal(await join.inputValue() === "", true);
+    assert.equal(await role.inputValue(), "");
+    assert.equal(await add.innerText(), "メンバーを追加");
+    const table = page.getByRole("table", { name: "ワークスペースメンバー一覧" });
+    assert.equal(await table.getByRole("columnheader").count(), 4);
+    const row = table.getByRole("row", { name: /研修担当/ });
+    assert.equal(await row.getByRole("combobox", { name: "研修担当さんの権限" }).inputValue(), "viewer");
+    assert.equal(await row.getByRole("button", { name: /研修担当さんの\s*利用を停止/ }).count(), 1, await row.ariaSnapshot());
+    for (const width of [320, 390, 568, 768, 1024, 1366]) {
+      await page.setViewportSize({ width, height: 768 });
+      assert.deepEqual(await table.evaluate(node => {
+        const fits = node.parentElement.scrollWidth <= node.parentElement.clientWidth + 1 && document.documentElement.scrollWidth <= innerWidth;
+        const readable = [...node.querySelectorAll("tbody .workspace-name, tbody .badge")].every(item => {
+          const range = document.createRange();
+          range.selectNodeContents(item);
+          const rects = Array.from(range.getClientRects());
+          return rects.length > 0 && rects.every(rect => Math.abs(rect.top - rects[0].top) < 3);
+        });
+        const usable = [...node.querySelectorAll("button, select")].every(control => {
+          const box = control.getBoundingClientRect();
+          return box.width >= 44 && box.height >= 44 && box.left >= 0 && box.right <= innerWidth;
+        });
+        return { fits, readable, usable };
+      }), { fits: true, readable: true, usable: true }, width + "px の一覧で氏名・権限・状態を横書きのまま読んで操作できる");
+    }
+    assert.deepEqual(errors, []);
+  } finally {
+    await context?.close();
+    fixture.restoreFetch();
+  }
+});
 
 test("product session owner transfer confirms, cancels, then atomically demotes actor and reloads UI", { timeout: 45_000 }, async () => {
   const fixture = await createFixture("google");

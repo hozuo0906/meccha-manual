@@ -636,10 +636,12 @@ test("manual library order, local step search and narrow panels retain unsaved w
     assert.equal(await page.locator(".manual-editor").count(),0);
     assert.deepEqual(downloads, []);
     await page.goto(origin + "/manuals/sample");
+    assert.equal(await page.locator(".library-scope, #manual-save-audience").count(), 0);
     await page.keyboard.press("Control+Shift+f");
     await search.fill("５");
     await search.press("Enter");
     assert.equal(await active(), "sample-step-5");
+    assert.equal(await button("保存について").getAttribute("aria-describedby"), null);
     await button("保存について").click();
     assert.match(await page.locator("#cloud-message").textContent(), /サンプルの編集内容は保存・引き継ぎされません/);
     await button("操作案内").click();

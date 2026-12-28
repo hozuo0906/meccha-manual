@@ -160,6 +160,108 @@ test("share viewer presents readable multi-image steps on desktop and mobile", {
     assert.equal(state.assetAttempts, 2);
   } finally { await context?.close(); server.closeAllConnections?.(); await new Promise((resolve) => server.close(resolve)); }
 });
+test("a short viewport starts at step one and prints only the ready edition with its heading", { timeout: 30_000 }, async () => {
+  const { baseUrl, server, state } = await startViewerServer({ multiImage: true });
+  let context;
+  try {
+    const launched = await launchPage(); context = launched.context; const page = launched.page;
+    await page.setViewportSize({ width: 568, height: 320 });
+    const name = "研修用 <確認> 「予約」を編集する";
+    await page.route("**/s/api/content", async route => {
+      const response = await route.fetch();
+      const data = await response.json();
+      await route.fulfill({ response, json: { ...data, title: name, description: "予約の更新前に内容を照合します。".repeat(8) } });
+    });
+    await page.route("**/s/api/assets/asset-2", route => route.fulfill({
+      contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="300"><rect width="1000" height="300" fill="teal"/></svg>'
+    }));
+    await page.goto(`${baseUrl}/s/#token=${SHARE_TOKEN}`);
+    const printed = page.locator(".reader-print-heading");
+    assert.equal(await printed.count(), 0);
+    await page.locator("#share-passcode").fill("correct-passcode");
+    await page.locator("#share-submit").click();
+    await page.locator("#share-content[data-print-ready=true]").waitFor();
+    const next = page.locator(".reader-next");
+    const first = page.locator("#share-step-1");
+    assert.equal(await printed.isVisible(), false);
+    assert.equal(await next.textContent(), "手順1へ");
+    await next.focus();
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.activeElement === document.querySelector("#share-step-1"));
+    assert.equal(await page.locator(".reader-current").innerText(), "1 / 3");
+    assert.equal(await next.textContent(), "次の手順");
+    assert.equal(await first.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      return rect.top >= document.querySelector(".reader-dock").getBoundingClientRect().bottom && rect.bottom < innerHeight;
+    }), true);
+    await page.keyboard.press("Enter");
+    assert.equal(await page.locator(".reader-current").innerText(), "1 / 3");
+    await next.click();
+    assert.equal(await page.locator(".reader-current").innerText(), "2 / 3");
+    await page.setViewportSize({ width: 1366, height: 900 });
+    await page.waitForFunction(() => {
+      const frame = document.querySelector("#reader-step-2 .reader-image-frame");
+      return Math.abs(frame.clientWidth / frame.clientHeight - 10 / 3) < 0.03;
+    });
+    await page.emulateMedia({ media: "print" });
+    assert.equal(await printed.isVisible(), true);
+    assert.equal(await printed.getAttribute("data-heading"), name);
+    assert.deepEqual(await printed.evaluate(el => {
+      const style = getComputedStyle(el), sheet = getComputedStyle(el.parentElement);
+      return [style.position, style.top, sheet.boxDecorationBreak, parseFloat(sheet.paddingTop) > el.offsetHeight];
+    }), ["fixed", "0px", "clone", true], "reserve space on every printed page, including the last");
+    assert.equal(await next.isVisible(), false);
+    assert.equal(state.contentGrants.length, 1);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  } finally { await context?.close(); server.closeAllConnections?.(); await new Promise(resolve => server.close(resolve)); }
+});
+
+test("a short screen can reach each loaded picture without advancing or starting practice", { timeout: 30_000 }, async () => {
+  const { baseUrl, server, state } = await startViewerServer({ multiImage: true });
+  let context;
+  try {
+    const launched = await launchPage({ hasTouch: true }); context = launched.context; const page = launched.page;
+    await page.route("**/s/api/content", async route => {
+      const response = await route.fetch();
+      const data = await response.json();
+      for (const step of data.steps) step.instruction = "表示された予約の内容を確認します。".repeat(20);
+      await route.fulfill({ response, json: data });
+    });
+    await page.setViewportSize({ width: 320, height: 568 });
+    await openReader(page, baseUrl);
+    await page.locator("#share-content[data-print-ready=true]").waitFor();
+    const jump = page.locator(".reader-picture-jump");
+    const current = page.locator(".reader-current");
+    for (const [number, selector, width, height] of [[1, ".reader-spot", 320, 568], [2, ".reader-image-zoom", 568, 320]]) {
+      await page.setViewportSize({ width, height });
+      await chooseStep(page, number);
+      const target = page.locator("#reader-step-" + number + " " + selector);
+      await jump.waitFor();
+      assert.equal(await jump.innerText(), "手順" + number + "の画像へ");
+      assert.ok(await jump.evaluate(el => {
+        const r = el.getBoundingClientRect(), menu = document.querySelector(".reader-toc summary").getBoundingClientRect();
+        return r.left >= menu.right && r.width >= 44 && r.height >= 44 && r.right <= innerWidth &&
+          el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+      }));
+      assert.ok(await target.evaluate(el => el.getBoundingClientRect().top >= innerHeight));
+      if (number === 1) await jump.press("Enter");
+      else await jump.tap();
+      await jump.waitFor({ state: "hidden" });
+      assert.ok(await target.evaluate(el => {
+        const r = el.getBoundingClientRect(), toolbar = document.querySelector(".reader-dock");
+        return document.activeElement === el && r.bottom <= innerHeight && r.top >= toolbar.getBoundingClientRect().bottom;
+      }), "画像の操作にフォーカスし、固定メニューと重ならない");
+      assert.equal(await current.innerText(), number + " / 3");
+      assert.equal(await page.locator("dialog[open]").count(), 0);
+    }
+    await page.locator(".reader-next").click();
+    assert.equal(await current.innerText(), "3 / 3");
+    assert.equal(await jump.isVisible(), false);
+    assert.equal(state.assetAttempts, 2);
+    assert.equal(state.contentGrants.length, 1);
+  } finally { await context?.close(); server.closeAllConnections?.(); await new Promise(resolve => server.close(resolve)); }
+});
+
 test("shared highlights magnify only the painted output, follow the selected frame, and disappear on suspension", { timeout: 30_000 }, async () => {
   const marks = [
     { id: "right", type: "rectangle", x: .885, y: .79, width: .10, height: .12, color: "#bb2255", strokeWidth: 4 },
@@ -783,6 +885,49 @@ test("overlapping practice frames ignore a double tap but accept a separate poin
   } finally { await context?.close(); server.closeAllConnections?.(); await new Promise(resolve => server.close(resolve)); }
 });
 
+test("practice keeps a focused mark inside the scroll area after a height change without skipping the explanation", { timeout: 30_000 }, async () => {
+  const marks = [.1, .82].map((y, i) => ({
+    id: "check-" + i, type: "rectangle", x: .2, y, width: .12, height: .09, color: "#a14eba", strokeWidth: 4
+  }));
+  const { baseUrl, server } = await startViewerServer({ multiImage: true, marks });
+  let context;
+  try {
+    const launched = await launchPage(); context = launched.context; const page = launched.page;
+    await page.route("**/s/api/content", async route => {
+      const response = await route.fetch(), data = await response.json();
+      data.steps[0].instruction = "更新の通知と予約名の横の「確定」を順に確認します。".repeat(6);
+      await route.fulfill({ response, json: data });
+    });
+    const resize = async (width, height) => {
+      await page.setViewportSize({ width, height });
+      await page.evaluate(async () => {
+        for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
+      });
+    };
+    await resize(320, 800);
+    await openReader(page, baseUrl);
+    await page.locator(".reader-practice:enabled").click();
+    await resize(320, 480);
+    assert.equal(await page.locator(".practice-body").evaluate(el => el.scrollTop), 0);
+    assert.equal(await page.locator(".practice-caption:focus").count(), 1);
+    await resize(320, 800);
+    const target = page.locator(".reader-target");
+    await target.press("Enter");
+    for (const [w, h] of [[320, 480], [844, 390], [320, 568]]) {
+      await resize(w, h);
+      assert.match(await target.getAttribute("aria-label"), /2\s*\/\s*2/);
+      assert.equal(await page.locator(".practice-progress").evaluate(el => el.value), 1);
+      assert.ok(await target.evaluate(el => {
+        const bounds = el.closest(".practice-body").getBoundingClientRect(), rect = el.getBoundingClientRect();
+        return document.activeElement === el && rect.top >= bounds.top && rect.bottom <= bounds.bottom &&
+          el.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+      }), "次の枠が固定された操作欄に隠れない " + w + "×" + h);
+    }
+    await page.keyboard.press("Enter");
+    assert.equal(await page.locator(".practice-progress").evaluate(el => el.value), 2);
+  } finally { await context?.close(); server.closeAllConnections?.(); await new Promise(resolve => server.close(resolve)); }
+});
+
 test("practice keeps the current frame, keyboard focus and zoom position separate from reading", { timeout: 35_000 }, async () => {
   const marks = [
     { type: "rectangle", id: "top", x: .05, y: .12, width: .13, height: .1, color: "#a14eba", strokeWidth: 4 },
@@ -894,10 +1039,14 @@ test("share viewer renders a snapshot, passes grant headers to image fetch, and 
     context = launched.context;
     const page = launched.page;
     await page.goto(`${baseUrl}/s/#token=${SHARE_TOKEN}`);
+    assert.equal(await page.locator(".reader-edition").count(), 0, "認証前に配布版を表示しない");
     await page.locator("#share-passcode").fill("correct-passcode");
     await page.locator("#share-submit").click();
     await page.locator("#share-content").waitFor({ state: "visible" });
     await page.waitForFunction(() => document.querySelector("#share-content img")?.naturalWidth === 1);
+    const edition = page.locator(".reader-document-header h2 + .reader-edition");
+    assert.equal(await edition.locator("strong").innerText(), "配布版");
+    assert.match(await edition.innerText(), /リンク作成後の変更は反映されません/u);
 
     const finalUrl = new URL(page.url());
     assert.equal(finalUrl.pathname, "/s/");
@@ -992,6 +1141,7 @@ for (const [deny, status] of [["assets/asset-2", 401], ["logos/synthetic-logo", 
       await page.waitForFunction(() => document.querySelector("#share-content").hidden || document.querySelector(".share-image-error:not([hidden])"));
       assert.equal(await page.locator("#share-content").getAttribute("data-access-state"), "unavailable");
       assert.equal(await page.locator("#share-content > *, .reader-image-dialog, .reader-spots, .shared-practice").count(), 0);
+      assert.equal(await page.locator(".reader-edition").count(), 0);
       assert.equal(await page.evaluate(() => document.body.classList.contains("reader-zoom-open")), false);
       assert.match(await page.locator("#share-message").innerText(), /閲覧権限を確認できません/);
     } finally { delayed.resolve(); await context?.close(); server.closeAllConnections?.(); await new Promise(resolve => server.close(resolve)); }

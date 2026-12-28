@@ -190,6 +190,8 @@ button:disabled {opacity:.5;cursor:not-allowed}
 #share-auth button {margin-top:6px;font-size:16px;min-height:48px}
 #share-auth button:hover:enabled,.reader-next:hover:enabled {background:#054d49;color:white}
 .reader-layout {display:grid;grid-template-columns:clamp(220px,20vw,260px) minmax(0,1fr);gap:28px;align-items:start}
+.reader-outline {display:contents}
+.reader-picture-jump {display:none}
 .reader-toc {position:sticky;top:16px;max-height:calc(100dvh - 104px);overflow:auto;scroll-padding:8px;overscroll-behavior:contain}
 .reader-toc h2 {font-size:15px;margin:8px 8px 10px}
 .reader-toc summary {display:none}
@@ -218,6 +220,9 @@ button:disabled {opacity:.5;cursor:not-allowed}
 .reader-document-header {display:grid;grid-template-columns:minmax(0,1fr);gap:10px;align-items:start;margin:0 0 12px}
 .reader-document[data-at-heading] {overflow-anchor:none}
 .reader-document-header h2 {grid-column:1;font-size:clamp(24px,2.6vw,32px);line-height:1.45;margin:0;letter-spacing:-.025em}
+.reader-edition {grid-column:1/-1;display:flex;align-items:baseline;gap:8px;font-size:14px;line-height:1.6;color:var(--muted);margin:0;text-wrap:pretty}
+.reader-edition strong {flex:none;padding:2px 8px;border-radius:6px;background:#e2f4ed;color:#09544e;font-size:13px}
+@media print {.reader-edition {break-inside:avoid;font-size:10pt}}
 .reader-team-logo {grid-column:1/-1;justify-self:start;width:auto;height:auto;max-width:180px;max-height:64px;object-fit:contain;object-position:left}
 .reader-description {grid-column:1;white-space:pre-wrap;line-height:1.8;color:var(--muted);margin:0}
 .reader-navigation .reader-print {white-space:nowrap;color:var(--teal);min-width:44px}
@@ -264,6 +269,9 @@ button:disabled {opacity:.5;cursor:not-allowed}
 .share-step,.share-step h3,.share-step button {scroll-margin-top:calc(var(--sticky-top) + 86px)}
 .share-step+.share-step {border-top:1px solid var(--line)}
 .share-step h3 {display:flex;align-items:baseline;gap:12px;font-size:21px;line-height:1.6;margin:0}
+@media screen {
+  .reader-document-header h2,.share-step h3 span:last-child {text-wrap:balance;line-break:strict;word-break:auto-phrase;overflow-wrap:anywhere}
+}
 .share-step .reader-number {flex:none;width:32px;height:32px;font-size:15px;background:#eaf2f1;color:var(--teal);transition:background-color 140ms,color 140ms}
 .share-step>p {white-space:pre-wrap;margin:12px 0 0;line-height:1.9}
 .share-step>p:empty {display:none}
@@ -282,7 +290,7 @@ button:disabled {opacity:.5;cursor:not-allowed}
 @media(prefers-reduced-motion:no-preference) {
   .reader-back-to-reading,.reader-preparation[data-error]:not([hidden]) {animation:reader-reveal 150ms ease-out}
 }
-.reader-image-frame {aspect-ratio:16/9;max-height:600px;display:flex;align-items:center;justify-content:center}
+.reader-image-frame {aspect-ratio:var(--image-ratio,16/9);max-height:600px;display:flex;align-items:center;justify-content:center}
 .reader-image-frame img {display:block;width:100%;height:100%;max-height:600px;object-fit:contain;cursor:zoom-in}
 .share-step-image-card {display:flex;align-items:center;flex-wrap:wrap}
 .reader-image-state,.reader-image-frame {width:100%}
@@ -356,8 +364,18 @@ button:disabled {opacity:.5;cursor:not-allowed}
   .share-shell {padding:16px 12px 36px}
   .share-brand {margin-bottom:14px}
   .reader-layout {display:block}
-  .reader-toc {top:0;z-index:5;max-height:none;background:white;border-radius:10px;overflow:visible;margin:0 0 12px}
+  .reader-outline {display:flex;align-items:center;position:sticky;top:0;z-index:5;background:white;border-radius:10px;margin:0 0 12px}
+  .reader-toc {flex:1;position:static;max-height:none;overflow:visible}
   .reader-toc summary {display:list-item;padding:0 14px;line-height:48px;font-size:14px;font-weight:650;color:var(--teal)}
+  .reader-picture-jump {
+    display:flex;align-items:center;gap:8px;margin-right:4px;min-height:44px;padding:6px 10px;
+    font-size:14px;color:var(--teal);border-color:transparent;background:var(--mint)
+  }
+  .reader-picture-jump::after {content:"";width:6px;height:6px;margin:0 2px 3px 0;border:solid;border-width:0 2px 2px 0;transform:rotate(45deg)}
+  .reader-picture-jump:focus-visible {outline-offset:-3px}
+  @media(prefers-reduced-motion:no-preference) {
+    .reader-picture-jump:not([hidden]) {animation:reader-reveal 150ms ease-out}
+  }
   .reader-toc h2,.reader-toc .reader-progress,.reader-toc-help {display:none}
   .reader-toc ol {
     position:absolute;top:100%;left:0;right:0;background:white;padding:8px;max-height:54dvh;
@@ -405,6 +423,25 @@ button:disabled {opacity:.5;cursor:not-allowed}
   .reader-spots button,.reader-image-zoom {font-size:13px;padding:6px}
   .reader-image-zoom {margin-right:2px}
 }
+@media screen and (max-height:450px) and (min-width:480px) {
+  .share-shell:has(#share-content:not([hidden])) {padding-block-start:6px}
+  .share-shell:has(#share-content:not([hidden])) .share-brand {
+    position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);margin:0;
+  }
+  .reader-outline {margin-bottom:4px}
+  .reader-document {padding:8px 12px 16px}
+  .reader-document-header {gap:4px;margin-bottom:4px}
+  .reader-document-header h2 {font-size:20px}
+  .reader-description {grid-column:1/-1;font-size:14px;line-height:1.5}
+  .reader-navigation {padding:4px 0 8px}
+  .share-step {padding-top:12px}
+  .share-step h3 {font-size:17px}
+  .share-step>p {margin-top:6px;line-height:1.6}
+}
+/* Retain the meaning of the first action when other next buttons use icons. */
+@container reader-tools (max-width:464px) {
+  .reader-navigation .reader-next[data-start]::before {transform:rotate(135deg);margin-bottom:4px}
+}
 @media(max-width:365px) {
   .reader-zoom-toolbar {gap:4px}
   .reader-zoom-toolbar button {padding-inline:6px}
@@ -414,15 +451,29 @@ button:disabled {opacity:.5;cursor:not-allowed}
   *,*::before,*::after {transition:none!important;animation:none!important;scroll-behavior:auto!important}
 }
 @media(prefers-reduced-motion:reduce) { .reader-meter::-webkit-progress-value {transition:none} }
+.reader-print-heading {display:none}
+@page shared-manual {
+  margin:14mm;
+  @bottom-right {content:counter(page) " / " counter(pages);color:#385656;font-size:9pt}
+}
 @media print {
+  body:has(#share-content[data-print-ready=true]:not([hidden])) {page:shared-manual}
+  #share-content[data-print-ready=true] .reader-print-heading {
+    display:block;position:fixed;top:0;left:0;right:0;border-bottom:1.5pt solid var(--reader-accent,#08645f);
+    color:#284d4c;font-size:10pt;line-height:1.6;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;
+  }
+  .reader-print-heading::before {content:"配布版   /   " attr(data-heading)}
   :root,body {background:white}
   .reader-back-to-reading {display:none!important}
-  .share-brand,#share-message,#share-auth,.reader-toc,.reader-print,.reader-print-note,.reader-find-image,.reader-navigation,.reader-image-zoom,.reader-spots,.reader-image-dialog,.reader-access-retry,.share-image-empty {display:none!important}
+  .share-brand,#share-message,#share-auth,.reader-outline,.reader-toc,.reader-print,.reader-print-note,.reader-find-image,.reader-navigation,.reader-image-zoom,.reader-spots,.reader-image-dialog,.reader-access-retry,.share-image-empty {display:none!important}
   .share-shell,.reader-document {margin:0;padding:0;max-width:none;background:white}
-  .reader-document {border:0;border-top:4px solid var(--reader-accent,#08645f);border-radius:0;padding-top:12px;print-color-adjust:exact}
+  /* Reserve a line on every page. A negative fixed offset can move the
+     heading to the preceding sheet and omit it from the last one. */
+  .reader-document {border:0;border-radius:0;padding-top:9mm;box-decoration-break:clone;print-color-adjust:exact}
   .reader-layout,.reader-document-header {display:block}
   .reader-document-header h2 {font-size:22pt}
-  .share-step {break-inside:avoid;page-break-inside:avoid;padding:12pt 0}
+  .share-step {break-inside:avoid;page-break-inside:avoid;padding:13pt 0}
+  .share-step>p {font-size:11.5pt;line-height:1.65;margin:6pt 0 0}
   .share-step h3 {break-after:avoid;font-size:15pt}
   .share-step .reader-number {background:#eaf2f1!important;color:#16433f!important}
   .share-step-image-card {break-inside:avoid;margin-top:10pt;border:none}
@@ -655,7 +706,17 @@ const SHARE_JS = `(() => {
     navigation.append(meter);
     const documentHeader = document.createElement('header'); documentHeader.className = 'reader-document-header';
     const dock = document.createElement('div'); dock.className = 'reader-dock'; dock.append(navigation);
-    const title = document.createElement('h2'); title.textContent = data.title || '手順書'; documentHeader.append(title); documentBody.append(documentHeader, dock); layout.append(toc, documentBody); content.append(layout);
+    const outline = document.createElement('div'); outline.className = 'reader-outline';
+    const pictureJump = button('', 'reader-picture-jump'); pictureJump.hidden = true;
+    outline.append(toc, pictureJump);
+    const title = document.createElement('h2'); title.textContent = data.title || '手順書'; documentHeader.append(title); documentBody.append(documentHeader, dock); layout.append(outline, documentBody); content.append(layout);
+    const edition = document.createElement('p'); edition.className = 'reader-edition';
+    const badge = document.createElement('strong'); badge.textContent = '配布版';
+    edition.append(badge, 'リンク作成後の変更は反映されません。');
+    documentHeader.append(edition);
+    const printHeading = document.createElement('div'); printHeading.className = 'reader-print-heading';
+    printHeading.setAttribute('aria-hidden', 'true'); printHeading.dataset.heading = title.textContent;
+    documentBody.prepend(printHeading);
     if (data.branding?.logoId) {
       imagePending++; const logo = document.createElement('img'); logo.className = 'reader-team-logo'; logo.alt = 'チームのロゴ'; logo.hidden = true; documentHeader.prepend(logo);
       fetch('/s/api/logos/' + encodeURIComponent(data.branding.logoId), { headers: { 'X-Share-Grant': grant }, credentials: 'same-origin', cache: 'no-store', signal: imageController.signal }).then(async response => {
@@ -780,6 +841,37 @@ const SHARE_JS = `(() => {
       if (old && old !== link) old.tabIndex = -1;
       if (link) link.tabIndex = 0;
     };
+    let targetY = null;
+    // A title or introduction can fill a small screen. Let readers reach the
+    // first heading from the dock before offering to advance past it.
+    const needsFirstStep = () => {
+      if (currentIndex !== 0 || targetY !== null || !items.length) return false;
+      const heading = items[0].querySelector('h3').getBoundingClientRect();
+      return heading.top + Math.min(heading.height, 48) > innerHeight - 12;
+    };
+    // A short screen may show the entire instruction and none of its image.
+    // Offer only an already loaded control, independent of the retry shortcut.
+    const pictureControl = () => items[currentIndex]?.querySelector('.reader-spot, .reader-image-zoom:enabled');
+    const updatePictureJump = () => {
+      const control = innerWidth <= 760 && !needsFirstStep() && pictureControl();
+      const below = control && control.getBoundingClientRect().top + 44 > innerHeight;
+      if (!below && document.activeElement !== pictureJump) {
+        if (!pictureJump.hidden) pictureJump.hidden = true;
+        return;
+      }
+      const label = '手順' + (currentIndex + 1) + 'の画像へ';
+      if (pictureJump.textContent !== label) pictureJump.textContent = label;
+      if (pictureJump.hidden) pictureJump.hidden = false;
+    };
+    const updateNext = () => {
+      const start = needsFirstStep();
+      if (start !== next.hasAttribute('data-start')) {
+        next.toggleAttribute('data-start', start);
+        next.textContent = start ? '手順1へ' : '次の手順';
+      }
+      next.disabled = !steps.length || (!start && currentIndex === steps.length - 1);
+      updatePictureJump();
+    };
     const select = index => {
       currentIndex = Math.max(0, Math.min(index, steps.length - 1));
       if (currentIndex === lastIndex) return;
@@ -788,7 +880,7 @@ const SHARE_JS = `(() => {
       returnToStep.setAttribute('aria-label', '手順 ' + current.textContent + '。この手順の先頭に戻る');
       progress.textContent = '全 ' + steps.length + ' 手順';
       meter.value = steps.length ? currentIndex + 1 : 0;
-      previous.disabled = !steps.length || currentIndex === 0; next.disabled = !steps.length || currentIndex === steps.length - 1;
+      previous.disabled = !steps.length || currentIndex === 0; updateNext();
       tocLinks[lastIndex]?.removeAttribute('aria-current');
       items[lastIndex]?.removeAttribute('data-current');
       tocLinks[currentIndex]?.setAttribute('aria-current', 'step');
@@ -832,7 +924,6 @@ const SHARE_JS = `(() => {
     });
     // A short last section can clamp several headings to the same scroll position.
     // Keep the step the reader explicitly chose until they scroll again.
-    let targetY = null;
     const revealControl = control => {
       const rect = control.getBoundingClientRect();
       const top = dock.getBoundingClientRect().bottom + 6;
@@ -848,7 +939,7 @@ const SHARE_JS = `(() => {
         documentBody.setAttribute('data-at-heading', '');
         const inset = dock.offsetHeight + (innerWidth <= 760 ? summary.offsetHeight : 0);
         window.scrollTo({top: Math.max(0, scrollY + heading.getBoundingClientRect().top - inset - 20), behavior: 'instant'});
-        targetY = scrollY;
+        targetY = scrollY; updateNext();
         if (focus) heading.focus({ preventScroll: true });
         else if (items[currentIndex].contains(document.activeElement) && document.activeElement.matches('button')) revealControl(document.activeElement);
       }
@@ -865,7 +956,7 @@ const SHARE_JS = `(() => {
     addEventListener('resize', () => {
       if (epoch !== renderEpoch || content.hidden) return;
       if ((width <= 760) !== (innerWidth <= 760)) {
-        const hadFocus = toc.contains(document.activeElement);
+        const hadFocus = toc.contains(document.activeElement) || document.activeElement === pictureJump;
         toc.open = innerWidth > 760;
         if (hadFocus) (toc.open ? tocLinks[currentIndex] : summary)?.focus({ preventScroll: true });
       }
@@ -873,11 +964,14 @@ const SHARE_JS = `(() => {
       width = innerWidth; short = innerHeight <= 500;
       if (reflow && (targetY !== null || currentIndex > 0)) alignHeading();
       else revealCurrentLink();
+      updateNext();
     }, { signal: imageController.signal });
     const dockSize = new ResizeObserver(() => {
-      if (epoch === renderEpoch && targetY !== null && Math.abs(scrollY - targetY) < 1 && !content.hidden) alignHeading();
+      if (epoch !== renderEpoch || content.hidden) return;
+      if (targetY !== null && Math.abs(scrollY - targetY) < 1) alignHeading();
+      else updateNext();
     });
-    dockSize.observe(dock);
+    dockSize.observe(dock); dockSize.observe(documentHeader);
     // Reserve each pending slot before enabling print or practice. Work is
     // local to this render and prioritized again whenever a slot is released.
     const queue = [];
@@ -920,11 +1014,23 @@ const SHARE_JS = `(() => {
       if (deadline <= Date.now()) { endAccess(true); return; }
       go(readingIndex, true);
     });
+    pictureJump.addEventListener('blur', updatePictureJump);
+    pictureJump.addEventListener('click', () => {
+      if (epoch !== renderEpoch || content.hidden || dialog.open) return;
+      if (deadline <= Date.now()) { endAccess(true); return; }
+      const control = pictureControl();
+      if (!control) return;
+      toc.open = false;
+      control.focus({ preventScroll: true });
+      alignHeading();
+      updatePictureJump();
+    });
     returnToStep.addEventListener('click', () => go(currentIndex, true));
     previous.addEventListener('click', () => {
       go(currentIndex - 1, currentIndex === 1);
     });
     next.addEventListener('click', () => {
+      if (next.hasAttribute('data-start') || needsFirstStep()) { go(0, true); return; }
       go(currentIndex + 1, currentIndex === steps.length - 2);
     });
     for (const [index, step] of steps.entries()) {
@@ -973,10 +1079,13 @@ const SHARE_JS = `(() => {
           await loadImage(image, step.assetId, status, error, retry, zoom, step.annotations || [], releaseTransfer);
           if (epoch !== renderEpoch) return;
           const keepHeading = index < currentIndex && targetY !== null && Math.abs(scrollY - targetY) < 2;
+          const wide = !image.hidden && image.naturalWidth / image.naturalHeight > 16 / 9;
+          if (wide) frame.style.setProperty('--image-ratio', String(Math.min(4, image.naturalWidth / image.naturalHeight)));
           if (!image.hidden && !zoom.disabled && step.annotations?.length) {
             spots = addSpots(image, step.annotations, number, openZoom);
           }
-          if (keepHeading && (spots || image.hidden)) alignHeading();
+          if (keepHeading && (wide || spots || image.hidden)) alignHeading();
+          if (currentIndex === index) updatePictureJump();
           if (document.activeElement === card && currentIndex === index) {
             const target = !retry.hidden ? retry : item.contains(backToReading) ? backToReading : zoom;
             target.focus({ preventScroll: true });
@@ -1016,6 +1125,8 @@ const SHARE_JS = `(() => {
         let selected = 0; for (const [i, item] of items.entries()) { if (item.getBoundingClientRect().top <= threshold) selected = i; else break; }
         if (items.length && scrollY > 0 && scrollY + innerHeight >= document.documentElement.scrollHeight - 2) selected = items.length - 1;
         if (selected !== currentIndex) { leaveDetour(); select(selected); revealCurrentLink(); }
+        else if (currentIndex === 0) updateNext();
+        else updatePictureJump();
       });
     };
     addEventListener('scroll', onScroll, { passive: true });

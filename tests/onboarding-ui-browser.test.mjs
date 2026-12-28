@@ -588,7 +588,7 @@ test("onboarding retries a pending finalize without re-uploading or creating a n
     assert.deepEqual(await page.evaluate(() => JSON.parse(sessionStorage.getItem("meccha-manual:onboarding-operation")).entries[0].claimStatus), "finalize-pending");
     await page.goto(`${baseUrl}/onboarding/continue#handoff=${handoff}&extensionId=${extensionId}`);
     await page.locator("#bootstrap").click();
-    await page.getByRole("button", { name: "この内容で保存する" }).click();
+    await page.getByRole("button", { name: "同じ保存を再開する" }).click();
     await page.getByText("保存した手順書を開いて、続きから編集できます。").waitFor();
     assert.equal(intentCalls, 1, `intent=${intentCalls} finalize=${finalizeCalls} status=${statusCalls}`);
     assert.ok(finalizeCalls >= 1, `intent=${intentCalls} finalize=${finalizeCalls} status=${statusCalls}`);
@@ -900,6 +900,18 @@ test("onboarding confirms summaries before new or resumed transmissions, support
         : "ログインを確認したあと、手順書をワークスペース（手順書を保存する場所です）に保存します。");
       assert.equal((await page.locator("body").innerText()).split("手順書を保存する場所です").length - 1, 1);
       assert.doesNotMatch(await page.locator("#save-summary").innerText(), /ワークスペース|手順書を保存する場所です/u);
+      assert.doesNotMatch(await page.locator("body").innerText(), /保存するだけでは共有されません/u);
+      assert.ok(await page.locator("#save-summary-heading").evaluate(el => el === document.activeElement));
+      assert.match(await page.locator("#save-access").innerText(), /保存先のメンバーも、保存した原稿を閲覧できます/u);
+      assert.equal(await page.locator("#save-link-note").innerText(), fixture.resume
+        ? "リンクは保存後に「共有設定」で作成します。すでに配布したリンクの内容は変わりません。"
+        : "保存だけでは共有リンクは作成されません。");
+      assert.match(await page.locator("#save-confirm").getAttribute("aria-describedby"), /\bsave-access\b/u);
+      assert.equal(await page.locator("#save-confirm").textContent(), fixture.resume ? "同じ保存を再開する" : "この内容で保存する");
+      assert.equal(await page.locator(".save-summary-actions button").first().getAttribute("id"), fixture.resume ? "save-cancel" : "save-confirm");
+      if (fixture.resume) assert.match(await page.locator("#save-destination-note").innerText(), /前回と同じ保存先で再開/u);
+      await page.keyboard.press("Enter");
+      assert.equal(await page.locator("#save-summary").isVisible(), true, "確認に入った時点のEnterでは送信しない");
       assert.equal(await page.locator("#save-workspace").isVisible(), !fixture.resume);
       assert.equal(await page.locator("#save-workspace").textContent(), fixture.resume ? "" : "保存先：" + namedWorkspace);
       assert.equal(await page.locator("#save-workspace img").count(), 0, "workspace name is text, never HTML");
@@ -916,15 +928,41 @@ test("onboarding confirms summaries before new or resumed transmissions, support
       await page.locator("#save-cancel").click();
       await page.waitForFunction(() => document.querySelector("#status").textContent.includes("保存をやめました"));
       assert.match(await page.locator("#status").textContent(), /何も送信していません.*下書きは拡張機能に残っています.*編集画面のタブ/);
+      assert.equal(await page.locator(".prep:visible, .flow:visible, #bootstrap:visible, .boundary:visible").count(), 0);
+      assert.equal(await page.locator("#status:focus").count(), 1);
+      if (fixture.resume) assert.match(await page.locator("#status").innerText(), /前回の送信は取り消されません/u);
       assert.equal(requests.filter(r => r.method !== "GET" && !r.path.endsWith("/bootstrap")).length, 0);
     }
+    const originalSize = page.viewportSize();
     for (const fixture of [{ workspaceName: undefined }, { workspaceName: "" }, { workspaceName: "  " }, { workspaceName: null }, { update: true }, { update: true, otherWorkspace: true }]) {
+      const size = fixture.update ? {width:568, height:320} : {width:320, height:568};
+      await page.setViewportSize(size);
+      await page.emulateMedia({reducedMotion: fixture.workspaceName === "" || fixture.otherWorkspace ? "no-preference" : "reduce"});
       await begin(fixture);
       await page.locator("#save-summary:not([hidden])").waitFor();
+      assert.ok(await page.locator("#save-summary-heading").evaluate(async heading => {
+        await document.fonts.ready;
+        await Promise.all(document.getAnimations().map(animation => animation.finished));
+        await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+        const box = heading.getBoundingClientRect();
+        return document.activeElement === heading && box.top >= 8 && box.bottom < innerHeight;
+      }), size.width + "pxでも保存確認が落ち着いた時点で見出しが隠れない");
       assert.equal(await page.locator("#save-workspace").isVisible(), !!fixture.update && !fixture.otherWorkspace);
       assert.equal(await page.locator("#save-workspace").textContent(), fixture.update && !fixture.otherWorkspace ? "保存先：" + namedWorkspace : "");
+      const warning = page.locator("#save-destination-note");
+      assert.equal(await warning.isVisible(), !fixture.update || !!fixture.otherWorkspace);
+      if (await warning.isVisible()) {
+        assert.match(await warning.innerText(), /保存先の名前を表示できません。.*「やめる」/u);
+        if (fixture.otherWorkspace) assert.match(await warning.innerText(), /更新先は.*異なります/u);
+        await page.keyboard.press("Tab");
+        assert.equal(await page.locator("#save-cancel:focus").count(), 1);
+        assert.equal(requests.filter(request => !request.path.endsWith("/bootstrap")).length, 0);
+      }
+      if (fixture.update) assert.match(await page.locator("#save-link-note").innerText(), /配布したリンクの内容は変わりません/u);
       await page.locator("#save-cancel").click();
     }
+    await page.setViewportSize(originalSize);
+    await page.emulateMedia({reducedMotion: null});
     // The identity can change after the summary is rendered. Never request
     // the protected image or upload the body after the destination is refused.
     await begin();

@@ -61,6 +61,9 @@ button.danger:enabled:hover {color:#922c25;background:#fff1ee;border-color:#b647
 .cloud-brand-mascot {display:none}
 .cloud-brand-name {color:var(--manual-teal);font-weight:700;font-size:13px;margin:0}
 .cloud-brand h1 {font-size:clamp(22px,2.5vw,30px);line-height:1.4;margin:2px 0 0;letter-spacing:-.025em}
+.library-scope {display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 12px;margin:8px 0 0;font-size:14px;line-height:1.6;color:var(--manual-muted)}
+.library-scope strong {color:var(--manual-ink)}
+.library-scope span {text-wrap:pretty}
 .cloud-shell:not(.is-editing) .cloud-panel:has(#cloud-detail),.cloud-shell:not(.is-editing) .manual-library-close {display:none}
 .cloud-shell:not(.is-editing) .cloud-message:not([data-quiet=true]) {margin-bottom:18px;border-radius:10px}
 .library-heading {gap:10px;margin-bottom:12px;flex-wrap:wrap}
@@ -94,6 +97,7 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
 .manual-list-icon svg {height:22px;width:22px;stroke-width:1.6}
 .manual-list-title {overflow-wrap:anywhere}
 .manual-list-title strong {font-size:16px;line-height:1.5}
+.manual-list-title strong,.share-summary strong {display:block;text-wrap:balance;line-break:strict;word-break:auto-phrase}
 .manual-list-meta {font-variant-numeric:tabular-nums}
 .manual-sample-badge,.manual-list-current {display:inline-block;margin-left:8px;padding:1px 7px;border-radius:5px;background:#eaf8fb;color:#265461;font-size:12px}
 .manual-list-current {background:var(--manual-teal);color:#fff}
@@ -199,6 +203,20 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
 .cloud-save-state[data-state=saving],.cloud-save-state[data-state=sample] {background:#eaf8fb;color:#254b56}
 .cloud-save-state[data-state=saving]::before {animation:manual-saving 580ms ease-in-out infinite alternate}
 .manual-editor[data-sample=true] .manual-toolbar [data-manual-save] {background:#fff;color:var(--manual-teal);border-color:var(--manual-teal)}
+.manual-audience {
+  flex:none;display:flex;gap:6px 12px;align-items:center;margin:0;padding:5px 20px;
+  font-size:13px;line-height:1.55;color:#274c4b;background:#f0f8f6;
+}
+.manual-audience strong {flex:none;color:#075f59}
+.manual-audience .audience-link {padding-left:12px;border-left:1px solid #9ebfba}
+.manual-audience .audience-compact {display:none}
+@media(max-width:760px) {
+  .manual-audience {gap:8px;padding:4px 12px}
+  .manual-audience .audience-compact {display:inline}
+  .manual-audience .audience-full {position:absolute;overflow:hidden;clip-path:inset(50%);width:1px;height:1px;margin:0;padding:0;border:none}
+}
+@media(max-height:450px) { .manual-audience {padding-block:2px} }
+@media(forced-colors:active) { .manual-audience {border-bottom:1px solid CanvasText} }
 .manual-step-progress {flex:none;height:3px;background:#dcebea;overflow:hidden}
 .manual-step-progress>span {display:block;height:100%;background:var(--manual-teal);transform-origin:left;transition:transform 160ms ease-out}
 .manual-description {color:var(--manual-muted);font-size:14px}
@@ -347,11 +365,21 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
   background:white;box-shadow:0 0 0 100vmax #15262b40,-10px 0 48px #10272a1f;
   padding:24px;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;animation:manual-drawer 160ms ease-out;
 }
-.manual-share-drawer>button:first-child {float:right}
-.manual-share-drawer h3 {font-size:22px;line-height:44px;margin:0 0 20px}
+.share-titlebar {display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:20px}
+.manual-share-drawer h3 {font-size:22px;line-height:44px;margin:0}
 .share-summary {display:grid;clear:both;gap:4px;background:var(--manual-canvas);border-radius:10px;padding:14px 16px;line-height:1.55}
 .share-summary span {font-size:13px;color:var(--manual-muted)}
-.share-feedback {border-radius:10px;padding:12px;background:var(--manual-canvas);font-size:14px;scroll-margin-block:8px;text-wrap:balance}
+.share-summary .edition-note {margin:4px 0 0;color:var(--manual-ink);font-size:14px;line-height:1.7;text-wrap:pretty}
+.share-summary .saved-source {
+  display:grid;gap:2px;padding-top:8px;margin-top:6px;border-top:1px solid #c7d9d8;
+  font-size:15px;color:var(--manual-ink);font-weight:600;overflow-wrap:anywhere
+}
+.share-summary .saved-source b {font-size:13px;font-weight:500;color:var(--manual-muted)}
+.share-summary .share-deadline {color:#254b51;font-weight:600}
+.share-audience span {display:block;text-wrap:pretty}
+.share-summary .source-readers {display:inline-block;margin-inline-start:10px}
+.share-audience b {font-weight:600;color:var(--manual-ink)}
+.share-feedback {border-radius:10px;padding:12px;background:var(--manual-canvas);font-size:14px;scroll-margin-block:8px;text-wrap:balance;white-space:pre-line}
 .share-form {display:grid;gap:16px}
 #share-permissions {
   margin:0;padding:10px 12px;border-radius:8px;background:var(--manual-mint);color:var(--manual-ink);
@@ -364,7 +392,19 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
 .share-form label:has(input[type=checkbox]) {display:flex;align-items:center;min-height:44px;gap:10px;font-weight:500;cursor:pointer}
 .share-form input[type=checkbox] {width:20px;height:20px;flex:none;margin:0;accent-color:var(--manual-teal)}
 .expiry-preview {font-size:13px;font-weight:400}
+.expiry-recheck:not(:empty) {display:block;color:var(--manual-ink);font-weight:600}
 .share-form button.primary {min-height:48px;font-size:16px}
+.share-form[aria-busy=true] button.primary {cursor:progress;opacity:1;background:#e3f3f0;color:#064e49;border-color:#9ccbc1}
+.share-form[aria-busy=true] label {cursor:default}
+.manual-share-drawer:has(.share-form:is([aria-busy=true],[data-issue=retry])) .share-audience {display:none}
+.manual-share-drawer:has(.share-form:is([aria-busy=true],[data-issue=retry])) .share-feedback {margin:8px 0 0;padding-block:8px}
+@media(prefers-reduced-motion:no-preference) and (forced-colors:none) {
+  .share-form[aria-busy=true] button.primary::before {
+    content:"";width:14px;height:14px;border:2px solid currentColor;border-radius:50%;border-inline-end-color:transparent;
+    animation:share-progress 850ms linear infinite
+  }
+  @keyframes share-progress {to{transform:rotate(1turn)}}
+}
 .share-link {display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .share-link input {grid-column:1/-1}
 @media(max-width:1100px) {
@@ -457,15 +497,26 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
 }
 @media(max-height:670px) {
   .manual-share-drawer {padding-block:8px}
-  .manual-share-drawer h3 {margin-bottom:8px}
+  .share-titlebar {margin-bottom:8px}
   .manual-share-drawer .cloud-note {margin-block:8px;line-height:1.5}
   .share-summary {padding:8px 12px;gap:2px}
   .share-form {gap:8px}
   .share-form label {gap:4px}
   #share-permissions {padding-block:8px;line-height:1.5}
 }
+@media(max-height:605px) {
+  .manual-share-drawer {padding-inline:12px}
+  .share-titlebar {margin-bottom:4px}
+  .manual-share-drawer .share-audience {margin-block:6px}
+  .share-summary {padding-block:6px;gap:0}
+  .share-form {gap:6px}
+  .share-form label {gap:3px}
+  #share-permissions {padding-block:6px}
+}
 @media(max-width:520px) {
   .cloud-step-actions {align-items:flex-end}
+  .cloud-step[data-only-step] .manual-step-heading {margin-bottom:4px}
+  .cloud-step[data-only-step] .cloud-image-empty {display:none}
   .cloud-step-order {grid-template-columns:auto auto}
   .cloud-step-order span {grid-column:1/-1}
   .manual-step-heading {display:flex;flex-direction:column-reverse;align-items:stretch;margin-bottom:8px;gap:4px}
@@ -510,6 +561,12 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
   .manual-mobile-actions {padding-block:4px max(4px,env(safe-area-inset-bottom))}
   .cloud-step label {gap:4px}
   .cloud-step textarea {min-height:96px;padding:6px 10px;line-height:1.55}
+}
+@media(min-height:240px) {
+  .manual-share-drawer {--share-top:24px;padding-block-start:0;scroll-padding-block-start:calc(var(--share-top) + 54px)}
+  .share-titlebar {position:sticky;inset-block-start:0;z-index:1;padding-block-start:var(--share-top);background:#fff}
+  @media(max-width:760px){.manual-share-drawer {--share-top:18px}}
+  @media(max-height:670px){.manual-share-drawer {--share-top:8px}}
 }
 @keyframes manual-select {from{transform:scale(.9)}}
 @keyframes manual-saving {to{opacity:.35}}
@@ -641,6 +698,7 @@ export const CLOUD_MANUAL_JS = `(() => {
   let shareBusy = false;
   let sharePending = null;
   let shareRequest = null;
+  let shareDeadlineTimer;
   let selectedStepKey = null;
   let shareOpen = new URLSearchParams(location.search).has("shareManualId");
   let undoStack = [];
@@ -653,7 +711,115 @@ export const CLOUD_MANUAL_JS = `(() => {
   function shareIsActive() { return Boolean(shareState && !shareState.revokedAt); }
   async function revokeShare(manualId) { if (!mode.canWrite || detailData?.permissions?.canEdit === false) return; if (!shareState?.shareLinkId) return; if (shareBusy) { setMessage("別の共有操作を処理中です。完了後にお試しください。", "warning"); return; } const serial = requestSerial; const linkId = shareState.shareLinkId; const request = { serial, manualId }; shareRequest = request; shareBusy = true; try { await json(shareEndpoint(manualId), { method: "DELETE", body: JSON.stringify({ shareLinkId: linkId }) }); if (serial !== requestSerial || detailData?.manual?.id !== manualId) return; shareState = null; shareToken = null; sharePending = null; setMessage("共有リンクを停止しました。必要なら新しいリンクを作成してください。", "success"); shareBusy = false; shareRequest = null; renderDetail(detailData); } catch (error) { if (serial === requestSerial) { if (Number.isInteger(error?.status) && error.status >= 400 && error.status < 500) setMessage(error.message || "共有リンクを停止できません。", "error"); else setMessage("共有リンクを停止できたか確認できません。画面を閉じずに、共有設定の停止ボタンから同じリンクの停止を再試行してください。", "warning"); } } finally { if (shareRequest === request) { shareBusy = false; shareRequest = null; } } }
   function shareUrl() { return location.origin + (shareState?.viewerPath || "/s/") + "#token=" + encodeURIComponent(shareToken || ""); }
-  async function issueShare(manualId, form) { if (!mode.canWrite || detailData?.permissions?.canEdit === false) return; if (saveInFlight) { setMessage("保存結果を確認してから共有してください。", "warning"); return; } if (shareBusy) { setMessage("別の共有操作を処理中です。完了後にお試しください。", "warning"); return; } if (shareIsActive()) return; if (activeCloudImageEditor || cloudImageBusy || pendingImageJobs.size) { setMessage("画像の編集・保存を完了してください。", "warning"); return; } if (dirty) { setMessage("未保存の変更があります。先に変更を保存してください。", "warning"); return; } const draftId = detailData?.draft?.id; const contentVersion = detailData?.draft?.contentVersion; const passcode = form.querySelector("[data-share-passcode]")?.value || ""; const expiry = form.querySelector("[data-share-expires]")?.value || ""; const confirmed = form.querySelector("[data-share-confirm]")?.checked === true; if (!validPasscode(passcode)) { setMessage("パスコードは12〜128文字、512バイト以内で入力してください。", "error"); return; } if (!confirmed) { setMessage("共有内容と期限を確認してから作成してください。", "error"); return; } const parsedExpiry = Date.parse(expiry); const expiresAt = Number.isFinite(parsedExpiry) ? new Date(parsedExpiry).toISOString() : ""; const max = Date.now() + 30 * 24 * 60 * 60 * 1000; if (!Number.isFinite(parsedExpiry) || parsedExpiry <= Date.now() || parsedExpiry > max) { setMessage("有効期限は現在から30日以内で指定してください。", "error"); return; } const serial = requestSerial; const request = { serial, manualId }; shareRequest = request; const pending = sharePending && sharePending.manualId === manualId && sharePending.draftId === draftId && sharePending.contentVersion === contentVersion ? sharePending : { manualId, draftId, contentVersion, body: { operationId: randomBase64Url(), token: randomBase64Url(), passcode, expiresAt, expectedDraftRevisionId: draftId, expectedContentVersion: contentVersion, confirmed: true } }; if (sharePending && pending === sharePending && (passcode !== pending.body.passcode || expiresAt !== pending.body.expiresAt || !confirmed)) { setMessage("前回の作成結果が不明です。前回と同じ内容で再試行してください。", "warning"); shareRequest = null; return; } sharePending = pending; let issued = false; shareBusy = true; try { const result = await json(shareEndpoint(manualId), { method: "POST", body: JSON.stringify(pending.body) }); if (serial !== requestSerial || detailData?.manual?.id !== manualId) return; shareToken = pending.body.token; shareState = { shareLinkId: result.shareLinkId, expiresAt: result.expiresAt, revokedAt: null, permission: result.permission, viewerPath: result.viewerPath || "/s/" }; sharePending = null; issued = true; setMessage("共有リンクを作成しました。作成時点の内容が共有されます。", "success"); } catch (error) { if (serial === requestSerial) { shareToken = null; if ([400, 403, 409].includes(error.status)) { sharePending = null; setMessage(error.message, "error"); } else setMessage("共有リンクの作成結果を確認できません。前回と同じ内容で再試行してください。", "warning"); } } finally { if (shareRequest === request) { shareBusy = false; shareRequest = null; if (issued) renderDetail(detailData); } } }
+  const creatingLink = "共有リンクを作成しています。";
+  const retryNotice = "共有リンクの作成結果を確認できません。\\n期限とパスコードは前回と同じです。";
+  function issueRetryLabel() {
+    return dirty ? "保存済みの原稿で再試行" : "同じ条件で再試行";
+  }
+  const expiredNotice = "リンクの期限が切れています。新しく作成するには、先に共有を停止してください。";
+  function shareExpired(link) {
+    return !(Date.parse(link?.expiresAt) > Date.now());
+  }
+  function pendingForDraft(data) {
+    return sharePending && sharePending.manualId === data?.manual?.id && sharePending.draftId === data.draft?.id &&
+      sharePending.contentVersion === data.draft?.contentVersion ? sharePending : null;
+  }
+  function showIssueState(form, state) {
+    const sending = state === "sending";
+    const submit = form.querySelector("button[type=submit]");
+    form.dataset.issue = state;
+    if (sending) form.setAttribute("aria-busy", "true");
+    else form.removeAttribute("aria-busy");
+    for (const field of form.querySelectorAll("input")) field.disabled = state !== "editing";
+    submit.disabled = sending;
+    submit.textContent = sending ? "作成中…" : state === "retry" ? issueRetryLabel() : "共有リンクを作成";
+  }
+  async function issueShare(manualId, form) {
+    if (!mode.canWrite || detailData?.permissions?.canEdit === false) return;
+    if (detailData?.manual?.id !== manualId || !detail.contains(form)) return;
+    if (saveInFlight) { setMessage("保存結果を確認してから共有してください。", "warning"); return; }
+    if (shareBusy) { setMessage("別の共有操作を処理中です。完了後にお試しください。", "warning"); return; }
+    if (shareIsActive()) return;
+    if (activeCloudImageEditor || cloudImageBusy || pendingImageJobs.size) { setMessage("画像の編集・保存を完了してください。", "warning"); return; }
+    const draftId = detailData?.draft?.id;
+    const contentVersion = detailData?.draft?.contentVersion;
+    const retry = pendingForDraft(detailData);
+    if (dirty && (!retry || !draftId || !contentVersion)) { setMessage("未保存の変更があります。先に変更を保存してください。", "warning"); return; }
+    // A result we could not read is retried only by an explicit action on that same saved draft.
+    if (Boolean(retry) !== (form.dataset.issue === "retry")) {
+      setMessage("保存内容が変わりました。共有設定を開き直して確認してください。", "warning");
+      return;
+    }
+    if (retry && shareExpired(retry.body)) {
+      setMessage("前回の期限が過ぎました。一覧から手順書を開き直して共有の状態を確認してください。", "warning");
+      return;
+    }
+    if (retry && dirty) {
+      const name = retry.title.replace(/[\\r\\n\\t]+/g, " ");
+      if (!window.confirm([
+        "保存済みの原稿で、リンク作成を再試行しますか？",
+        "原稿　" + name,
+        "有効期限　" + shareDeadline(retry.body),
+        "",
+        "編集中の変更は保存も送信もしません。"
+      ].join("\\n"))) return;
+    }
+    const passcode = retry?.body.passcode ?? form.querySelector("[data-share-passcode]").value;
+    const expiry = retry?.body.expiresAt ?? form.querySelector("[data-share-expires]").value;
+    const confirmed = retry?.body.confirmed ?? form.querySelector("[data-share-confirm]").checked;
+    if (!validPasscode(passcode)) { setMessage("パスコードは12〜128文字、512バイト以内で入力してください。", "error"); return; }
+    if (!confirmed) { setMessage("共有内容と期限を確認してから作成してください。", "error"); return; }
+    const parsedExpiry = Date.parse(expiry);
+    const expiresAt = Number.isFinite(parsedExpiry) ? new Date(parsedExpiry).toISOString() : "";
+    const max = Date.now() + 30 * 24 * 60 * 60 * 1000;
+    if (!Number.isFinite(parsedExpiry) || parsedExpiry <= Date.now() || parsedExpiry > max) { setMessage("有効期限は現在から30日以内で指定してください。", "error"); return; }
+    const pending = retry || {
+      manualId, draftId, contentVersion, title: savedDraftName(detailData),
+      steps: editorState.steps.length, images: editorState.steps.filter(step => imageUrlFor(step)).length,
+      body: { operationId: randomBase64Url(), token: randomBase64Url(), passcode, expiresAt,
+        expectedDraftRevisionId: draftId, expectedContentVersion: contentVersion, confirmed: true }
+    };
+    const serial = requestSerial;
+    const request = { serial, manualId, form };
+    const current = () => shareRequest === request && serial === requestSerial && detailData?.manual?.id === manualId;
+    shareRequest = request;
+    sharePending = pending;
+    shareBusy = true;
+    let issued = false;
+    try {
+      // Freeze only the submitted form. Closing this drawer must not cancel the request.
+      showIssueState(form, "sending");
+      setMessage(creatingLink);
+      if (shareOpen) {
+        const feedback = detail.querySelector(".share-feedback");
+        feedback.focus({ preventScroll: true });
+        feedback.scrollIntoView({ block: "nearest" });
+      }
+      const result = await json(shareEndpoint(manualId), { method: "POST", body: JSON.stringify(pending.body) });
+      if (!current()) return;
+      shareToken = pending.body.token;
+      shareState = { shareLinkId: result.shareLinkId, expiresAt: result.expiresAt, revokedAt: null,
+        permission: result.permission, viewerPath: result.viewerPath || "/s/" };
+      sharePending = null;
+      issued = true;
+      setMessage("共有リンクを作成しました。作成時点の内容が共有されます。", "success");
+    } catch (error) {
+      if (current()) {
+        shareToken = null;
+        if ([400, 403, 409].includes(error.status)) {
+          sharePending = null;
+          setMessage(error.message, "error");
+        } else setMessage(retryNotice, "warning");
+      }
+    } finally {
+      if (shareRequest === request) {
+        shareBusy = false;
+        shareRequest = null;
+        if (issued) renderDetail(detailData);
+        else if (form.isConnected) showIssueState(form, sharePending === pending ? "retry" : "editing");
+      }
+    }
+  }
   function setMessage(text, kind = "") {
     const nearby = detail?.querySelector(".share-feedback");
     if (nearby) {
@@ -944,40 +1110,126 @@ export const CLOUD_MANUAL_JS = `(() => {
     const panel = make("section", "", "cloud-empty-library cloud-list-unavailable");
     panel.append(retry); list.replaceChildren(panel); retry.focus();
   }
-  function renderSharePanel(data, canEdit) {
+  function savedDraftName(data) {
+    // A save can refresh detailData while the current input keeps its DOM.
+    // The issued snapshot, saved draft and unsaved title may all differ.
+    if (detailData?.manual?.id !== data.manual.id) return "名称を確認できません";
+    return detailData.draft?.title || detailData.manual.title || "名称未設定";
+  }
+  function shareDeadline(link) {
+    const expiry = new Date(link.expiresAt);
+    if (!Number.isFinite(expiry.getTime())) return "期限を確認できません";
+    return new Intl.DateTimeFormat("ja-JP", {
+      year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short"
+    }).format(expiry) + " まで";
+  }
+  function stopShareButton(data, disabled) {
+    const stop = make("button", "共有を停止", "secondary danger");
+    const manualId = data.manual.id, link = shareState;
+    stop.type = "button"; stop.disabled = disabled;
+    stop.addEventListener("click", () => {
+      if (detailData?.manual?.id !== manualId || !shareIsActive() || link !== shareState) return;
+      const name = savedDraftName(data).replace(/[\\r\\n\\t]+/g, " ");
+      const message = [
+        "この共有リンクを停止しますか？",
+        "保存済みの原稿　" + name,
+        "有効期限　" + shareDeadline(link),
+        "",
+        "停止後はこのリンクから開けません。保存済みのPDFや印刷物は回収できません。"
+      ].join("\\n");
+      if (window.confirm(message)) revokeShare(manualId);
+    });
+    return stop;
+  }
+  function renderSharePanel(data, canEdit, expireShare) {
     const panel = make("section", "", "share-panel");
-    const busy = shareBusy && shareRequest?.manualId === data.manual.id;
+    const busy = shareBusy && shareRequest?.manualId === data.manual.id && shareRequest.serial === requestSerial;
     const heading = make("h3", "共有設定"); heading.id = "share-heading"; panel.append(heading);
     panel.setAttribute("aria-labelledby", "share-heading");
     if (shareMetaError) { panel.append(make("p", "共有設定を読み込めません。時間をおいて再読み込みしてください。", "cloud-note")); return panel; }
-    const expired = shareIsActive() && Number.isFinite(Date.parse(shareState.expiresAt)) && Date.parse(shareState.expiresAt) <= Date.now();
-    if (shareIsActive() && shareToken) {
-      if (expired) { panel.append(make("p", "リンクの期限が切れています。新しく作成するには、先に共有を停止してください。", "cloud-note")); const stop = make("button", "共有を停止", "secondary danger"); stop.type = "button"; stop.disabled = !canEdit || busy; stop.addEventListener("click", () => { if (window.confirm("現在の共有リンクを停止しますか？")) revokeShare(data.manual.id); }); panel.append(stop); return panel; }
-      const note = make("p", "共有リンクは作成時点の内容を表示します。リンクはこの画面を再読み込みすると復元できません。", "cloud-note");
-      const link = document.createElement("input"); link.className = "share-link-value"; link.value = shareUrl(); link.readOnly = true; link.setAttribute("aria-label", "共有リンク");
-      const copy = make("button", "リンクをコピー", "secondary"); copy.type = "button"; copy.addEventListener("click", async () => { try { await navigator.clipboard.writeText(link.value); setMessage("共有リンクをコピーしました。", "success"); } catch { link.select(); setMessage("リンクを選択しました。コピーしてください。", "warning"); } });
-      const stop = make("button", "共有を停止", "secondary danger"); stop.type = "button"; stop.disabled = !canEdit || busy; stop.addEventListener("click", () => { if (window.confirm("この共有リンクを停止しますか？")) revokeShare(data.manual.id); });
-      const row = make("div", "", "share-link"); row.append(link, copy, stop); panel.append(note, row); return panel;
-    }
-    if (shareIsActive() && !shareToken) {
-      panel.append(make("p", expired ? "リンクの期限が切れています。新しく作成するには、先に共有を停止してください。" : "共有リンクを再表示できません。新しく作成するには、先に現在の共有を停止してください。", "cloud-note"));
-      const stop = make("button", "共有を停止", "secondary danger"); stop.type = "button"; stop.disabled = !canEdit || busy; stop.addEventListener("click", () => { if (window.confirm("現在の共有リンクを停止しますか？")) revokeShare(data.manual.id); }); panel.append(stop); return panel;
+    if (shareIsActive()) {
+      const published = shareState;
+      const stop = stopShareButton(data, !canEdit || busy);
+      const note = make("p", "", "cloud-note");
+      panel.append(note);
+      if (shareExpired(published) || !shareToken) {
+        note.textContent = shareExpired(published) ? expiredNotice
+          : "共有リンクを再表示できません。新しく作成するには、先に現在の共有を停止してください。";
+        panel.append(stop);
+        return panel;
+      }
+      note.textContent = "リンクを今コピーしてください。画面を再読み込みすると再表示できません。";
+      const link = document.createElement("input");
+      link.className = "share-link-value"; link.value = shareUrl(); link.readOnly = true;
+      link.setAttribute("aria-label", "共有リンク");
+      const canCopy = () => panel.isConnected && !panel.hidden && shareState === published &&
+        shareIsActive() && !expireShare() && !shareBusy;
+      link.addEventListener("copy", event => { if (!canCopy()) event.preventDefault(); });
+      const copy = make("button", "リンクをコピー", "secondary");
+      copy.type = "button";
+      copy.addEventListener("click", async () => {
+        if (!canCopy()) return;
+        try {
+          await navigator.clipboard.writeText(link.value);
+          if (canCopy()) setMessage("共有リンクをコピーしました。", "success");
+        } catch {
+          if (!canCopy()) return;
+          link.select(); setMessage("リンクを選択しました。コピーしてください。", "warning");
+        }
+      });
+      const row = make("div", "", "share-link");
+      row.append(link, copy, stop); panel.append(row);
+      return panel;
     }
     const form = document.createElement("form"); form.className = "share-form"; form.noValidate = true;
     const passLabel = make("label", "パスコード（必須・12〜128文字）"); const pass = document.createElement("input"); pass.type = "password"; pass.required = true; pass.minLength = 12; pass.autocomplete = "new-password"; pass.dataset.codePointMax = "128"; pass.disabled = !canEdit || busy; pass.dataset.sharePasscode = "true"; passLabel.append(pass);
-    const expiryLabel = make("label", "有効期限（最大30日・" + Intl.DateTimeFormat().resolvedOptions().timeZone + "）"); const expiry = document.createElement("input"); expiry.type = "datetime-local"; expiry.required = true; expiry.value = shareExpiryInputValue(7); expiry.min = shareExpiryInputValue(0); expiry.max = shareExpiryInputValue(30); expiry.disabled = !canEdit || busy; expiry.dataset.shareExpires = "true"; expiryLabel.append(expiry);const expiryText=make("span","","expiry-preview");expiryText.setAttribute("aria-live","polite");const showExpiry=()=>{const value=new Date(expiry.value);expiryText.textContent=Number.isNaN(value.getTime())?"日時を入力してください":new Intl.DateTimeFormat("ja-JP",{year:"numeric",month:"long",day:"numeric",hour:"2-digit",minute:"2-digit",timeZoneName:"short"}).format(value)+"まで";};expiry.addEventListener("input",showExpiry);showExpiry();expiryLabel.append(expiryText);
+    const expiryLabel = make("label", "有効期限（最大30日・" + Intl.DateTimeFormat().resolvedOptions().timeZone + "）"); const expiry = document.createElement("input"); expiry.type = "datetime-local"; expiry.required = true; expiry.value = shareExpiryInputValue(7); expiry.min = shareExpiryInputValue(0); expiry.max = shareExpiryInputValue(30); expiry.disabled = !canEdit || busy; expiry.dataset.shareExpires = "true"; expiryLabel.append(expiry);
+    const expiryText=make("span","","expiry-preview"); expiryText.setAttribute("aria-live","polite");
+    const showExpiry=()=>{const value=new Date(expiry.value);expiryText.textContent=Number.isNaN(value.getTime())?"日時を入力してください":new Intl.DateTimeFormat("ja-JP",{year:"numeric",month:"long",day:"numeric",hour:"2-digit",minute:"2-digit",timeZoneName:"short"}).format(value)+"まで";};
+    const recheck = make("span", "", "expiry-recheck"); recheck.setAttribute("role", "status");
+    showExpiry(); expiryLabel.append(expiryText, recheck);
     const notice = make("p", ""); notice.id = "share-permissions";
     const permissions = make("strong", "");
-    permissions.append(make("span", "相手は編集できません。"), make("span", "PDF保存・印刷は可能です。"));
+    permissions.append(make("span", "編集不可。"), make("span", "PDF保存・印刷は可能です。"));
     notice.append(permissions, "共有を停止しても、保存済みのPDFや印刷物は回収できません。");
     const confirmLabel = make("label", ""); const confirm = document.createElement("input");
     confirm.type = "checkbox"; confirm.required = true; confirm.disabled = !canEdit || busy; confirm.dataset.shareConfirm = "true";
     confirm.setAttribute("aria-describedby", notice.id);
     confirmLabel.append(confirm, document.createTextNode("共有する内容と有効期限を確認しました"));
+    // Bind the acknowledgement to the precise deadline shown at that time.
+    confirm.addEventListener("change", () => {
+      confirm.value = confirm.checked ? expiry.value : "";
+      if (confirm.checked) recheck.textContent = "";
+    });
+    const checkDeadline = () => {
+      showExpiry();
+      if (confirm.checked && confirm.value !== expiry.value) {
+        confirm.checked = false;
+        recheck.textContent = "期限を変更しました。共有内容と期限をもう一度確認してください。";
+      }
+    };
+    expiry.addEventListener("input", checkDeadline);
+    expiry.addEventListener("change", checkDeadline);
     const issue = make("button", "共有リンクを作成", "primary"); issue.type = "submit"; issue.disabled = !canEdit || busy;
     form.append(passLabel, expiryLabel, notice, confirmLabel, issue);
-    form.addEventListener("submit", (event) => { event.preventDefault(); issueShare(data.manual.id, form); });
-    panel.append(make("p", "リンク作成後の変更は反映されません。", "cloud-note"), form);
+    const pending = pendingForDraft(data);
+    if (canEdit && pending && !busy) {
+      // A redraw must not copy a password from memory back into an input.
+      pass.placeholder = "前回入力したパスコード";
+      const end = new Date(pending.body.expiresAt);
+      expiry.value = new Date(end.getTime() - end.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+      showExpiry();
+      confirm.checked = true;
+      confirm.value = expiry.value;
+      showIssueState(form, "retry");
+    }
+    form.addEventListener("submit", (event) => { event.preventDefault(); checkDeadline(); issueShare(data.manual.id, form); });
+    const audience = make("p", "", "cloud-note share-audience");
+    audience.append(make("span", "リンク作成後の変更は反映されません。"),
+      make("span", "リンクとパスコードを知る人が閲覧できます。"),
+      make("b", "リンクとパスコードは別々に伝えてください。"));
+    // A local redraw can occur while this same revision is being shared.
+    panel.append(audience, canEdit && busy && shareRequest.form ? shareRequest.form : form);
     return panel;
   }
   let activeCloudImageEditor = null;
@@ -1168,6 +1420,7 @@ export const CLOUD_MANUAL_JS = `(() => {
     }
   }
   function renderDetail(data) {
+    clearTimeout(shareDeadlineTimer);
     document.querySelector(".manual-print-preview [data-close-print]")?.click();
     reloadButton = null; saveState = null;
     const returningFromList = detail.inert;
@@ -1506,6 +1759,7 @@ export const CLOUD_MANUAL_JS = `(() => {
       if (!editorState.steps.some((step) => stepKey(step) === selectedStepKey)) selectedStepKey = stepKey(editorState.steps[0] || {});
       stepSearch.value = "";
       add.disabled = !canEdit || editorState.steps.length >= 200;
+      stepKeys.hidden = editorState.steps.length < 2;
       add.replaceChildren(icon("add"), editorState.steps.length >= 200 ? "手順は200件まで" : "手順を追加");
       editorState.steps.forEach((step, index) => {
         const key = stepKey(step); const selectedStep = key === selectedStepKey;
@@ -1552,6 +1806,8 @@ export const CLOUD_MANUAL_JS = `(() => {
         replace.addEventListener("click",()=>{if(mode.canWrite&&!activeCloudImageEditor&&!cloudImageBusy)file.click();});
         file.addEventListener("change",async()=>{if(!canEdit||!mode.canWrite)return;const selectedFile=file.files?.[0];if(!selectedFile)return;cloudImageBusy=true;replace.disabled=true;setMessage("画像を確認しています…");try{const normalized=await imageTools().normalizeUploadedImage(selectedFile);cloudImageBusy=false;closePanels();await openCloudImageEditor(step,workspace,canvas,tools,renderSteps,{dataUrl:normalized.dataUrl,replace:true});}catch(error){cloudImageBusy=false;setMessage(error.message||"画像を読み込めませんでした。","error");}finally{replace.disabled=!canEdit||!mode.canWrite;file.value="";}});imageButtons.append(replace,file);
         const item = make("article", "", "cloud-step"); item.dataset.stepKey = key;
+        const onlyStep = !sampleDetail && editorState.steps.length === 1;
+        if (onlyStep) item.dataset.onlyStep = "true";
         const stepHeader = make("div", "", "manual-step-heading");
         const position = make("span", (index + 1) + " / " + editorState.steps.length, "manual-step-position");
         position.setAttribute("role", "status");
@@ -1569,7 +1825,10 @@ export const CLOUD_MANUAL_JS = `(() => {
         }
         previous.addEventListener("click", () => go(-1)); next.addEventListener("click", () => go(1));
         paging.append(previous, position, next);
-        const stepTitle = document.createElement("input"); stepTitle.dataset.codePointMax = "128"; stepTitle.value = step.title || ""; stepTitle.disabled = !canEdit; stepTitle.setAttribute("aria-label", "手順 " + (index + 1) + "のタイトル"); stepHeader.append(canEdit ? stepTitle : make("h2", stepTitle.value), paging); item.append(stepHeader);
+        const stepTitle = document.createElement("input"); stepTitle.dataset.codePointMax = "128"; stepTitle.value = step.title || ""; stepTitle.disabled = !canEdit; stepTitle.setAttribute("aria-label", "手順 " + (index + 1) + "のタイトル");
+        stepHeader.append(canEdit ? stepTitle : make("h2", stepTitle.value));
+        if (!onlyStep) stepHeader.append(paging);
+        item.append(stepHeader);
         const imageUrl = imageUrlFor(step); if (imageUrl) appendCloudImageCard(item, imageUrl, index, step.annotations || []); else item.append(make("p", "説明のみの手順", "cloud-image-empty"));
         const instructionLabel = make("label", "手順 " + (index + 1) + "の説明"); const instruction = document.createElement("textarea"); instruction.dataset.codePointMax = "4000"; instruction.value = step.instruction || ""; instruction.disabled = !canEdit; instructionLabel.append(instruction);
         for (const [field, property] of [[stepTitle, "title"], [instruction, "instruction"]]) {
@@ -1581,7 +1840,7 @@ export const CLOUD_MANUAL_JS = `(() => {
         reorder.setAttribute("role", "group");
         reorder.setAttribute("aria-label", "手順の並べ替え");
         reorder.append(make("span", "並べ替え"));
-        actions.append(reorder);
+        if (!onlyStep) actions.append(reorder);
         for (const [label, offset] of [["上へ", -1], ["下へ", 1]]) {
           const button = action(label, offset < 0 ? "up" : "down");
           button.disabled = !canEdit || !editorState.steps[index + offset];
@@ -1661,6 +1920,19 @@ export const CLOUD_MANUAL_JS = `(() => {
     }
     nav.append(navHeading, closeNav, findStep, noMatch, navList, add);
     workspace.append(nav, canvas, tools); form.append(toolbar, progress, workspace, mobileActions, backdrop);
+    if (!sampleDetail) {
+      const audience = make("p", "", "manual-audience");
+      audience.id = "manual-save-audience";
+      const compact = make("span", "メンバーも閲覧可・配布版は変わりません", "audience-compact");
+      compact.setAttribute("aria-hidden", "true");
+      audience.append(make("strong", "原稿"), make("span", "保存先のメンバーも閲覧できます。", "audience-full"),
+        make("span", "保存しても配布済みのリンクの内容は変わりません。", "audience-full audience-link"), compact);
+      toolbar.after(audience);
+      if (mode.canWrite && canEdit) {
+        save.setAttribute("aria-describedby", audience.id);
+        save.title = "保存先のメンバーも変更後の原稿を閲覧できます。配布済みのリンクの内容は変わりません。";
+      }
+    }
     form.addEventListener("keydown", event => {
       if (event.isComposing || event.keyCode === 229) return;
       if (event.key === "Escape" && !backdrop.hidden) { event.preventDefault(); closePanels(); return; }
@@ -1678,30 +1950,69 @@ export const CLOUD_MANUAL_JS = `(() => {
     });
     form.addEventListener("submit", (event) => { event.preventDefault(); requestSave(); });
     form.addEventListener("keydown", (event) => { if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z" && !event.target.matches("input,textarea,[contenteditable=true]")) { event.preventDefault(); restoreEditorHistory(event.shiftKey ? redoStack : undoStack, event.shiftKey ? undoStack : redoStack); } });
-    const panel = renderSharePanel(data, canEdit && mode.canWrite);
+    const panel = renderSharePanel(data, canEdit && mode.canWrite, expireShare);
     panel.classList.add("manual-share-drawer"); panel.hidden = !shareOpen;
     panel.setAttribute("role", "dialog"); panel.setAttribute("aria-modal", "true");
     const closeShare = make("button", "閉じる", "secondary"); closeShare.type = "button";
     const summary = make("div", "", "share-summary");
     const panelMessage = make("p", "", "share-feedback");
+    panelMessage.tabIndex = -1;
     panelMessage.setAttribute("role", "status"); panelMessage.setAttribute("aria-live", "polite");
-    panel.prepend(closeShare); panel.querySelector("#share-heading").after(summary);
+    const titlebar = make("div", "", "share-titlebar");
+    titlebar.append(panel.querySelector("#share-heading"), closeShare);
+    panel.prepend(titlebar, summary);
     panel.append(panelMessage);
     const refreshSummary = () => {
       summary.replaceChildren();
       if (shareMetaError) return;
       if (shareIsActive()) {
-        const expiry = new Date(shareState.expiresAt);
-        summary.append(make("strong", expiry.getTime() <= Date.now() ? "共有期限が切れています" : "作成時点の手順書を共有中"));
-        if (Number.isFinite(expiry.getTime())) {
-          summary.append(make("span", new Intl.DateTimeFormat("ja-JP", { dateStyle: "medium", timeStyle: "short" }).format(expiry) + " まで"));
+        const expired = shareExpired(shareState);
+        summary.append(make("strong", expired ? "共有期限が切れています" : "作成済みの共有リンク"));
+        const source = make("span", "", "saved-source");
+        source.append(make("b", "保存済みの原稿"), document.createTextNode(savedDraftName(data)));
+        summary.append(make("span", shareDeadline(shareState), "share-deadline"));
+        if (!expired) {
+          const edition = shareToken
+            ? "配布版はリンク作成時点の内容です。修正版を渡すには、共有を停止してリンクを作り直してください。"
+            : "配布版はリンク作成時点の内容です。原稿のタイトルや本文を変更しても、配布版には反映されません。";
+          summary.append(make("p", edition, "edition-note"));
+          summary.append(make("span", "発行者の権限によっては、期限内でも開けないことがあります。"));
         }
+        summary.append(source);
       } else {
-        const images = editorState.steps.filter(step => imageUrlFor(step)).length;
-        summary.append(make("strong", editorState.title || "名称未設定"), make("span", editorState.steps.length + " 手順　画像 " + images + " 枚"));
+        const pending = pendingForDraft(detailData);
+        const images = pending?.images ?? editorState.steps.filter(step => imageUrlFor(step)).length;
+        const contents = make("span", (pending?.steps ?? editorState.steps.length) + " 手順　画像 " + images + " 枚");
+        contents.append(make("span", "メンバーも原稿を閲覧可", "source-readers"));
+        summary.append(make("strong", pending?.title || editorState.title || "名称未設定"), contents);
+        if (pending && dirty) summary.append(make("span", "未保存の変更は配布版に含まれません。"));
       }
     };
+    function expireShare() {
+      if (!shareIsActive() || !shareExpired(shareState)) return false;
+      if (!panel.isConnected || detailData?.manual?.id !== data.manual.id) return true;
+      clearTimeout(shareDeadlineTimer);
+      shareToken = null;
+      const row = panel.querySelector(".share-link");
+      if (row) {
+        const focused = row.contains(document.activeElement);
+        row.querySelector("input").value = "";
+        row.replaceWith(row.querySelector(".danger"));
+        if (focused && !panel.hidden) closeShare.focus();
+      }
+      const note = panel.querySelector(".cloud-note");
+      if (note) note.textContent = expiredNotice;
+      refreshSummary();
+      if (panelMessage.dataset.kind === "success") panelMessage.textContent = "";
+      return true;
+    }
+    function watchShareDeadline() {
+      if (!panel.isConnected || panel.hidden || !shareIsActive() || expireShare()) return;
+      // A 30-day expiry can exceed the maximum single timeout.
+      shareDeadlineTimer = setTimeout(watchShareDeadline, Math.min(2_147_483_647, Date.parse(shareState.expiresAt) - Date.now()));
+    }
     const showShare = open => {
+      clearTimeout(shareDeadlineTimer);
       shareOpen = open; panel.hidden = !open; form.inert = open;
       for (const trigger of [share, mobileShare]) trigger.setAttribute("aria-expanded", String(open));
       if (!open) {
@@ -1712,9 +2023,15 @@ export const CLOUD_MANUAL_JS = `(() => {
       }
       if (!library.hidden) showLibrary(false);
       refreshSummary();
-      panelMessage.textContent = dirty ? "未保存の変更があります。保存してから共有できます。"
+      watchShareDeadline();
+      const retry = panel.querySelector(".share-form[data-issue=retry]");
+      if (retry) retry.querySelector("button[type=submit]").textContent = issueRetryLabel();
+      const sending = panel.querySelector(".share-form[aria-busy=true]");
+      panelMessage.textContent = sending ? creatingLink
+        : retry ? retryNotice
+        : dirty && !shareIsActive() ? "未保存の変更があります。保存してから共有できます。"
         : shareToken && shareIsActive() ? "作成したリンクとパスコードを別々に伝えてください。" : "";
-      panelMessage.dataset.kind = dirty ? "warning" : shareToken ? "success" : "";
+      panelMessage.dataset.kind = sending ? "" : retry || (dirty && !shareIsActive()) ? "warning" : shareToken ? "success" : "";
       panel.scrollTop = 0; closeShare.focus();
     };
     closeShare.addEventListener("click", () => showShare(false));
@@ -1728,7 +2045,8 @@ export const CLOUD_MANUAL_JS = `(() => {
       if (event.key !== "Tab") return;
       const controls = panel.querySelectorAll("button:enabled,input:enabled");
       const last = controls[controls.length - 1];
-      if (event.shiftKey && event.target === closeShare) { event.preventDefault(); last.focus(); }
+      if (event.target === panelMessage) { event.preventDefault(); (event.shiftKey ? last : closeShare).focus(); }
+      else if (event.shiftKey && event.target === closeShare) { event.preventDefault(); last.focus(); }
       else if (!event.shiftKey && event.target === last) { event.preventDefault(); closeShare.focus(); }
     });
     detail.append(form, panel); renderSteps(); syncEditorControls();
@@ -1755,7 +2073,8 @@ export const CLOUD_MANUAL_JS = `(() => {
   async function reconcileSavedDraft(manualId, snapshot) {
     try {
       const latest = await json(workspacePath() + "/manuals/" + encodeURIComponent(manualId));
-      if (latest?.draft?.updatedAt && savedSnapshotMatches(snapshot, latest)) {
+      if (latest?.manual?.id === manualId && (latest.manual.workspaceId === undefined || latest.manual.workspaceId === workspaceId) &&
+          latest.draft?.updatedAt && savedSnapshotMatches(snapshot, latest)) {
         if (detailData?.manual?.id === manualId) detailData = latest;
         mergeServerStepIds(snapshot, latest);
         syncManualListTitle(manualId, latest.draft.title, latest.draft.updatedAt);
@@ -1971,6 +2290,8 @@ export const CLOUD_MANUAL_JS = `(() => {
       shareToken = null;
       shareState = shareResult.state;
       shareMetaError = shareResult.error;
+      if (shareIsActive() || (sharePending && !shareMetaError && sharePending.manualId === id &&
+          (!pendingForDraft(data) || shareExpired(sharePending.body)))) sharePending = null;
       renderDetail(data);
       renderList();
       setMessage(shareOpen ? "" : "手順書を表示しています。");
@@ -2122,5 +2443,5 @@ export function renderCloudManualsPage({ workspaceId = "", assetVersion = "", mo
   const assetName = sample ? "manual-sample" : "cloud-manual";
   const version = assetVersion ? `?v=${encodeURIComponent(assetVersion)}` : "";
   const safeWorkspaceId = String(workspaceId).replace(/[&<>"']/g, "");
-  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${sample ? "サンプル | " : ""}手順書 | めっちゃマニュアル</title><link rel="stylesheet" href="/assets/${assetName}.css${version}"></head><body><main id="cloud-manuals" class="cloud-shell" data-workspace-id="${sample ? "" : safeWorkspaceId}" data-editor-mode="${sample ? "sample" : "cloud"}"><header class="cloud-header"><div><p aria-hidden="true" class="cloud-brand-name">めっちゃマニュアル</p><h1>${sample ? "サンプルの手順書（保存されません）" : "保存した手順書"}</h1></div></header><p id="cloud-message" class="cloud-message" role="status" aria-live="polite"></p><div class="cloud-grid"><section id="manual-library" class="cloud-panel manual-library" aria-labelledby="cloud-list-heading"><div class="library-heading"><h2 id="cloud-list-heading">手順書一覧</h2><span id="manual-count" role="status"></span><button type="button" class="secondary manual-library-close" aria-label="一覧を閉じる">閉じる</button></div><div class="library-tools">${sample ? "" : '<p data-sample-import-entry></p>'}<label for="manual-search" class="sr-only">手順書を検索</label><input id="manual-search" class="manual-search" type="search" placeholder="タイトルで検索" autocomplete="off"></div><div id="cloud-list" class="cloud-list"></div></section><section class="cloud-panel" aria-labelledby="cloud-detail-heading"><h2 id="cloud-detail-heading" class="sr-only">手順書の内容</h2><div id="cloud-detail"><p class="cloud-note">一覧から手順書を選んでください。</p></div></section></div></main>${sample ? "" : `<script src="/assets/editor-tools.js${version}" defer></script>`}<script src="/assets/${assetName}.js${version}" defer></script></body></html>`;
+  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${sample ? "サンプル | " : ""}手順書 | めっちゃマニュアル</title><link rel="stylesheet" href="/assets/${assetName}.css${version}"></head><body><main id="cloud-manuals" class="cloud-shell" data-workspace-id="${sample ? "" : safeWorkspaceId}" data-editor-mode="${sample ? "sample" : "cloud"}"><header class="cloud-header"><div><p aria-hidden="true" class="cloud-brand-name">めっちゃマニュアル</p><h1>${sample ? "サンプルの手順書（保存されません）" : "保存した手順書"}</h1>${sample ? "" : '<p class="library-scope"><strong>個人ワークスペースの原稿</strong><span>保存先のメンバーも閲覧できます。</span><span>参加先の手順書はこの一覧に表示されません。</span></p>'}</div></header><p id="cloud-message" class="cloud-message" role="status" aria-live="polite"></p><div class="cloud-grid"><section id="manual-library" class="cloud-panel manual-library" aria-labelledby="cloud-list-heading"><div class="library-heading"><h2 id="cloud-list-heading">手順書一覧</h2><span id="manual-count" role="status"></span><button type="button" class="secondary manual-library-close" aria-label="一覧を閉じる">閉じる</button></div><div class="library-tools">${sample ? "" : '<p data-sample-import-entry></p>'}<label for="manual-search" class="sr-only">手順書を検索</label><input id="manual-search" class="manual-search" type="search" placeholder="タイトルで検索" autocomplete="off"></div><div id="cloud-list" class="cloud-list"></div></section><section class="cloud-panel" aria-labelledby="cloud-detail-heading"><h2 id="cloud-detail-heading" class="sr-only">手順書の内容</h2><div id="cloud-detail"><p class="cloud-note">一覧から手順書を選んでください。</p></div></section></div></main>${sample ? "" : `<script src="/assets/editor-tools.js${version}" defer></script>`}<script src="/assets/${assetName}.js${version}" defer></script></body></html>`;
 }

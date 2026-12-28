@@ -1,10 +1,55 @@
-export const ONBOARDING_CSS = `:root{color-scheme:light;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#163536;background:#edf8f8}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px 0;background:linear-gradient(145deg,#eaf8fb,#f8fbfc 48%,#e9f8f0)}main{width:min(700px,calc(100% - 32px));padding:clamp(24px,5vw,40px);background:rgba(255,255,255,.96);border:1px solid #fff;border-radius:24px;box-shadow:0 18px 44px #1635361f}.brand{display:flex;align-items:center;gap:10px;margin-bottom:28px;color:#075e5b;font-weight:800}.brand img{width:40px;height:40px;object-fit:contain;border-radius:10px}.eyebrow{margin:0 0 8px;color:#087f7a;font-size:.75rem;font-weight:800;letter-spacing:.08em}h1{margin:0 0 12px;color:#163536;font-size:clamp(1.6rem,4vw,2.15rem);line-height:1.2;letter-spacing:-.02em}p{line-height:1.65}.intro{margin:0 0 24px;color:#476263}.prep{display:flex;align-items:center;gap:16px;margin:0 0 24px;padding:16px;border:1px solid #bdebf1;border-radius:16px;background:#f1fbfc}.prep img{width:72px;height:72px;flex:0 0 72px;object-fit:contain}.prep p{margin:0;color:#075e5b;font-weight:800;line-height:1.5}.flow{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:0 0 24px;padding:0;list-style:none}.step{display:flex;align-items:center;gap:8px;min-height:48px;padding:10px 12px;border-radius:12px;background:#f5f8f8;color:#476263;font-size:.88rem;font-weight:700}.step-number{display:grid;place-items:center;width:24px;height:24px;flex:0 0 24px;border-radius:50%;background:#dceeed;color:#075e5b;font-size:.8rem}.boundary{margin:0 0 20px;color:#476263;font-size:.9rem}.notice{margin:0 0 20px;padding:14px 16px;border-radius:12px;background:#e9f8f0;border:1px solid #a7e3c2;color:#205b48;line-height:1.55}.success{background:#e9f8f0;border-color:#a7e3c2;color:#146b42}.error{background:#fff1ee;border-color:#f4b4a8;color:#a53c2b}.actions{display:flex;flex-direction:column;align-items:flex-start;gap:10px}.action-note{margin:0;color:#607273;font-size:.82rem}.status-label{display:block;margin-bottom:6px;color:#476263;font-size:.76rem;font-weight:800}button{width:min(100%,280px);min-height:48px;padding:12px 18px;border:0;border-radius:12px;background:#087f7a;color:#fff;font-weight:800;cursor:pointer;transition:transform 120ms ease-out,background-color 120ms ease-out}button:hover{background:#075e5b}button:active{transform:scale(.98)}button:disabled{opacity:.55;cursor:not-allowed}button.terminal-state,button.terminal-state:hover{opacity:1;background:#f2f6f7;color:#476263;border:1px solid #789099;font-weight:600;cursor:default}button.terminal-state:active{transform:none}:focus-visible{outline:3px solid #fff;outline-offset:2px;box-shadow:0 0 0 5px #1d4ed8}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}@media(max-width:560px){body{padding:12px 0}main{width:min(100% - 20px,700px);padding:24px 20px;border-radius:20px}.brand{margin-bottom:24px}.prep{align-items:flex-start}.flow{grid-template-columns:1fr;gap:8px}.step{min-height:44px}.actions button{width:100%}}@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition-duration:.01ms!important;animation-duration:1ms!important;animation-iteration-count:1!important}button:active{transform:none}}
+export const ONBOARDING_CSS = `:root{color-scheme:light;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#163536;background:#edf8f8}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px 0;background:linear-gradient(145deg,#eaf8fb,#f8fbfc 48%,#e9f8f0)}main{width:min(700px,calc(100% - 32px));padding:clamp(24px,5vw,40px);background:rgba(255,255,255,.96);border:1px solid #fff;border-radius:24px;box-shadow:0 18px 44px #1635361f}.brand{display:flex;align-items:center;gap:10px;margin-bottom:28px;color:#075e5b;font-weight:800}.brand img{width:40px;height:40px;object-fit:contain;border-radius:10px}.eyebrow{margin:0 0 8px;color:#087f7a;font-size:.75rem;font-weight:800;letter-spacing:.08em}h1{margin:0 0 12px;color:#163536;font-size:clamp(1.6rem,4vw,2.15rem);line-height:1.2;letter-spacing:-.02em}p{line-height:1.65}.intro{margin:0 0 24px;color:#476263}.prep{display:flex;align-items:center;gap:16px;margin:0 0 24px;padding:16px;border:1px solid #bdebf1;border-radius:16px;background:#f1fbfc}.prep img{width:72px;height:72px;flex:0 0 72px;object-fit:contain}.prep p{margin:0;color:#075e5b;font-weight:800;line-height:1.5}.flow{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:0 0 24px;padding:0;list-style:none}.step{display:flex;align-items:center;gap:8px;min-height:48px;padding:10px 12px;border-radius:12px;background:#f5f8f8;color:#476263;font-size:.88rem;font-weight:700}.step-number{display:grid;place-items:center;width:24px;height:24px;flex:0 0 24px;border-radius:50%;background:#dceeed;color:#075e5b;font-size:.8rem}.boundary{margin:0 0 20px;color:#476263;font-size:.9rem}.notice{margin:0 0 20px;padding:14px 16px;border-radius:12px;background:#e9f8f0;border:1px solid #a7e3c2;color:#205b48;line-height:1.55}.success{background:#e9f8f0;border-color:#a7e3c2;color:#146b42}.error{background:#fff1ee;border-color:#f4b4a8;color:#a53c2b}.actions{display:flex;flex-direction:column;align-items:flex-start;gap:10px}.action-note{margin:0;color:#607273;font-size:.82rem}.status-label{display:block;margin-bottom:6px;color:#476263;font-size:.76rem;font-weight:800}button{width:min(100%,280px);min-height:48px;padding:12px 18px;border:0;border-radius:12px;background:#087f7a;color:#fff;font-weight:800;cursor:pointer;transition:transform 120ms ease-out,background-color 120ms ease-out}button:hover{background:#075e5b}button:active{transform:scale(.98)}button:disabled{opacity:.55;cursor:not-allowed}button.terminal-state,button.terminal-state:hover{opacity:1;background:#f2f6f7;color:#476263;border:1px solid #789099;font-weight:600;cursor:default}button.terminal-state:active{transform:none}:focus-visible{outline:3px solid #fff;outline-offset:2px;box-shadow:0 0 0 5px #1d4ed8}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}@media(max-width:560px){body{padding:12px 0}main{width:min(100% - 20px,700px);padding:24px 20px;border-radius:20px}.brand{margin-bottom:24px}.prep{align-items:flex-start}.flow{grid-template-columns:1fr;gap:8px}.step{min-height:44px}.actions button{width:100%}}@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}button:active{transform:none}}
 /* Quiet setup state, matching the editor rather than a second landing page. */
 body{background:#f2f6f7;color:#183039}main{border:1px solid #d7e2e5;border-top:4px solid #087f7a;border-radius:12px;box-shadow:0 8px 32px #18303909}.brand{margin-bottom:32px;font-size:14px}.brand img{width:36px;height:36px}.eyebrow{font-size:13px;letter-spacing:.04em}h1{font-size:clamp(26px,4vw,34px);line-height:1.4}.intro{font-size:16px;line-height:1.75}.prep{background:transparent;padding:0;border:0;gap:14px}.prep img{width:48px;height:48px;flex-basis:48px}.prep p{font-size:14px;font-weight:600}.flow{gap:8px}.step{background:#f3f7f7;border-radius:8px;font-size:14px;line-height:1.5;padding:12px}.step-number{border-radius:7px;font-variant-numeric:tabular-nums}.boundary{font-size:14px;line-height:1.75}.notice{border-radius:8px;font-size:15px;line-height:1.75}.status-label{font-size:13px}.action-note{font-size:13px;line-height:1.65}button{font:600 16px/1.5 system-ui;border-radius:8px}.actions{gap:12px}.actions>div{width:100%}.actions .notice{margin-bottom:0}@media(max-width:560px){main{border-radius:10px;padding:24px 20px}.brand{margin-bottom:24px}.flow{grid-template-columns:1fr}.step{min-height:44px}.prep{margin-bottom:20px}}
 
 .recovery-guide{padding:20px 0 4px;border-top:1px solid #d7e2e5;line-height:1.75}.recovery-guide h2{font-size:18px;margin:0 0 12px}.recovery-guide ol{margin:0;padding-left:24px;display:grid;gap:12px;font-size:14px;color:#476263}
 
-.save-summary{width:100%;padding:20px;border:1px solid #cde3e2;border-radius:12px;background:#f3f9f8}.save-summary h2{margin:0 0 12px;font-size:18px}.save-summary p{margin:8px 0;overflow-wrap:anywhere}.save-summary-actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:16px}[hidden]{display:none!important}
+.save-summary {width:100%;scroll-margin-block:14px;padding:clamp(14px,3vw,22px);border:1px solid #bccfcd;border-radius:12px;background:white;line-height:1.55}
+.save-summary h2 {font-size:18px;margin:0 0 14px;scroll-margin:16px}
+.save-summary p {margin:0;overflow-wrap:anywhere;line-break:strict}
+.save-summary :focus-visible {outline:3px solid #125eae;outline-offset:4px;border-radius:5px}
+.save-record {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:4px 12px}
+#save-title {font-size:18px;font-weight:700}
+#save-workspace,#save-destination-note {grid-column:1/-1;margin-top:4px}
+#save-workspace {color:#084e4b;font-weight:700}
+#save-destination-note {color:#704700;background:#fff6dd;padding:8px 12px;border-radius:7px}
+#save-destination-note:empty {display:none}
+.save-summary #save-counts,.save-purpose {font-size:14px;color:#425b60}
+.save-purpose {display:flex;column-gap:20px;row-gap:4px;flex-wrap:wrap;margin:8px 0 14px}
+.save-access {display:flex;align-items:start;gap:10px;color:#1a514c;font-size:14px;line-height:1.7;background:#eaf7f1;padding:12px 14px;border-radius:8px}
+.save-access svg {width:20px;flex:none;margin-top:2px}
+.save-access strong {display:block;color:#133e3b;font-size:15px}
+.save-summary-actions {display:flex;gap:12px;margin-top:18px}
+.save-summary-actions #save-confirm {width:auto;flex:1;min-width:0;background:#08645f}
+.save-summary-actions #save-confirm:hover {background:#044d48}
+.save-summary-actions #save-cancel {width:auto;min-width:100px}
+.save-summary[data-destination="unnamed"] #save-confirm {color:#714600;background:#fff;border:1px solid #a66e1b}
+.save-summary[data-destination="unnamed"] #save-confirm:hover {background:#fff4d7}
+.save-summary[data-destination="unnamed"] #save-cancel {color:#fff;background:#08645f;border-color:#08645f}
+.save-summary[data-destination="unnamed"] #save-cancel:hover {background:#044d48}
+.save-summary[data-destination="unnamed"] #save-destination-note {border-inline-start:3px solid #aa7118;text-wrap:pretty}
+#onboarding:has(.save-summary:not([hidden])) :is(.prep,.flow,.boundary,.status-label,#bootstrap,.action-note) {display:none}
+#onboarding:has(.save-summary:not([hidden])) .brand {margin-bottom:14px}
+#onboarding:has(.save-summary:not([hidden])) .intro {margin-bottom:12px}
+#onboarding:has(.save-summary:not([hidden])) .notice {background:transparent;border:0;padding:0;color:#435c60}
+#onboarding:has(#status.cancelled) :is(.intro,.prep,.flow,.boundary,.status-label,#bootstrap,.action-note) {display:none}
+#onboarding:has(#status.cancelled) .brand {margin-bottom:16px}
+#status.cancelled {background:#f2f6f7;border-color:#d7e2e5;color:#243f47;padding:16px;text-wrap:pretty}
+#status.cancelled:focus-visible {outline:3px solid #125eae;outline-offset:4px}
+@media(max-width:520px){
+  .save-record {grid-template-columns:minmax(0,1fr)}
+  #save-title {font-size:17px}
+  .save-access {padding:10px 12px}
+  .save-access svg {display:none}
+  .save-summary-actions {flex-wrap:wrap;gap:8px}
+  .save-summary-actions #save-confirm {flex-basis:153px;padding-inline:8px}
+  .save-summary-actions #save-cancel {min-width:76px;flex:1 0 76px;padding-inline:8px}
+}
+@media(prefers-reduced-motion:no-preference){
+  .save-summary:not([hidden]) {animation:save-in 180ms ease-out}
+}
+@media(forced-colors:active){.save-access,#save-destination-note {border:1px solid CanvasText}}
+[hidden]{display:none!important}
 
 .notice.warning{background:#fff8e8;border-color:#ddc48c;color:#6b4f00}.onboarding-retry{background:#fff;color:#183039;border:1px solid #789099}.onboarding-retry:hover{background:#edf4f4}
 #onboarding[data-result-only] :is(.prep,.flow,.boundary){display:none}
@@ -696,7 +741,7 @@ export const ONBOARDING_JS = `(() => {
     }
     throw new Error("保存結果を確認できませんでした。元の下書きを保持しています。");
   }
-  async function confirmSave(prepared, context, bootstrapPayload) {
+  async function confirmSave(prepared, context, bootstrapPayload, resuming) {
     const summary = document.querySelector("#save-summary");
     const confirm = document.querySelector("#save-confirm");
     const cancel = document.querySelector("#save-cancel");
@@ -712,10 +757,29 @@ export const ONBOARDING_JS = `(() => {
     const matchesDestination = !prepared.cloudRef || prepared.cloudRef.workspaceId === bootstrapPayload.workspaceId;
     workspace.hidden = !workspaceName.trim() || !matchesDestination;
     workspace.textContent = workspace.hidden ? "" : "保存先：" + workspaceName;
+    const destinationNote = document.querySelector("#save-destination-note");
+    destinationNote.textContent = workspace.hidden
+      ? "保存先の名前を表示できません。" + (resuming ? "前回と同じ保存先で再開します。"
+        : !matchesDestination ? "更新先は今の個人の保存先と異なります。" : "")
+        + "保存先が分からない場合は「やめる」を選んでください。" : "";
+    // A recovery never uses a fresh bootstrap name. Keep the way back first
+    // in keyboard order when the actual destination cannot be named.
+    summary.setAttribute?.("data-destination", workspace.hidden ? "unnamed" : "named");
+    confirm.parentElement?.prepend(workspace.hidden ? cancel : confirm);
+    confirm.textContent = resuming ? "同じ保存を再開する" : "この内容で保存する";
+    document.querySelector("#save-link-note").textContent = (action === "share"
+      ? "リンクは保存後に「共有設定」で作成します。" : "保存だけでは共有リンクは作成されません。")
+      + (prepared.cloudRef ? "すでに配布したリンクの内容は変わりません。" : "");
     summary.hidden = false;
     setButton("保存内容を確認してください", true);
-    message("保存する内容を確認してください。まだ手順書本文と画像は送信していません。");
-    confirm.focus();
+    message(resuming ? "前回の保存は結果が未確定です。内容を確認して同じ保存を再開できます。"
+      : "この確認ではまだ手順書の本文と画像を送信していません。");
+    document.querySelector("#save-summary-heading").focus();
+    // A phone can still be scrolled to the former prepare button.
+    const bounds = summary.getBoundingClientRect?.();
+    if (bounds && (bounds.top < 8 || bounds.bottom > innerHeight - 8)) {
+      summary.scrollIntoView({ block: bounds.height > innerHeight - 28 ? "start" : "nearest", behavior: "instant" });
+    }
     const accepted = await new Promise((resolve) => {
       confirm.onclick = () => resolve(true);
       cancel.onclick = () => resolve(false);
@@ -723,11 +787,14 @@ export const ONBOARDING_JS = `(() => {
     confirm.onclick = null;
     cancel.onclick = null;
     summary.hidden = true;
-    status.focus();
     if (!accepted) {
-      message("保存をやめました。この確認では何も送信していません。下書きは拡張機能に残っています。編集画面のタブに戻り、保存・共有を選び直せます。");
+      document.querySelector("h1")?.replaceChildren?.("編集画面に戻れます");
+      message(resuming
+        ? "保存をやめました。この確認では何も送信していません。下書きは拡張機能に残っています。前回の送信は取り消されません。編集画面のタブで保存状況を確認してください。"
+        : "保存をやめました。この確認では何も送信していません。下書きは拡張機能に残っています。編集画面のタブに戻り、保存・共有を選び直せます。", "cancelled");
       setButton("下書きは拡張機能に残っています", true);
     }
+    status.focus();
     return accepted;
   }
   async function claimDraft(context, bootstrapPayload) {
@@ -749,7 +816,7 @@ export const ONBOARDING_JS = `(() => {
     if (navigationChanged()) return false;
     claimManualForWeb(confirmationPrepared);
     if (existing?.draftFingerprint && confirmationPrepared.draftFingerprint !== existing.draftFingerprint) throw new Error("下書きが変更されたため保存を停止しました。拡張機能からもう一度進めてください。");
-    if (!await confirmSave(confirmationPrepared, context, bootstrapPayload)) return false;
+    if (!await confirmSave(confirmationPrepared, context, bootstrapPayload, Boolean(resumeIntentId))) return false;
     const operationId = context.operationId;
     try { ensureFinalizeWriteAllowed(context); } catch (error) {
       if (context.state === "expired") return showExpiredHandoff();
@@ -1004,5 +1071,5 @@ export const ONBOARDING_JS = `(() => {
 
 export function renderOnboardingContinuePage({ bootstrapEnabled = false, assetVersion = "" } = {}) {
   const version = assetVersion ? `?v=${encodeURIComponent(assetVersion)}` : "";
-  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>保存先を準備する | めっちゃマニュアル</title><link rel="stylesheet" href="/assets/onboarding.css${version}"></head><body><main id="onboarding" data-claim-protocol="2" data-bootstrap-enabled="${bootstrapEnabled ? "true" : "false"}"><div class="brand"><img src="/assets/meccha-manual-logo-mark.png" width="40" height="40" alt="めっちゃマニュアル"><span>めっちゃマニュアル</span></div><p class="eyebrow">保存・共有</p><h1>手順書を保存する準備</h1><p class="intro">ログインを確認したあと、手順書をワークスペース（手順書を保存する場所です）に保存します。</p><div class="prep"><img src="/assets/meccha-manual-mascot-me-clear-eyes.png" width="72" height="72" alt="めっちゃマニュアルのキャラクター"><p>ログインを確認してから、保存へ進みます。</p></div><ol class="flow" aria-label="保存までの流れ"><li class="step"><span class="step-number" aria-hidden="true">1</span><span>ログインを確認</span></li><li class="step"><span class="step-number" aria-hidden="true">2</span><span>保存先を準備</span></li><li class="step"><span class="step-number" aria-hidden="true">3</span><span>手順書を保存</span></li></ol><p class="boundary">保存する内容を確認して「この内容で保存する」を押すまで、手順書本文と画像は送信しません。保存するだけでは共有されません。</p><div class="actions"><div><span class="status-label">現在の状態</span><p class="notice" id="status" tabindex="-1" role="status" aria-live="polite">ログイン済みの場合は、保存先の準備を開始できます。</p></div><section id="save-summary" class="save-summary" aria-labelledby="save-summary-heading" hidden><h2 id="save-summary-heading">保存する内容</h2><p id="save-title"></p><p id="save-workspace" hidden></p><p id="save-counts"></p><p id="save-purpose"></p><p id="save-mode"></p><p id="save-logo" hidden>ロゴも保存します。</p><div class="save-summary-actions"><button id="save-confirm" type="button">この内容で保存する</button><button id="save-cancel" class="onboarding-retry" type="button">やめる</button></div></section><button id="bootstrap" type="button">保存先を準備する</button><p class="action-note">保存後の共有設定は、手順書の画面で行えます。</p></div><p class="sr-only" aria-live="polite"></p></main><script src="/assets/onboarding.js${version}" defer></script></body></html>`;
+  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>保存先を準備する | めっちゃマニュアル</title><link rel="stylesheet" href="/assets/onboarding.css${version}"></head><body><main id="onboarding" data-claim-protocol="2" data-bootstrap-enabled="${bootstrapEnabled ? "true" : "false"}"><div class="brand"><img src="/assets/meccha-manual-logo-mark.png" width="40" height="40" alt="めっちゃマニュアル"><span>めっちゃマニュアル</span></div><p class="eyebrow">保存・共有</p><h1>手順書を保存する準備</h1><p class="intro">ログインを確認したあと、手順書をワークスペース（手順書を保存する場所です）に保存します。</p><div class="prep"><img src="/assets/meccha-manual-mascot-me-clear-eyes.png" width="72" height="72" alt="めっちゃマニュアルのキャラクター"><p>ログインを確認してから、保存へ進みます。</p></div><ol class="flow" aria-label="保存までの流れ"><li class="step"><span class="step-number" aria-hidden="true">1</span><span>ログインを確認</span></li><li class="step"><span class="step-number" aria-hidden="true">2</span><span>保存先を準備</span></li><li class="step"><span class="step-number" aria-hidden="true">3</span><span>手順書を保存</span></li></ol><p class="boundary">保存する内容を確認して「この内容で保存する」を押すまで、手順書本文と画像は送信しません。保存先のメンバーも保存した原稿を閲覧できます。共有リンクの作成は別の操作です。</p><div class="actions"><div><span class="status-label">現在の状態</span><p class="notice" id="status" tabindex="-1" role="status" aria-live="polite">ログイン済みの場合は、保存先の準備を開始できます。</p></div><section id="save-summary" class="save-summary" aria-labelledby="save-summary-heading" hidden><h2 id="save-summary-heading" tabindex="-1">保存する内容</h2><div class="save-record"><p id="save-title"></p><p id="save-counts"></p><p id="save-workspace" hidden></p><p id="save-destination-note"></p></div><div class="save-purpose"><p id="save-purpose"></p><p id="save-mode"></p><p id="save-logo" hidden>ロゴも保存します。</p></div><div id="save-access" class="save-access"><svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2 20a7 7 0 0 1 14 0m0-15a3.5 3.5 0 0 1 0 6.5M18 14a6 6 0 0 1 4 6"/></svg><p><strong>保存先のメンバーも、保存した原稿を閲覧できます。</strong><span id="save-link-note">保存だけでは共有リンクは作成されません。</span></p></div><div class="save-summary-actions"><button id="save-confirm" type="button" aria-describedby="save-title save-counts save-workspace save-destination-note save-mode save-access">この内容で保存する</button><button id="save-cancel" class="onboarding-retry" type="button">やめる</button></div></section><button id="bootstrap" type="button">保存先を準備する</button><p class="action-note">保存後の共有設定は、手順書の画面で行えます。</p></div><p class="sr-only" aria-live="polite"></p></main><script src="/assets/onboarding.js${version}" defer></script></body></html>`;
 }
