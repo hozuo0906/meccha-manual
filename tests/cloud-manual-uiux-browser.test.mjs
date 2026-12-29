@@ -533,7 +533,13 @@ test("TSM 原稿の説明を修正すると、自動見出しだけが手順一�
     conflict = true;
     await original.press("Control+s");
     await page.locator("#cloud-message.error").filter({hasText:"別の編集結果"}).waitFor();
-    for (const height of [420, 240]) {
+    const notice = page.locator("#cloud-message.error");
+    for (const [height, lines] of [[420, 0], [420, 3], [341, 0], [240, 0]]) {
+      // Different system fonts wrap the same Japanese warning onto two or three lines.
+      await notice.evaluate((el, lines) => {
+        if (lines) el.style.minHeight = "74px";
+        else el.style.removeProperty("min-height");
+      }, lines);
       await page.setViewportSize({width:390,height});
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       assert.ok(await original.evaluate(el => {
@@ -546,10 +552,10 @@ test("TSM 原稿の説明を修正すると、自動見出しだけが手順一�
           [box.top + 4, box.bottom - 4].every(y => document.elementFromPoint(box.left + 12, y) === el);
       }), "保存競合の案内と説明の入力位置が同時に見える 高さ " + height);
       assert.equal(await original.inputValue(), remaining);
-      if (height === 420) assert.ok(await original.evaluate(el => {
+      assert.ok(await original.evaluate(el => {
         const actions = el.closest(".cloud-step").querySelector(".cloud-step-actions");
         return actions.getBoundingClientRect().bottom + 5 <= el.closest(".manual-step-center").getBoundingClientRect().bottom;
-      }), "保存競合の案内が出ても操作列が下部のバーと重ならない");
+      }), "保存競合の案内が出ても操作列が下部のバーと重ならない 高さ " + height + " 追加の折り返し " + lines);
     }
     await page.setViewportSize({width:390,height:844});
     await page.waitForFunction(() => {

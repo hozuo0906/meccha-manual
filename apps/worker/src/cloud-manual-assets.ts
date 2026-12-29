@@ -673,11 +673,12 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
   .manual-toolbar {padding-block:4px;row-gap:0}
   .manual-mobile-actions {padding-block:4px max(4px,env(safe-area-inset-bottom))}
   .cloud-step label {gap:4px}
+  .manual-instruction-row {min-height:34px}
   .cloud-step textarea {min-height:96px;padding:6px 10px;line-height:1.55}
 }
 /* A keyboard or a save warning can leave less than one editable line.
    In that case allow the toolbar to scroll out of the way. */
-@media screen and (max-width:760px) and (max-height:340px) {
+@media screen and (max-width:760px) and (max-height:400px) {
   .manual-editor {overflow-y:auto}
   .manual-workspace {min-height:136px}
   .manual-step-center {overscroll-behavior-y:auto}
@@ -724,6 +725,11 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
     }
     @media (max-height:480px), (min-width:761px) and (max-height:820px) {
       .cloud-step textarea {min-height:min(72px,max(48px,100cqh))}
+    }
+    @media (max-width:559px) and (max-height:480px) {
+      /* A third line in the warning can leave only two lines for typing. */
+      .is-editing:has(> .cloud-message.error:not(:empty)) .cloud-step textarea {min-height:min(72px,max(64px,100cqh - 82px))}
+      .is-editing:has(> .cloud-message.error:not(:empty)) .cloud-step:has(textarea:focus) {padding-block-end:28px}
     }
   }
 }
@@ -1801,12 +1807,19 @@ export const CLOUD_MANUAL_JS = `(() => {
     }
     let { top, bottom } = control.getBoundingClientRect();
     if (instruction) {
+      const fieldTop = top;
       const label = control.closest(".manual-instruction")?.getBoundingClientRect();
       if (label && bottom - label.top <= space) top = label.top;
       const actions = includeActions && control.closest(".cloud-step")?.querySelector(".cloud-step-actions");
       if (actions) {
         const edge = actions.getBoundingClientRect().bottom;
         if (edge - top <= space) bottom = edge;
+        else if (message.classList.contains("error") && edge - fieldTop <= space) {
+          // A multi-line warning can displace the label. Retain the cursor
+          // and actions without leaving half a label above the input.
+          pane.scrollTop += Math.floor(fieldTop - view.top - gap);
+          return;
+        }
       }
     }
     // Keep the cursor, selection and outline position unchanged.
