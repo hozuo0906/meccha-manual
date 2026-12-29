@@ -9,6 +9,7 @@ test("cloud manual sharing requires confirmation, keeps token in memory, and sto
   const workspaceId = "workspace-share";
   const manualId = "manual-share";
   let share = null;
+  const savedAt = new Date(Date.now() - 60000).toISOString();
   let createBody = null;
   const createBodies = [];
   let failPostOnce = false;
@@ -27,7 +28,7 @@ test("cloud manual sharing requires confirmation, keeps token in memory, and sto
     if (url.pathname === "/assets/editor-tools.js") { response.writeHead(200,{"content-type":"application/javascript"});response.end(EDITOR_TOOLS_JS);return; }
     if (url.pathname === "/assets/cloud-manual.js") { response.setHeader("content-type", "application/javascript; charset=utf-8"); response.end(CLOUD_MANUAL_JS); return; }
     if (url.pathname === `/api/workspaces/${workspaceId}/manuals` && request.method === "GET") { json(200, { manuals: [{ id: manualId, title: "共有テスト" }] }); return; }
-    if (url.pathname === `/api/workspaces/${workspaceId}/manuals/${manualId}` && request.method === "GET") { json(200, { manual: { id: manualId, title: "共有テスト" }, draft: { id: "draft-1", contentVersion: "0123456789abcdef0123456789abcdef", title: "共有テスト", description: "説明", updatedAt: "v1" }, steps: [{ id: "step-1", position: 1, title: "手順", instruction: "操作" }], permissions: { canEdit: true } }); return; }
+    if (url.pathname === `/api/workspaces/${workspaceId}/manuals/${manualId}` && request.method === "GET") { json(200, { manual: { id: manualId, title: "共有テスト" }, draft: { id: "draft-1", contentVersion: "0123456789abcdef0123456789abcdef", title: "共有テスト", description: "説明", updatedAt: savedAt }, steps: [{ id: "step-1", position: 1, title: "手順", instruction: "操作" }], permissions: { canEdit: true } }); return; }
     if (url.pathname === `/api/workspaces/${workspaceId}/manuals/${manualId}/share-links`) {
       actors.push(request.headers["x-expected-user-id"]);
       if (request.method === "GET") { json(200, { share }); return; }
@@ -212,16 +213,31 @@ test("cloud manual sharing requires confirmation, keeps token in memory, and sto
     await showSharing();
     await assertExpired();
     await page.clock.setFixedTime(new Date());
+    share.issuedTitle = "共有テスト";
+    share.createdAt = new Date(Date.parse(savedAt) - 120000).toISOString();
     await page.reload();
     await page.getByRole("button", { name: "共有テスト" }).click();
     await page.getByRole("button", { name: "共有", exact: true }).click();
-    await page.getByText("共有リンクを再表示できません。新しく作成するには、先に現在の共有を停止してください。").waitFor();
+    await page.getByText("共有リンクを再表示できません。", {exact:true}).waitFor();
     assert.match(await drawer.innerText(), /作成済みの共有リンク/u);
     assert.doesNotMatch(await drawer.innerText(), /共有中です/u);
     assert.match(await drawer.locator(".edition-note").innerText(), /リンク作成時点の内容.*反映されません/u);
-    assert.equal(await drawer.locator(".saved-source").textContent(), "保存済みの原稿共有テスト");
+    assert.equal(await summary.locator(".issued-title bdi").textContent(), "共有テスト");
+    assert.equal(await summary.locator(".issued-title + .saved-source bdi").textContent(), "共有テスト");
+    assert.equal(await summary.locator(".saved-source b").textContent(), "保存済みの原稿");
+    assert.equal(await summary.locator("time").count(), 2);
+    assert.notEqual(await summary.locator(".issued-title time").innerText(), await summary.locator(".saved-source time").innerText());
+    assert.match(await summary.locator(".later-save").innerText(), /同じ題名.*発行後に保存/u);
+    assert.match(await summary.locator(".edition-note").innerText(), /共有を停止してリンクを作り直して/u);
+    assert.equal(await drawer.locator(".share-reference b").innerText(), "管理者へ渡す控え番号");
     const referenceCopy = drawer.getByRole("button", { name: "控え番号をコピー", exact: true });
     await page.setViewportSize({width:320,height:568});
+    const stopShare = drawer.getByRole("button", { name:"共有を停止", exact:true });
+    assert.ok(await stopShare.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight &&
+      el.getBoundingClientRect().bottom <= document.querySelector(".share-reference").getBoundingClientRect().top),
+      "再発行前の停止操作を、管理者への引き継ぎより先に示す");
+    assert.ok(await referenceCopy.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight),
+      "短い画面でも停止操作に続けて控え番号をコピーできる");
     await page.evaluate(() => { globalThis.__collectReceipt = true; });
     await referenceCopy.click();
     assert.equal(await page.evaluate(() => globalThis.__testReceipt === "share-1"), true, "入力欄やURLを含めず番号だけを渡す");
@@ -244,6 +260,7 @@ test("cloud manual sharing requires confirmation, keeps token in memory, and sto
     assert.equal(revokeBody, null);
     assert.match(confirmation, /保存済みの原稿.*共有テスト/u);
     assert.ok(confirmation.includes(deadline));
+    assert.match(confirmation, /発行日時.*\d{1,2}:\d{2}:\d{2}/u);
     assert.ok(!confirmation.includes(createBody.token));
     assert.ok(!confirmation.includes(createBody.passcode));
     page.once("dialog", dialog => dialog.accept());

@@ -104,6 +104,7 @@ test("cloud library, step navigation, edit history, delayed save and complete pr
     assetId: "img-" + (index + 1), assetUrl: "/image-" + (index + 1) + ".svg"
   }));
   const held = Promise.withResolvers(), reached = Promise.withResolvers();
+  const slowImage = Promise.withResolvers();
   const browser = await chromium.launch({channel:"chromium", headless:true});
   try {
     let writes = 0, failImage = false;
@@ -124,6 +125,7 @@ test("cloud library, step navigation, edit history, delayed save and complete pr
       if (pathname === "/assets/editor-tools.js") return send(EDITOR_TOOLS_JS, "application/javascript");
       if (pathname.startsWith("/image-")) {
         if (failImage && pathname === "/image-2.svg") return send({}, "application/json", 503);
+        if (pathname === "/image-2.svg" && new URL(request.url()).searchParams.has("revision")) await slowImage.promise;
         return send('<svg xmlns="http://www.w3.org/2000/svg" width="500" height="260"><rect width="500" height="260" fill="#eff9f7"/></svg>', "image/svg+xml");
       }
       if (pathname === api) return send({manuals:[manual, {id:"unrelated", title:"別の手順書"}]});
@@ -136,7 +138,11 @@ test("cloud library, step navigation, edit history, delayed save and complete pr
         writes++;
         const payload = request.postDataJSON();
         steps[1].instruction = payload.steps[1].instruction;
-        draft.updatedAt = "v2";
+        // A distinct URL also exercises waiting for the image when the first
+        // response would otherwise be available in the document image cache.
+        steps[1].assetUrl = "/image-2.svg?revision=" + (writes + 1);
+        steps[1].title = payload.steps[1].title;
+        draft.updatedAt = "v" + (writes + 1);
         return send({updatedAt:draft.updatedAt});
       }
       return send({}, "application/json", 404);
@@ -177,15 +183,54 @@ test("cloud library, step navigation, edit history, delayed save and complete pr
     assert.equal(await text.inputValue(), "操作 2");
     await button("やり直す").click();
     assert.equal(await text.inputValue(), "変更後の予約日を確認します。");
+    await page.setViewportSize({width:1366,height:540});
+    await page.locator(".cloud-step-image:visible").waitFor();
+    const position = () => text.evaluate(el => {
+      const pane = el.closest(".manual-step-center");
+      return [pane.getBoundingClientRect().top, pane.scrollTop, el.getBoundingClientRect().top].map(Math.round);
+    });
+    await text.focus();
+    await text.evaluate(el => {
+      el.setSelectionRange(1, 3);
+      el.closest(".manual-step-center").scrollTop = 180;
+    });
+    const placed = await position();
+    assert.ok(placed[1] > 40);
     await text.press("Control+s");
     await reached.promise;
+    assert.deepEqual(await position(), placed, "確認中も本文の位置と高さを維持する");
     assert.equal(await page.locator(".cloud-save-state").getAttribute("data-state"), "saving");
     assert.equal(await button("共有").isDisabled(), true);
     await text.press("Control+s");
     assert.equal(writes, 1, "保存確認中に同じ操作を再送しない");
+    await text.evaluate(el => el.setSelectionRange(4, 7, "backward"));
+    const refreshing = page.waitForRequest(origin + "/image-2.svg?revision=2");
     held.resolve();
+    await refreshing;
     await page.locator('.cloud-save-state[data-state="saved"]').waitFor();
     assert.equal(await current(), "step-2");
+    const selection = () => text.evaluate(el => [document.activeElement === el, el.selectionStart, el.selectionEnd, el.selectionDirection]);
+    assert.deepEqual(await selection(), [true, 4, 7, "backward"], "確認直前の選択範囲と向きを残す");
+    assert.deepEqual(await position(), placed, "画像を再取得する間も本文の位置を保つ");
+    const heading = page.getByLabel("手順 2のタイトル", {exact:true});
+    await heading.fill("　日付を選ぶ  ");
+    await heading.evaluate(el => {
+      el.setSelectionRange(1, 3, "backward");
+      el.closest(".manual-step-center").scrollTop = 180;
+    });
+    const again = page.waitForRequest(origin + "/image-2.svg?revision=3");
+    await heading.press("Control+s");
+    await again;
+    await page.locator('.cloud-save-state[data-state="saved"]').waitFor();
+    assert.equal(writes, 2);
+    const selectedHeading = () => heading.evaluate(el => [el === document.activeElement, el.value.slice(el.selectionStart, el.selectionEnd), el.selectionDirection]);
+    assert.deepEqual(await selectedHeading(), [true, "日付", "backward"], "見出しの先頭の空白を除いた後も、選択した文字を変えない");
+    assert.deepEqual(await position(), placed, "画像の読み込み中に再保存しても高さを保つ");
+    slowImage.resolve();
+    await page.locator(".cloud-step-image:visible").waitFor();
+    assert.deepEqual(await position(), placed, "画像を再表示しても同じ位置に戻る");
+    assert.deepEqual(await selectedHeading(), [true, "日付", "backward"]);
+    await page.setViewportSize({width:1366,height:900});
     await button("手順書一覧").click();
     await page.keyboard.press("Escape");
     assert.equal(await button("手順書一覧").evaluate(node => node === document.activeElement), true);
@@ -230,7 +275,7 @@ test("cloud library, step navigation, edit history, delayed save and complete pr
       assert.equal(await current(), "step-2");
     }
     assert.deepEqual(errors, []);
-  } finally { held.resolve(); await browser.close(); }
+  } finally { held.resolve(); slowImage.resolve(); await browser.close(); }
 });
 
 test("TSM 原稿の説明を修正すると、自動見出しだけが手順一覧・保存・印刷に追従する", {timeout: 60_000}, async () => {
@@ -776,7 +821,8 @@ test("manual library order, local step search and narrow panels retain unsaved w
     await page.keyboard.press("Shift+Tab");
     assert.equal(await page.evaluate(() => document.activeElement.dataset.stepKey), "step-17");
     await page.setViewportSize({width:390,height:844});
-    await page.waitForFunction(() => document.activeElement.textContent === "手順");
+    await button("手順").and(page.locator(":focus")).waitFor();
+    assert.equal(await button("手順").locator(".mobile-step-count").innerText(), "17 / 20");
     await page.keyboard.press("Enter");
     await search.press("Tab");
     assert.equal(await page.evaluate(() => document.activeElement.dataset.stepKey), "step-17");
@@ -839,6 +885,22 @@ test("manual library order, local step search and narrow panels retain unsaved w
       assert.equal(await instruction.inputValue(),"修正後の備品名を確認");
       assert.equal(await page.locator(".cloud-save-state").getAttribute("data-state"),"dirty");
       assert.equal(await progress.evaluate(node => getComputedStyle(node).transitionDuration),"0s");
+      assert.equal(await button("手順").locator(".mobile-step-count").innerText(), "17 / 20");
+      assert.match(await button("手順").getAttribute("aria-description"), /全20手順のうち手順17を表示中/u);
+      const note = page.locator(".manual-description");
+      await note.locator("summary").click();
+      const field = note.locator("textarea");
+      await field.fill("現場での注意書き");
+      await field.press("Tab");
+      assert.ok(await field.isHidden(), "説明から次の操作に移ったら本文を覆わない");
+      await page.keyboard.press("Tab");
+      assert.ok(await page.locator(".manual-heading-editor input").evaluate(el => {
+        const r = el.getBoundingClientRect();
+        return document.activeElement === el && el === document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      }), "手順の見出しがキーボード操作中に隠れない");
+      await note.locator("summary").click();
+      assert.equal(await field.inputValue(), "現場での注意書き");
+      await field.press("Escape");
       const output = button("出力");
       assert.ok(await page.locator(".manual-mobile-actions button:visible").evaluateAll(nodes => nodes.length === 4 && nodes.every(node => {
         const box = node.getBoundingClientRect();
@@ -872,7 +934,7 @@ test("manual library order, local step search and narrow panels retain unsaved w
     await button("PDF・印刷プレビュー").click();
     assert.match(await page.locator("#cloud-message").textContent(),/変更を保存してから/);
     assert.equal(await page.locator(".manual-print-preview").count(),0);
-    assert.equal(await button("変更をクラウドに保存").evaluate(node => node === document.activeElement),true);
+    assert.equal(await button("変更を保存（PDF・印刷の準備）").evaluate(node => node === document.activeElement),true);
     assert.equal(await page.locator(".manual-context-tools[data-output-only=true]").isVisible(), true);
     assert.equal(requests.length, requestCount, "検索と表示順の変更は読み込み済みの手順だけを使う");
     await button("Wordで書き出す").click();
@@ -940,7 +1002,7 @@ test("saving for PDF is explicit, returns to the confirmed manual and never star
       return route.fulfill({status:404,body:""});
     });
     const button = name => page.getByRole("button", {name, exact:true});
-    const print = button("PDF・印刷プレビュー"), save = button("変更をクラウドに保存");
+    const print = button("PDF・印刷プレビュー"), save = button("変更を保存（PDF・印刷の準備）");
     const instruction = page.getByLabel("手順 2の説明", {exact:true});
     const focused = item => item.evaluate(node => node === document.activeElement);
     const status = page.locator(".cloud-save-state");

@@ -334,10 +334,34 @@ test("shared highlights magnify only the painted output, follow the selected fra
     await page.waitForFunction(() => document.activeElement === document.querySelector(".reader-spot"));
     assert.match(await spot.innerText(), /2\s*\/\s*2/u);
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.getByRole("button", { name: "次の箇所を表示（手順 1）", exact: true }).click();
+    await page.getByRole("button", { name: "最初の箇所 1/2（手順 1）", exact: true }).click();
+    assert.equal(await page.getByRole("button", { name: "次の箇所 2/2（手順 1）", exact: true }).innerText(), "次の箇所 2/2");
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const change = page.locator(".reader-switch-spot");
+    await change.evaluate(el => {
+      el.focus({ preventScroll: true });
+      window.scrollBy({ top: el.getBoundingClientRect().bottom - innerHeight + 8, behavior: "instant" });
+    });
+    assert.ok(await crop.evaluate(el => el.getBoundingClientRect().bottom > innerHeight), "切替ボタンだけが見える位置");
+    for (const key of ["Enter", "Space"]) {
+      await page.keyboard.press(key);
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.ok(await change.evaluate(el => {
+        const bottom = el.closest(".reader-spots").querySelector(".reader-crop").getBoundingClientRect().bottom;
+        const top = document.querySelector(".reader-dock").getBoundingClientRect().bottom;
+        return el === document.activeElement && el.getBoundingClientRect().top >= top && bottom <= innerHeight;
+      }), "切替後はボタンにフォーカスを残し、固定メニューの下に拡大図まで収める");
+    }
     await page.setViewportSize({ width: 844, height: 390 });
-    const heading = await page.locator("#share-step-1").boundingBox(), frame = await page.locator("#reader-step-1 .reader-image-frame").boundingBox();
-    assert.ok(heading.x + heading.width <= frame.x && Math.abs(heading.y - frame.y) <= 4, "keep the instruction alongside the image in landscape");
+    // Width changes re-anchor the current step. Take both positions on the
+    // same frame so the reader cannot scroll between the two measurements.
+    const landscape = await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
+      const heading = document.querySelector("#share-step-1").getBoundingClientRect();
+      const frame = document.querySelector("#reader-step-1 .reader-image-frame").getBoundingClientRect();
+      resolve({ gap: frame.left - heading.right, offset: Math.abs(heading.top - frame.top) });
+    }))));
+    assert.ok(landscape.gap >= 0 && landscape.offset <= 4, "keep the instruction alongside the image in landscape " + JSON.stringify(landscape));
     await page.setViewportSize({ width: 390, height: 844 });
     assert.match(await spot.innerText(), /1\s*\/\s*2/u);
     assert.equal(state.assetAttempts, 2, "only the two initial grant-authorized images");
@@ -557,6 +581,10 @@ test("shared practice is optional, operates on painted pixels only and resets wi
     await page.locator("#share-submit").click();
     await page.waitForFunction(() => document.querySelector(".reader-print")?.disabled === false);
     assert.equal(await launch.count(), 1, "offer practice when the approved images have targets");
+    const notice = page.locator("#reader-practice-note");
+    const practiceDescription = () => launch.evaluate(el => el.getAttribute("aria-describedby").split(" ").map(id => document.getElementById(id).textContent).join(" "));
+    assert.match(await practiceDescription(), /手順1から.*タブを離れると練習は最初から/u);
+    assert.match(await notice.innerText(), /タブを離れると練習は最初から/);
     assert.equal(await exercise.count(), 0);
     const before = await page.evaluate(() => [localStorage.length, sessionStorage.length, location.href]);
     const requests = []; page.on("request", request => { if (request.url().startsWith("http")) requests.push(request.resourceType()); });
@@ -594,7 +622,7 @@ test("shared practice is optional, operates on painted pixels only and resets wi
     assert.equal(await launch.innerText(), "練習を再開");
     assert.equal(await launch.getAttribute("data-paused"), "手順1");
     assert.equal(await launch.evaluate(el => getComputedStyle(el, "::after").content), '"手順1"');
-    assert.match(await launch.getAttribute("aria-description"), /残り1か所/);
+    assert.match(await practiceDescription(), /手順1に戻ります。残り1か所.*タブを離れると練習は最初から/u);
     await launch.click();
     assert.match(await exercise.locator(".practice-count").innerText(), /1\s*\/\s*2/u);
     await next.click();
@@ -602,7 +630,7 @@ test("shared practice is optional, operates on painted pixels only and resets wi
     assert.equal(await target.count(), 0, "no invented mark for an unannotated image");
     await exercise.locator(".practice-close").click();
     assert.equal(await page.locator(".reader-current").innerText(), "2 / 3");
-    assert.match(await launch.getAttribute("aria-description"), /手順2/);
+    assert.match(await practiceDescription(), /手順2に戻ります。残り1か所/u);
     assert.ok(await page.locator("#share-step-2").evaluate(el =>
       el.getBoundingClientRect().top >= document.querySelector(".reader-navigation").getBoundingClientRect().bottom));
     for (const [width, height] of [[1024,640],[390,844],[844,390],[320,680]]) {
@@ -624,6 +652,7 @@ test("shared practice is optional, operates on painted pixels only and resets wi
     assert.match(await exercise.innerText(), /まだ押していない/);
     assert.match(await exercise.locator(".practice-pending").innerText(), /次は手順1から[\s\S]*申請画面を開く/);
     assert.equal(await exercise.locator(".practice-read").isVisible(), false);
+    assert.equal(await exercise.locator(".practice-review").isVisible(), false);
     assert.deepEqual(await exercise.evaluate(dialog => {
       dialog.querySelector(".practice-close").click();
       return [dialog.isConnected, document.body.classList.contains("reader-practice-open"), document.querySelector(".reader-practice").textContent];
@@ -639,10 +668,12 @@ test("shared practice is optional, operates on painted pixels only and resets wi
     assert.match(await exercise.innerText(), /2\s*\/\s*2/u);
     assert.equal(await exercise.locator(".practice-pending").isVisible(), false);
     assert.equal(await exercise.locator(".practice-read").isVisible(), true);
+    assert.equal(await exercise.locator(".practice-review").isVisible(), true);
     await exercise.locator(".practice-replay").click();
     assert.match(await exercise.locator(".practice-count").innerText(), /0\s*\/\s*2/u);
     await page.emulateMedia({ media: "print" });
     assert.equal(await exercise.isVisible(), false);
+    assert.equal(await notice.isVisible(), false);
     await page.emulateMedia({ media: "screen" });
     assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length, location.href]), before);
     assert.equal(state.assetAttempts, 2);
@@ -947,6 +978,14 @@ test("overlapping practice frames ignore a double tap but accept a separate poin
     assert.equal(await value(), 1, "a new rehearsal accepts the previous point immediately");
     await target.press("Enter");
     assert.equal(await value(), 2);
+    await page.locator(".practice-next").press("Enter");
+    await page.locator(".practice-next").press("Enter");
+    const review = page.getByRole("button", { name:"最後の手順を見直す" });
+    await review.press("Enter");
+    assert.equal(await page.locator(".shared-practice").count(), 0);
+    assert.equal(await page.locator("#share-step-3:focus").count(), 1);
+    assert.equal(await page.locator(".reader-current").innerText(), "3 / 3");
+    assert.equal(await page.locator(".reader-practice").getAttribute("data-paused"), null);
     assert.equal(state.assetAttempts, 2);
   } finally { await context?.close(); server.closeAllConnections?.(); await new Promise(resolve => server.close(resolve)); }
 });

@@ -294,7 +294,7 @@ test("cloud manual editor keeps local edits until one batch save and reloads ret
     assert.equal(await titleField.getAttribute("maxlength"), null);
     assert.equal(await titleField.getAttribute("data-code-point-max"), "64");
     await titleField.fill("😀".repeat(65));
-    await page.getByRole("button", { name: "変更を保存" }).click();
+    await saveButton.click();
     await page.getByText("タイトルは64文字以内で入力してください。").waitFor();
     assert.equal(patches.length, 0);
     assert.equal(await titleField.inputValue(), "😀".repeat(65));
@@ -308,7 +308,7 @@ test("cloud manual editor keeps local edits until one batch save and reloads ret
     assert.equal(await page.getByLabel("手順 1のタイトル").inputValue(), "更新した手順");
 
     const saveRequest = page.waitForRequest((request) => request.url().endsWith(`/api/workspaces/${workspaceId}/manuals/${manualId}/draft`) && request.method() === "PATCH");
-    await page.getByRole("button", { name: "変更を保存" }).click();
+    await saveButton.click();
     const patchRequest = await saveRequest;
     assert.equal(await page.getByRole("button", { name: "最新の内容を読み込む" }).isDisabled(), true);
     assert.equal(await page.locator("#cloud-list button").first().isDisabled(), true);
@@ -326,6 +326,7 @@ test("cloud manual editor keeps local edits until one batch save and reloads ret
     await page.getByRole("button", { name: "共有", exact: true }).click();
     const sharePanel = page.locator(".manual-share-drawer");
     assert.equal(await sharePanel.locator(".saved-source").textContent(), "保存済みの原稿保存前タイトル", "編集中も停止対象には最後に保存を確認した名前を使う");
+    assert.equal(await sharePanel.locator(".saved-source time").count(), 0, "未保存の入力に保存時刻を対応させない");
     let stopMessage;
     page.once("dialog", async dialog => { stopMessage = dialog.message(); await dialog.dismiss(); });
     await sharePanel.getByRole("button", { name: "共有を停止" }).click();
@@ -334,16 +335,18 @@ test("cloud manual editor keeps local edits until one batch save and reloads ret
     await sharePanel.getByRole("button", { name: "閉じる" }).click();
     assert.equal(await titleField.inputValue(), "保存中に変更したタイトル");
 
-    await page.getByRole("button", { name: "変更を保存" }).click();
+    await saveButton.click();
     await page.locator("#cloud-message.success").filter({ hasText: "原稿を保存しました。配布版は発行時の内容のままです。" }).waitFor();
     assert.equal(await page.locator(".cloud-save-state").getAttribute("data-state"), "saved");
+    assert.equal(await page.locator("#cloud-message.success").getAttribute("data-quiet"), "true");
+    assert.equal(await page.locator(".manual-audience").isVisible(), true);
     assert.equal(patches.length, 2);
     assert.equal(await page.getByLabel("手順 1のタイトル").inputValue(), "更新した手順");
     assert.equal(await page.getByRole("img", { name: "手順 1の画像" }).count(), 1);
     assert.equal(await page.locator('#cloud-list button[aria-label="保存中に変更したタイトル"]').count(), 1);
     await page.getByLabel("タイトル", { exact: true }).fill("503でも保持");
     detailFailure = true;
-    await page.getByRole("button", { name: "変更を保存" }).click();
+    await saveButton.click();
     await page.getByText("保存結果と最新内容を確認できませんでした。入力内容を保持しています。").waitFor();
     assert.equal(await page.getByLabel("タイトル", { exact: true }).inputValue(), "503でも保持");
 

@@ -2,6 +2,13 @@
 
 Status: Accepted
 
+## 2026-12-29 編集位置と配布版の確認（DEC-132）
+
+| 要件 | 操作と条件 | 検査 |
+|---|---|---|
+| FR-005、012、NFR-001、007、AC-071 | [原稿の編集](../02-ux/phase2-manual-editor-ui.md)で保存後も本文を見失わず、[共有設定](../05-api/api-contracts.md)で配布済みの題名と確認できた日時を比べる。担当者が再発行を依頼できる | cloud-manual-uiux-browser、cloud-manual-sharing-ui、product-auth-browser |
+| FR-012、022、NFR-001、007、AC-072 | [受講者の確認](../09-delivery/tsm-author-reader-2026-12-28.md)。練習の開始前・再開前に注意点を読み、完了後は最後の手順に直接戻る | share-viewer-browser |
+
 ## 2026-12-29 記録の入口と担当交代（DEC-131）
 
 | 要件 | 操作と条件 | 検査 |

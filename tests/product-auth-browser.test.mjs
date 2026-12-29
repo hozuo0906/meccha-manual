@@ -432,6 +432,7 @@ test("配布リンクの管理は選択先だけを明示検索し、停止後�
     await hide(false);
     holdCheck.resolve();
     await state.filter({ hasText: "停止を確認しました" }).waitFor();
+    assert.match(await state.innerText(), /作成者に新しいリンクの発行を依頼/u);
     assert.equal(checks, 3, "復帰時は古い照会結果を使わず、同じ原稿で再確認");
     assert.deepEqual(stops, [old, replacement].map(e => ({ shareLinkId: e.shareLinkId })));
     assert.doesNotMatch(await open.textContent(), /停止状況を確認/);
