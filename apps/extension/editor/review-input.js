@@ -18,17 +18,33 @@ export function createSupplementField({ multiline }) {
 // the selection, interrupting composition or adding to the undo history.
 export function revealSupplementSelection(input) {
   if (input.tagName !== "TEXTAREA" || input.scrollHeight <= input.clientHeight) return;
-  const end = input.selectionDirection === "backward" ? input.selectionStart : input.selectionEnd;
+  const { selectionStart, selectionEnd, selectionDirection, value } = input;
+  let end = selectionEnd;
+  if (selectionDirection === "backward" && selectionStart < end) {
+    // Include the first selected character if it wraps onto a new line.
+    const [first] = value.slice(selectionStart);
+    end = selectionStart + (first === "\n" ? 0 : first.length);
+  }
+  if (end === value.length) {
+    input.scrollTop = input.scrollHeight;
+    return;
+  }
   const style = getComputedStyle(input);
   const probe = document.createElement("textarea");
   probe.inert = true;
   probe.style.cssText = "position:fixed;visibility:hidden;overflow:hidden;min-height:0;height:1px;padding:0;border:0";
-  for (const property of ["font", "lineHeight", "letterSpacing", "whiteSpace", "wordBreak", "overflowWrap"]) {
+  // With tabular numbers the computed font shorthand can be empty. Copy
+  // longhands so the probe never falls back to the smaller page font.
+  for (const property of [
+    "fontFamily", "fontSize", "fontStyle", "fontWeight", "fontStretch", "fontVariantNumeric",
+    "fontKerning", "fontFeatureSettings", "fontVariationSettings", "lineHeight", "letterSpacing",
+    "wordSpacing", "whiteSpace", "wordBreak", "overflowWrap", "lineBreak", "tabSize"
+  ]) {
     probe.style[property] = style[property];
   }
   const px = property => parseFloat(style[property]);
   probe.style.width = input.clientWidth - px("paddingLeft") - px("paddingRight") + "px";
-  probe.value = input.value.slice(0, end);
+  probe.value = value.slice(0, end);
   document.body.append(probe);
   const bottom = probe.scrollHeight + px("paddingTop") + px("paddingBottom");
   probe.remove();

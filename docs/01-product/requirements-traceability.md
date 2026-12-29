@@ -6,7 +6,7 @@ Status: Accepted
 
 | 要件 | 操作と条件 | 検査 |
 |---|---|---|
-| FR-004、005、009、022、NFR-001、004、006、007、ADR-0040、AC-088 | [作成者の入力と練習の拡大図](../09-delivery/tsm-author-reader-2026-12-28.md)。任意欄の記入数、最後の確認点の改行、入力中の選択範囲と画像不足の判断欄への移動、短い画面での拡大図と練習の開始を確認する | extension-editor-browser、extension-reader-ux-browser |
+| FR-004、005、009、022、NFR-001、004、006、007、ADR-0040、AC-088 | [作成者の入力と練習の拡大図](../09-delivery/tsm-author-reader-2026-12-28.md)。任意欄の記入数、最後の確認点の改行、折り返し後の入力位置と選択範囲、画像不足の判断欄への移動、短い画面での拡大図と練習の開始を確認する | extension-editor-browser、extension-reader-ux-browser |
 | FR-004、005、011、016、022、NFR-003、004、007、AC-086 | [拡張内の記録と確認](../05-api/extension-recording-and-review.md)で画面変更による欠落と補い方を示す。枠のないクリックの照合、共有画像への反映範囲、最後の説明の記入例、短縮の内訳、原寸での確認と印への移動、黒塗り、差し替え中の拒否を確認する | extension-sidepanel、extension-sidepanel-browser、extension-editor-browser |
 | FR-004、022、NFR-007、AC-087 | [受講者による最終確認](../09-delivery/tsm-author-reader-2026-12-28.md)で操作枠の数と目視で読む最後の手順を区別し、中断、再開、前後移動、未練習の枠、途中の未表示画像からの復帰、短い画面で説明の続きを確認する | extension-reader-ux-browser |
 

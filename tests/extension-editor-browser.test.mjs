@@ -1048,8 +1048,35 @@ test("guided copy and writing review keep the selected final check in view with 
       await draftStore.put(draft);
     }, id);
     await page.reload();
-    const notice = Array(10).fill("一覧で予約を確認").join("\n");
+    // Model the small body text found on extension pages. A numeric variant
+    // may prevent the computed font shorthand from serializing.
+    await page.addStyleTag({ content: "body { font-size: 12px; font-variant-numeric: tabular-nums }" });
+    // Combine hard breaks and long wrapping text. A probe using the inherited
+    // page font can miss the last lines even when every explicit break fits.
+    const notice = "更新の通知と予約名の横の「確定」を確認します。\n\n" +
+      "片方でも欠けたら再更新せず、一覧を「確定」で絞り、日時・顧客・担当者を照合します。一致する予約が1件なら終了。該当なし・複数・判断できない場合は担当者に確認します。";
     const resizeWithSelection = async result => {
+      // With a backwards selection the active end is the first selected
+      // character. Keep it visible without scrolling to the opposite end.
+      const extraLines = 8;
+      const long = notice + "\n照合".repeat(extraLines);
+      await result.fill(long);
+      await result.evaluate((input, index) => {
+        input.setSelectionRange(index, input.value.length, "backward");
+        input.scrollTop = 0;
+      }, notice.length - 1);
+      await page.setViewportSize({ width: 320, height: 320 });
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.ok(await result.evaluate((input, { index, extraLines }) => {
+        const line = parseFloat(getComputedStyle(input).lineHeight);
+        const bottom = input.scrollHeight - extraLines * line;
+        return input === document.activeElement && input.selectionDirection === "backward" &&
+          input.selectionStart === index && input.selectionEnd === input.value.length &&
+          input.scrollTop <= bottom - line && bottom <= input.scrollTop + input.clientHeight + 1;
+      }, { index: notice.length - 1, extraLines }), "the first character of a backwards selection stays visible");
+      await page.setViewportSize({ width: 1366, height: 768 });
+
+
       await result.fill(notice);
       await result.press("Control+End");
       await result.press("Shift+ArrowLeft");
