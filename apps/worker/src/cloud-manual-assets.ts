@@ -2028,6 +2028,9 @@ export const CLOUD_MANUAL_JS = `(() => {
     fitDescription();
     const control = document.activeElement;
     if (!control?.matches(".cloud-step textarea, .cloud-step-actions button")) return;
+    // Selecting a title and scrolling elsewhere takes precedence over a
+    // delayed caret reveal, including when a save notice changes height.
+    if (control.matches(".manual-heading-editor textarea") && control.selectionStart !== control.selectionEnd) return;
     revealStepControl(control, true, typing);
     if (control.matches(".manual-instruction textarea") && control.selectionStart === control.value.length && !readingEarlierLines.has(control)) {
       control.scrollTop = control.scrollHeight;

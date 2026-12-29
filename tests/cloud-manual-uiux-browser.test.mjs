@@ -213,11 +213,17 @@ test("cloud library, step navigation, edit history, delayed save and complete pr
     assert.deepEqual(await selection(), [true, 4, 7, "backward"], "確認直前の選択範囲と向きを残す");
     assert.deepEqual(await position(), placed, "画像を再取得する間も本文の位置を保つ");
     const heading = page.getByLabel("手順 2のタイトル", {exact:true});
-    await heading.fill("　日付を選ぶ  ");
+    await heading.focus();
     await heading.evaluate(el => {
+      // Move to a different selection and scroll before the next frame.
+      // An earlier request to reveal the caret must not undo that action.
+      el.value = "　日付を選ぶ  ";
+      el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: el.value }));
       el.setSelectionRange(1, 3, "backward");
       el.closest(".manual-step-center").scrollTop = 180;
     });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.deepEqual(await position(), placed, "入力直後に別の範囲を選びスクロールした位置を保つ");
     const again = page.waitForRequest(origin + "/image-2.svg?revision=3");
     await heading.press("Control+s");
     await again;
