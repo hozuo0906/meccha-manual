@@ -1441,6 +1441,17 @@ export const CLOUD_MANUAL_JS = `(() => {
     fit.addEventListener("click",()=>setFit(true));actual.addEventListener("click",()=>setFit(false));close.addEventListener("click",()=>inspection.close());
     inspection.addEventListener("close",()=>{if(inspection.open)return;preview.removeAttribute("src");const focused=document.activeElement;if(expand.isConnected&&(!focused||focused===document.body||inspection.contains(focused)))expand.focus({preventScroll:true});});
     inspectionTools.append(fit,actual,close);inspection.append(inspectionHeading,inspectionTools,stage);
+    // The reader can move Close to the front and append mark controls.
+    // Only the original-size view includes the scrollable stage in tab order.
+    inspection.addEventListener("keydown", event => {
+      if (event.key !== "Tab" || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey ||
+          event.isComposing || event.keyCode === 229 || event.target.closest("dialog") !== inspection) return;
+      const stops = [...inspection.querySelectorAll("button:enabled,select:enabled,[tabindex='0']")]
+        .filter(node => node.tabIndex >= 0 && node.getClientRects().length);
+      if (event.target !== (event.shiftKey ? stops.at(0) : stops.at(-1))) return;
+      event.preventDefault();
+      (event.shiftKey ? stops.at(-1) : stops.at(0)).focus();
+    });
     expand.addEventListener("click",()=>{if(image.hidden||!image.complete||!image.naturalWidth)return;preview.src=image.currentSrc;setFit(true);inspection.showModal();close.focus();});
     image.addEventListener("click", () => expand.click());
     return { expand, inspection, inspectionHeading, inspectionTools, stage, fit, actual, close };
