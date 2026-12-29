@@ -1194,6 +1194,92 @@ async function prepareShortReview(page, id) {
   await page.locator("#detail [data-confirm-next]:enabled").waitFor();
 }
 
+test("a click without a frame offers a safe correction or an explicit review, never an invented target", { timeout: 35_000 }, async () => {
+  await withLocalReader(5, async (page, id) => {
+    await prepareShortReview(page, id);
+    const help = page.locator(".review-frame-help");
+    const confirm = page.locator("#detail [data-confirm-image]");
+    const canvas = page.locator("#detail canvas");
+    assert.equal(await help.count(), 0, "the first click already has a rectangle");
+    await selectStep(page, "step-2");
+    assert.equal(await help.count(), 0, "a navigation image only needs a visual check");
+    await selectStep(page, "step-3");
+    await page.locator("#detail [data-confirm-image]:enabled").waitFor();
+    assert.match(await page.locator("#review-context").innerText(), /操作枠なし/);
+    assert.match(await page.locator(".review-frame-check").innerText(), /再操作せず.*照合/);
+    assert.match(await help.innerText(), /操作を繰り返さず.*差し替え/);
+    for (const control of [canvas, confirm, page.locator("#detail [data-confirm-next]")]) {
+      assert.equal(await control.getAttribute("aria-describedby"), "review-context review-frame-hint");
+    }
+    const saved = await readScreenshot(page, id, "image-3");
+    for (const [width, height] of [[320, 480], [320, 568], [416, 320], [480, 320], [1366, 768]]) {
+      await page.setViewportSize({ width, height });
+      await selectStep(page, "step-2");
+      await selectStep(page, "step-3");
+      await page.locator("#detail [data-confirm-image]:enabled").waitFor();
+      for (const selector of [".review-frame-check", "[data-review-guidance]", "[data-inspect-natural]", "[data-confirm-next]"]) {
+        const visible = await page.locator(selector).evaluate(node => {
+          const r = node.getBoundingClientRect();
+          return [r.top + 3, r.bottom - 3].every(y => node.contains(document.elementFromPoint(r.left + r.width / 2, y)));
+        });
+        assert.equal(visible, true, selector + " at " + width + "×" + height);
+      }
+      for (const control of await help.locator("button").all()) {
+        await control.scrollIntoViewIfNeeded();
+        const box = await control.boundingBox();
+        assert.ok(box.width >= 44 && box.height >= 44 && box.x >= 0 && box.x + box.width <= width + 1);
+      }
+    }
+    await help.getByRole("button", { name: "画像の差し替えへ" }).press("Enter");
+    await page.locator(".image-file-actions[open] button:focus").waitFor();
+    assert.deepEqual(await readScreenshot(page, id, "image-3"), saved);
+    await help.getByRole("button", { name: "枠を追加" }).press("Enter");
+    await page.locator("#imageEditorDialog[open]").waitFor();
+    await dragCanvas(page, page.locator("#imageEditorCanvas"), .2, .25, .4, .45);
+    await page.locator("[data-editor-save]").click();
+    await page.locator("#imageEditorDialog").waitFor({ state: "hidden" });
+    await page.locator("#detail [data-confirm-image]:enabled").waitFor();
+    assert.equal(await help.count(), 0);
+    const marked = await readScreenshot(page, id, "image-3");
+    assert.deepEqual(marked.annotations.map(item => item.type), ["rectangle"]);
+    assert.equal(marked.privacyReview.reviewRequired, true);
+    await selectStep(page, "step-5");
+    await help.waitFor();
+    await confirm.click();
+    await help.waitFor({ state: "detached" });
+    assert.equal(await canvas.getAttribute("aria-describedby"), null);
+    const kept = await readScreenshot(page, id, "image-5");
+    assert.deepEqual(kept.annotations || [], []);
+    assert.equal(kept.privacyReview.reviewRequired, false);
+    await page.locator("#undo").click();
+    await help.waitFor();
+    assert.equal((await readScreenshot(page, id, "image-5")).privacyReview.reviewRequired, true);
+    await openStepMenu(page, "step-5");
+    await page.locator(".step-controls").getByRole("button", { name: "複製", exact: true }).click();
+    assert.match(await help.innerText(), /同じ画像を使う手順すべて/);
+  });
+});
+
+test("the last navigation suggests a completion cue without adding the example to the draft", { timeout: 20_000 }, async () => {
+  await withLocalReader(4, async (page, id) => {
+    await prepareShortReview(page, id);
+    await selectStep(page, "step-2");
+    const hint = page.locator("#result-instruction-hint");
+    assert.equal(await hint.isVisible(), false);
+    await selectStep(page, "step-4");
+    assert.match(await hint.innerText(), /何を見れば完了/);
+    const entry = page.locator("#stepInstruction");
+    assert.equal(await entry.inputValue(), "次のページへ移動する");
+    await entry.fill("通知とステータスを確認します。");
+    assert.equal(await hint.isVisible(), false);
+    await page.locator("#saveState[data-state=saved]").waitFor();
+    const saved = await page.evaluate(async id => (await import("/storage/draft-store.js")).draftStore.get(id), id);
+    assert.equal(saved.steps[3].instruction, "通知とステータスを確認します。");
+    await page.locator("#undo").click();
+    await hint.waitFor();
+  });
+});
+
 test("a prepared legacy image is not labelled as reviewed in a proposal, progress or output", { timeout: 25_000 }, async () => {
   await withLocalReader(4, async (page, id) => {
     await prepareShortReview(page, id);
@@ -2766,6 +2852,16 @@ test("preview practice follows the painted rectangles across sizes, keeps masks 
     assert.match(await target.getAttribute("aria-label"), /2.*2/);
     await target.click();
     await page.locator("#practiceDone").waitFor();
+    // Replay started at step 3. Finishing the remaining targets did not
+    // show the intervening illustration on step 2 of this run.
+    assert.equal(await page.locator("#practiceDone > span").isVisible(), false);
+    assert.match(await page.locator("#practiceResult").innerText(), /3 \/ 3.*手順2.*表示/);
+    await page.locator("#practiceResume").click();
+    await where(2);
+    await page.locator("#readerSteps section:visible [data-painted]").waitFor();
+    assert.equal(await target.count(), 0);
+    await page.locator("#readerNext").click();
+    await page.locator("#practiceDone[data-complete]").waitFor();
     assert.equal(await page.locator("#practiceDone > span").isVisible(), true);
     assert.match(await page.locator("#practiceResult").innerText(), /3 \/ 3/);
     await page.locator("#practiceReplay").click();
@@ -5190,7 +5286,8 @@ test("undoing edits during a failed replacement keeps the failure and the explic
     assert.equal(redone.steps[0].imageState?.status, "failed");
     await selectStep(page, "step-1");
     await page.locator(".image-upload-message[data-state=error]").waitFor();
-    await page.getByRole("button", { name: "元の画像を使う" }).click();
+    await page.getByRole("button", { name: "元の画像を使う" }).press("Enter");
+    await page.locator("#detail canvas:focus").waitFor();
     await page.locator(".image-upload-message[data-state=error]").waitFor({ state: "hidden" });
     await page.locator("#saveState[data-state=saved]").waitFor();
     assert.equal((await readScreenshot(page, draftId)).privacyReview.reviewRequired, true);

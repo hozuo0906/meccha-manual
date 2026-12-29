@@ -226,7 +226,7 @@ export function proposeInstruction(step, { optionName = "", targetName = "", pol
   return text;
 }
 
-function isResultStep(step, steps) {
+export function isResultStep(step, steps) {
   return step === steps.at(-1) && step.kind === "navigation" && Number.isSafeInteger(step.at)
     && step.instruction === "次のページへ移動する";
 }
