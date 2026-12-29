@@ -503,10 +503,23 @@ test("cloud manual sharing requires confirmation, keeps token in memory, and sto
     assert.equal(await drawer.locator(".share-link-value").count(), 0);
     assert.match(await drawer.innerText(), /別の配布版/);
     assert.equal(await referenceCopy.getAttribute("aria-disabled"), "true", "別の配布版に切り替わっても前の書き込みを待つ");
+    await receiptNumber.evaluate(el => window.getSelection().selectAllChildren(el));
+    await receiptNumber.dispatchEvent("copy", { bubbles:true, cancelable:true });
+    const assertNotStopped = async () => {
+      assert.match(await drawer.locator(".share-feedback").innerText(), /新しいリンクは停止していません/);
+      assert.match(await page.locator("#cloud-message").textContent(), /新しいリンクは停止していません/);
+    };
+    await assertNotStopped();
     await settlePreviousReceipt();
+    await assertNotStopped();
+    assert.match(await drawer.innerText(), /コピーが重なりました/);
     assert.equal(await referenceCopy.getAttribute("aria-busy"), null);
     assert.doesNotMatch(await drawer.innerText(), /控え番号だけをコピーしました/);
     assert.match(await drawer.innerText(), /別の配布版/);
+    await referenceCopy.click();
+    await drawer.locator(".receipt-status").filter({ hasText:"控え番号だけをコピーしました" }).waitFor();
+    assert.doesNotMatch(await drawer.innerText(), /コピーが重なりました/);
+    await assertNotStopped();
     assert.equal(await title.inputValue(), "保存したくない変更");
     assert.ok(actors.length && actors.every(value => value === "editor-a"));
     assert.equal(draftWrites, 0);

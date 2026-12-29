@@ -48,10 +48,10 @@ button.danger:enabled:hover {color:#922c25;background:#fff1ee;border-color:#b647
 .sr-only,.cloud-message[data-quiet=true] {position:absolute;width:1px;height:1px;overflow:hidden;margin:0;padding:0;clip-path:inset(50%);white-space:nowrap}
 .cloud-note,.manual-list-meta,.expiry-preview {font-size:14px;line-height:1.65;color:var(--manual-muted)}
 .cloud-message {margin:0;padding:12px 16px;background:#eaf8fb;color:#254b56;font-size:14px;overflow-wrap:anywhere}
-.cloud-message.success,.share-feedback[data-kind=success] {color:#086045;background:#e9f8f0}
-.cloud-message.warning,.share-feedback[data-kind=warning] {color:#774700;background:#fff3d9}
+.cloud-message.success,:is(.share-feedback,.share-copy-feedback)[data-kind=success] {color:#086045;background:#e9f8f0}
+.cloud-message.warning,:is(.share-feedback,.share-copy-feedback)[data-kind=warning] {color:#774700;background:#fff3d9}
 .cloud-message.error,.share-feedback[data-kind=error] {color:#992e24;background:#fff1ee}
-.cloud-message:empty,.share-feedback:empty,.share-summary:empty {display:none}
+.cloud-message:empty,.share-feedback:empty,.share-copy-feedback:empty,.share-summary:empty {display:none}
 
 /* The library is also available as a non-destructive switcher while editing. */
 .cloud-shell:not(.is-editing) {max-width:1024px;margin:0 auto;padding:26px 32px 48px}
@@ -499,7 +499,7 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
 .share-audience span {display:block;text-wrap:pretty}
 .share-summary .source-readers {display:inline-block;margin-inline-start:10px}
 .share-audience b {font-weight:600;color:var(--manual-ink)}
-.share-feedback {border-radius:10px;padding:12px;background:var(--manual-canvas);font-size:14px;scroll-margin-block:8px;text-wrap:balance;white-space:pre-line}
+.share-feedback,.share-copy-feedback {border-radius:10px;padding:12px;background:var(--manual-canvas);font-size:14px;scroll-margin-block:8px;text-wrap:balance;white-space:pre-line}
 .share-form {display:grid;gap:16px}
 #share-permissions {
   margin:0;padding:10px 12px;border-radius:8px;background:var(--manual-mint);color:var(--manual-ink);
@@ -1131,6 +1131,17 @@ export const CLOUD_MANUAL_JS = `(() => {
     }
   }
   function setMessage(text, kind = "", linkHint = false, copyResult = false) {
+    // A late clipboard result must not replace a stop or permission warning.
+    // Keep the two announcements independent until the next copy.
+    if (copyResult && !message.hasAttribute("data-link-hint") && message.matches(".warning,.error")) {
+      const feedback = detail?.querySelector(".share-copy-feedback");
+      if (feedback && shareOpen) {
+        feedback.dataset.kind = kind;
+        feedback.textContent = text;
+        feedback.scrollIntoView({block:"nearest"});
+      }
+      return;
+    }
     message.toggleAttribute("data-copy-result", copyResult);
     // Clearing an expired link must not dismiss an unrelated warning (such as a failed stop).
     message.toggleAttribute("data-link-hint", linkHint);
@@ -1476,6 +1487,8 @@ export const CLOUD_MANUAL_JS = `(() => {
     return stop;
   }
   function clearCopyResult(panel) {
+    const feedback = panel.querySelector(".share-copy-feedback");
+    if (feedback) feedback.textContent = "";
     const receipt = panel.querySelector(".receipt-status");
     if (receipt) {
       const reading = document.activeElement === receipt;
@@ -2654,6 +2667,8 @@ export const CLOUD_MANUAL_JS = `(() => {
     const closeShare = make("button", "閉じる", "secondary"); closeShare.type = "button";
     const summary = make("div", "", "share-summary");
     const panelMessage = make("p", "", "share-feedback");
+    const copyFeedback = make("p", "", "share-copy-feedback");
+    copyFeedback.setAttribute("role", "status");
     panelMessage.tabIndex = -1;
     panelMessage.setAttribute("role", "status"); panelMessage.setAttribute("aria-live", "polite");
     const titlebar = make("div", "", "share-titlebar");
@@ -2666,7 +2681,7 @@ export const CLOUD_MANUAL_JS = `(() => {
     titlebar.append(panel.querySelector("#share-heading"), jump, closeShare);
     panel.prepend(titlebar, summary);
     const handover = make("div", "", "share-handover");
-    panel.append(panelMessage, handover);
+    panel.append(panelMessage, copyFeedback, handover);
     const refreshSummary = () => {
       summary.replaceChildren(); handover.replaceChildren();
       if (checkingStop(data.manual.id)) {
@@ -2731,6 +2746,7 @@ export const CLOUD_MANUAL_JS = `(() => {
       const note = panel.querySelector(".cloud-note");
       if (note) note.textContent = expiredNotice;
       refreshSummary(); syncCopyActivity(panel);
+      copyFeedback.textContent = "";
       if (panelMessage.dataset.kind === "success" || panelMessage.hasAttribute("data-link-hint")) panelMessage.textContent = "";
       if (message.hasAttribute("data-link-hint")) setMessage("");
       if (onReceipt && !panel.hidden) (handover.querySelector("button:enabled") || closeShare).focus({ preventScroll:true });
@@ -2748,6 +2764,7 @@ export const CLOUD_MANUAL_JS = `(() => {
       for (const trigger of [share, mobileShare]) trigger.setAttribute("aria-expanded", String(open));
       if (!open) {
         panelMessage.textContent = "";
+        copyFeedback.textContent = "";
         if (message.hasAttribute("data-link-hint")) setMessage("");
         if (shareBusy && shareRequest?.manualId === data.manual.id && shareRequest.serial === requestSerial) {
           const action = shareRequest.form ? "共有リンクを作成中です。" : "共有リンクを停止中です。";
