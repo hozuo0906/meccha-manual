@@ -657,11 +657,15 @@ dialog::backdrop { background:#172d3666 }
   #writingDialog footer button { font-size:14px;padding:7px 10px }
   #writingCount { font-size:13px }
   #writingTitle { font-size:17px }
-  #writingList li label { font-size:14px }
+  #writingList li label { font-size:14px;text-wrap:balance }
 }
 @media (max-height:360px) {
   #writingDialog header,#writingDialog footer { padding-block:5px }
   #writingHint { margin-top:0;line-height:1.45 }
+  /* Leave room for a three-line hint and a wrapped field label. */
+  #writingList { scroll-padding-block:4px }
+  #writingList li button { padding-inline:5px }
+  #writingList li textarea { max-height:98px }
   #writingList li { padding-block:5px 9px }
   .writing-example { padding:5px 8px;gap:6px }
 }

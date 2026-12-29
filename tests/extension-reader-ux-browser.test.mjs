@@ -386,7 +386,9 @@ test("resuming with a long instruction keeps its first line at the top", { timeo
 test("a shallow practice pane shows the enlarged action before the first tap", { timeout: 25_000 }, async () => {
   await withReader(async page => {
     const action = page.locator(".reader-detail-action");
-    for (const [width, height] of [[416,320], [390,320], [360,320], [320,320], [479,350]]) {
+    // Reserve room for a non-overlay scrollbar, including on overlay-only hosts.
+    await page.addStyleTag({ content: "@media (width:334px){ #readerScroll{border-inline-end:16px solid transparent} #practicePrompt{letter-spacing:.04em} }" });
+    for (const [width, height] of [[416,320], [390,320], [360,320], [320,320], [334,320], [479,350]]) {
       await page.setViewportSize({ width, height });
       await action.waitFor();
       await settle(page);

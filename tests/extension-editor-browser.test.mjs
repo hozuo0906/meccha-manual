@@ -1053,7 +1053,7 @@ test("guided copy and writing review keep the selected final check in view with 
       await result.fill(notice);
       await result.press("Control+End");
       await result.press("Shift+ArrowLeft");
-      for (const [width, height] of [[390, 844], [390, 640], [320, 622], [416, 320], [320, 320], [683, 384], [1024, 700]]) {
+      for (const [width, height] of [[390, 844], [390, 640], [320, 622], [416, 320], [320, 320], [334, 320], [683, 384], [1024, 700]]) {
         await page.setViewportSize({ width, height });
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         assert.ok(await result.evaluate(input => {
@@ -1095,6 +1095,8 @@ test("guided copy and writing review keep the selected final check in view with 
     await page.locator("#copyDialog").waitFor({ state: "hidden" });
     await page.setViewportSize({ width: 1366, height: 768 });
     await page.locator("#editWording").click();
+    // Model a reserved scrollbar and a hint that wraps on other desktop fonts.
+    await page.addStyleTag({ content: "@media (width:334px){ #writingList{border-inline-end:16px solid transparent} #writingHint{max-width:20em} }" });
     await resizeWithSelection(page.locator("#writingFields textarea"));
   });
 });
@@ -2619,15 +2621,15 @@ test("output preflight returns to a usable proposal and a keyboard review of eac
       assert.ok(await page.locator("#organizeSteps").isEnabled());
       await page.locator("#quickCopy").click();
       const last = page.locator("#copyChoices li").last();
-      const note = last.locator('input[type="text"]');
+      const note = last.getByRole("textbox", { name: /最後に確認すること/ });
       assert.equal(await note.inputValue(), "");
-      await note.fill("完了と表示されます。");
+      await note.fill("完了と表示されます。\n該当しない場合は担当者に確認します。");
       if (exit === "writing") {
         await page.locator("#saveCopy").click();
         await page.locator("#openCopy").waitFor();
         const copies = await page.evaluate(async () => (await import("/storage/draft-store.js")).draftStore.list());
         assert.equal(copies.find(draft => draft.id === id).steps.at(-1).instruction, "次のページへ移動する");
-        assert.match(copies.find(draft => draft.id !== id).steps.at(-1).instruction, /\n完了と表示されます。$/);
+        assert.match(copies.find(draft => draft.id !== id).steps.at(-1).instruction, /\n完了と表示されます。\n該当しない場合は担当者に確認します。$/);
         await page.locator("#closeCopy").click();
       } else {
         await page.locator("#cancelCopy").click();
