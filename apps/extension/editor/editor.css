@@ -614,7 +614,7 @@ dialog::backdrop { background:#172d3666 }
 #writingList li :is(input,textarea) { width:100%;font-size:16px;padding:9px 12px;line-height:1.6 }
 #writingList li textarea,#copyChoices textarea {
   min-height:90px;max-height:156px;field-sizing:content;resize:vertical;scroll-margin-block:6px;
-  line-height:1.5;padding:8px 10px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:16px
+  line-height:1.5;padding:8px 10px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:16px;
   scroll-margin-block-start:66px;
 }
 @media (max-height:420px) {

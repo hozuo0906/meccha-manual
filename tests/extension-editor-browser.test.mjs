@@ -1060,7 +1060,10 @@ test("guided copy and writing review keep the selected final check in view with 
           const r = input.getBoundingClientRect();
           const label = input.closest(".copy-prompt")?.querySelector("span") || input.labels[0];
           const rect = label.getBoundingClientRect();
-          return label.contains(document.elementFromPoint(rect.left + 4, rect.top + 3)) &&
+          // Reserve room for the step caption when the browser brings the field into view.
+          const style = getComputedStyle(input);
+          return parseFloat(style.scrollMarginBlockStart) >= 44 && parseFloat(style.fontSize) >= 16 &&
+            label.contains(document.elementFromPoint(rect.left + 4, rect.top + 3)) &&
             document.activeElement === input && input.selectionStart === input.value.length - 1 &&
             input.selectionEnd === input.value.length && input.scrollTop + input.clientHeight >= input.scrollHeight - 12 &&
             [r.top + 2, r.bottom - 2].every(y => document.elementFromPoint(r.left + r.width / 2, y) === input);
