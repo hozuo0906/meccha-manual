@@ -1233,6 +1233,75 @@ test("share viewer renders a snapshot, passes grant headers to image fetch, and 
   }
 });
 
+test("同じタブで不完全な共有リンクを開いたら入力・閲覧・遅れた応答を引き継がない", { timeout: 30_000 }, async () => {
+  const { baseUrl, server, state } = await startViewerServer({ multiImage: true });
+  let context;
+  const pending = Promise.withResolvers();
+  try {
+    const launched = await launchPage();
+    context = launched.context;
+    const page = launched.page;
+    const field = page.locator("#share-passcode");
+    const go = async fragment => {
+      await page.evaluate(next => new Promise(resolve => {
+        addEventListener("hashchange", () => resolve(), { once: true });
+        location.hash = next;
+      }), fragment);
+      assert.equal(new URL(page.url()).hash, "");
+    };
+    const checkReset = async () => {
+      assert.equal(await page.locator("#share-content").getAttribute("data-access-state"), "reopen");
+      assert.equal(await field.inputValue(), "");
+      assert.equal(await page.locator("#share-auth").isVisible(), false);
+      assert.equal(await page.locator("#share-content").isVisible(), false);
+      assert.equal(await page.locator("#share-content > *, .reader-image-dialog").count(), 0);
+      assert.match(await page.locator("#share-message").innerText(), /再送/);
+    };
+    await page.goto(baseUrl + "/s/#token=" + SHARE_TOKEN);
+    await field.fill("synthetic-entry");
+    await page.evaluate(() => dispatchEvent(new HashChangeEvent("hashchange", { newURL: location.href + "#previous" })));
+    assert.equal(await field.inputValue(), "synthetic-entry", "a stale navigation must not clear the current entry");
+    await go("#token=");
+    await checkReset();
+    assert.equal(state.tokens.length, 0);
+
+    await openReader(page, baseUrl);
+    await page.locator("#reader-step-1 .reader-image-zoom").click();
+    await page.locator(".reader-image-dialog[open]").waitFor();
+    await go("#incomplete");
+    await checkReset();
+    await page.evaluate(() => dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+    await checkReset();
+    assert.equal(state.contentGrants.length, 1);
+
+    await go("#token=" + SHARE_TOKEN);
+    await field.fill("synthetic-entry");
+    const started = Promise.withResolvers();
+    await page.route("**/s/api/resolve", async route => {
+      started.resolve();
+      await pending.promise;
+      await route.fulfill({ json: { grant: SHARE_GRANT, expiresAt: state.expiresAt } });
+    }, { times: 1 });
+    await page.locator("#share-submit").click();
+    await started.promise;
+    await go("#token=");
+    await checkReset();
+    const reply = page.waitForResponse(response => new URL(response.url()).pathname === "/s/api/resolve");
+    pending.resolve();
+    await (await reply).finished();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    await checkReset();
+    assert.equal(state.contentGrants.length, 1);
+    await openReader(page, baseUrl);
+    assert.equal(state.contentGrants.length, 2);
+  } finally {
+    pending.resolve();
+    await context?.close();
+    server.closeAllConnections?.();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
 test("share viewer hides auth for an invalid token and retries a rejected passcode", { timeout: 30_000 }, async () => {
   const invalid = await startViewerServer({ resolvePasscode: "correct-passcode" });
   const retry = await startViewerServer({ resolvePasscode: "correct-passcode" });

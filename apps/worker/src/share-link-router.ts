@@ -173,7 +173,7 @@ button:disabled {opacity:.5;cursor:not-allowed}
 .share-brand .share-mascot {margin-left:auto;width:52px;height:52px}
 .share-shell:has(#share-content:not([hidden])) .share-mascot {display:none}
 #share-message {color:var(--muted);font-size:15px;max-width:470px;margin:6dvh auto 12px}
-#share-message:is([data-kind=expired],[data-kind=unavailable]) {
+#share-message:is([data-kind=reopen],[data-kind=expired],[data-kind=unavailable]) {
   max-width:540px;padding:clamp(20px,4vw,32px);background:#fff;
   border:1px solid var(--line);border-top:4px solid var(--teal);border-radius:14px;
   line-height:1.8;overflow-wrap:anywhere
@@ -1238,7 +1238,14 @@ const SHARE_JS = `(() => {
   function resume() { if (grant && content.dataset.accessState !== 'validating') revalidate(); }
   function start() {
     showAuthError(''); submit.textContent = '手順書を表示する';
-    if (!validSecret(token)) { token = ''; setState('reopen'); setMessage('元の共有リンクから開き直してください。共有リンクが見つからない場合は共有元に確認してください。'); return; }
+    if (!validSecret(token)) {
+      token = ''; setState('reopen');
+      const reason = document.createElement('strong');
+      reason.textContent = '共有リンクを確認できません';
+      message.dataset.kind = 'reopen';
+      message.replaceChildren(reason, 'メールやチャットに届いた元の共有リンクから開き直してください。見つからなければ、共有元にリンクの再送を依頼してください。');
+      return;
+    }
     auth.hidden = false; setState('locked'); setMessage('パスコードを入力してください。');
   }
   submit.addEventListener('click', async () => {
@@ -1261,11 +1268,14 @@ const SHARE_JS = `(() => {
           : '共有リンクまたはパスコードを確認してください。');
       } finally { if (attempt === authEpoch) { submit.disabled = false; submit.textContent = '手順書を表示する'; } }
   });
-  addEventListener('hashchange', () => {
+  addEventListener('hashchange', (event) => {
+    // A later navigation can supersede this event before it is dispatched.
+    if (event.newURL && event.newURL !== location.href) return;
     const incoming = location.hash.startsWith('#token=') ? location.hash.slice(7) : '';
     history.replaceState(null, '', location.pathname);
-    if (!incoming) return;
+    // An incomplete link must discard the previous reader and pending attempts too.
     accessEpoch++; authEpoch++; accessController?.abort(); clearTimeout(expiryTimer); clearReader();
+    positionKey = ''; currentIndex = 0;
     grant = ''; deadline = 0; token = incoming; passcode.value = ''; auth.hidden = true; submit.disabled = false; start();
   });
   passcode.addEventListener('input', () => showAuthError(''));
