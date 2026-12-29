@@ -387,10 +387,45 @@ test("TSM 原稿の読者表示は編集中の手順を保ち、画像の注釈�
       "説明を選択してから、押そうとしていた読者表示の位置が変わらない");
     const before = await values();
     assert.deepEqual(before.slice(0,4), [text,4,15,"backward"], "表示の調整中も選択と向きを保つ");
+    // Source equality alone cannot detect a second, byte-identical encoding.
+    const finishCount = await page.evaluateHandle(() => {
+      const proto = HTMLCanvasElement.prototype;
+      const { toBlob, toDataURL } = proto;
+      let calls = 0;
+      proto.toBlob = function(...args) { calls++; return toBlob.apply(this, args); };
+      proto.toDataURL = function(...args) { calls++; return toDataURL.apply(this, args); };
+      return () => { Object.assign(proto, { toBlob, toDataURL }); return calls; };
+    });
     await page.mouse.click(...point.xy);
     await modal.waitFor();
-    await photo.or(button("画像を再読み込み")).waitFor();
+    let conversions;
+    try {
+      await photo.or(button("画像を再読み込み")).waitFor();
+    } catch (error) {
+      // On a timeout, distinguish an unfinished load from an invisible frame
+      // without printing image URLs, the draft text or the response body.
+      const state = await page.evaluate(() => {
+        const reader = document.querySelector(".draft-reader[open]");
+        const frame = reader?.querySelector(".draft-reader-media");
+        const img = frame?.querySelector(":scope > img");
+        const retry = !!frame?.querySelector(".cloud-image-retry");
+        const loading = !img && !retry && !!frame?.querySelector(":scope > p[role=status]");
+        return {
+          open:!!reader, frame:!!frame, loading, retry, ready:img?.complete,
+          size:img && [img.naturalWidth, img.clientWidth, img.clientHeight]
+        };
+      });
+      throw new Error("読者表示の最初の画像を待機中 " + JSON.stringify(state), {cause:error});
+    } finally {
+      conversions = await finishCount.evaluate(stop => stop());
+      await finishCount.dispose();
+    }
+    assert.equal(conversions, 0, "合成済みの画像をもう一度エンコードしない");
     assert.ok(await photo.isVisible(), "再試行せずに編集画面の画像を表示する");
+    assert.ok(await photo.evaluate(img => {
+      const source = document.querySelector(".cloud-step-image:not([hidden])");
+      return source?.currentSrc.startsWith("data:image/png;base64,") && img.currentSrc === source.currentSrc;
+    }), "同じ手順の合成済みPNGは再変換せずに表示する");
     assert.deepEqual(reads,["image"],"reuse the already annotated current step");
     assert.match(await modal.locator(".draft-reader-status").innerText(),/未保存/);
     assert.equal(await modal.locator(".draft-reader-copy h2").innerText(),"更新は一度だけ。");

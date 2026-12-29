@@ -30,7 +30,7 @@ Status: Accepted
 
 | 要件 | 操作と条件 | 検査 |
 |---|---|---|
-| FR-004、005、NFR-001、004、007、AC-080 | [原稿の編集](../02-ux/phase2-manual-editor-ui.md)で未保存の見出し・注意事項・注釈を確認する。権限喪失、遅延、サンプルの境界、元の編集位置を確認する | cloud-manual-uiux-browser、manual-sample-browser |
+| FR-004、005、NFR-001、004、007、AC-080 | [原稿の編集](../02-ux/phase2-manual-editor-ui.md)で未保存の見出し・注意事項・注釈を確認する。合成済み画像の再利用と手順別の注釈、権限喪失、遅延、サンプルの境界、元の編集位置を確認する | cloud-manual-uiux-browser、manual-sample-browser |
 
 ## 2026-12-29 共有画像の比較と練習中の位置（DEC-139）
 
