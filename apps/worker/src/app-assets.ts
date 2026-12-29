@@ -1,4 +1,4 @@
-export const APP_ASSET_VERSION = "sha256-617c7b8e4d7c5dba";
+export const APP_ASSET_VERSION = "sha256-ea1412f8e258151b";
 import { WORKSPACE_SHARES_CSS, WORKSPACE_SHARES_JS } from "./workspace-share-assets.ts";
 import { WORKSPACE_HOME_CSS, WORKSPACE_HOME_JS } from "./workspace-home-assets.ts";
 

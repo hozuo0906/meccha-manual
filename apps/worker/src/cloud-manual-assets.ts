@@ -711,6 +711,13 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
   .manual-workspace {min-height:136px}
   .manual-step-center {overscroll-behavior-y:auto}
 }
+@media screen and (max-width:319px) {
+  .manual-share-drawer {padding-inline:10px}
+  .share-titlebar {gap:4px}
+  .manual-share-drawer h3 {font-size:18px}
+  .share-titlebar button.secondary {padding-inline:5px}
+  .share-titlebar .receipt-jump .manual-icon {display:none}
+}
 @media(min-height:240px) {
   .manual-share-drawer {--share-top:24px;padding-block-start:0;scroll-padding-block-start:calc(var(--share-top) + 54px)}
   .share-titlebar {position:sticky;inset-block-start:0;z-index:1;padding-block-start:var(--share-top);background:#fff}

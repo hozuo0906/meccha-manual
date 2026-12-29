@@ -333,6 +333,19 @@ test("cloud manual sharing requires confirmation, keeps token in memory, and sto
       "詳細にフォーカスしたまま手動コピーしても、共有画面内で操作を続けられる");
     assert.equal(await shortcut.isVisible(), true);
     await page.evaluate(() => { document.documentElement.style.removeProperty("font-size"); });
+    await page.setViewportSize({width:280,height:360});
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.ok(await drawer.locator(".share-titlebar").evaluate(row => {
+      const parts = [...row.querySelectorAll("h3,button")];
+      return parts.length === 3 && parts.every(el => {
+        const box = el.getBoundingClientRect(), text = document.createRange();
+        text.selectNodeContents(el);
+        const lines = [...text.getClientRects()].filter(r => r.width && r.height);
+        return lines.length && Math.max(...lines.map(r => r.bottom)) - Math.min(...lines.map(r => r.top)) < 34 &&
+          box.left >= 0 && box.right <= innerWidth && box.height >= 44 && box.width >= 44 &&
+          el.scrollWidth <= el.clientWidth + 1;
+      });
+    }), "幅280でも共有設定、控えへの移動、閉じるをそれぞれ1行で確認できる");
     await page.evaluate(() => { globalThis.__collectReceipt = false; globalThis.__denyCopy = false; globalThis.__copies = 0; });
     await page.setViewportSize({width:390,height:844});
     const deadline = await drawer.locator(".share-deadline").innerText();
