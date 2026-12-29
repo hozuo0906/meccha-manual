@@ -130,7 +130,11 @@ test("unauthenticated sample edits only in memory, resets fixture and sends zero
       const closePanels = async () => { if (await page.locator(".manual-panel-backdrop:visible").count()) await page.keyboard.press("Escape"); };
       const history = async (name) => { await openTools(); await page.getByRole("button", { name, exact: true }).click(); };
       await page.getByLabel("タイトル", { exact: true }).fill("編集したサンプル");
-      await page.getByLabel("説明", { exact: true }).fill("説明を編集しました");
+      const description = page.getByLabel("説明", { exact: true });
+      assert.equal(await description.isVisible(), false, "moving to the title dismisses the description");
+      await page.locator(".manual-description summary").click();
+      assert.equal(await description.isVisible(), true);
+      await description.fill("説明を編集しました");
       assert.equal((await state()).editorState.title, "編集したサンプル");
       assert.equal((await state()).editorState.description, "説明を編集しました");
       await history("取り消す");
