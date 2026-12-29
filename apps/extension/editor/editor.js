@@ -16,6 +16,7 @@ import { buildContinueUrl, canonicalDraftJson, createHandoffAttemptId, createHan
 import { getOnboardingOrigin } from "../onboarding-config.js";
 import { draftStore } from "../storage/draft-store.js";
 import { normalizeOfficeManual } from "../export/office-export.js";
+import { captureOfficeDraft } from "./office-snapshot.js";
 
 const id = location.hash.slice(1);
 const loaded = await draftStore.get(id).then(draft => ({ draft, failed: false }), () => ({ draft: null, failed: true }));
@@ -118,6 +119,7 @@ let officeResumePromise = null;
 let outputGateGeneration = 0;
 let outputPreflight = false;
 let officeExportInFlight = false;
+let officeEditStarted = false;
 let historyGroup = null;
 let localWriteFailed = false;
 let localRevision = draft.localRevision ?? null;
@@ -149,6 +151,7 @@ function handleConflict(error) {
 }
 async function saveCurrent(value) {
   if (draftConflict) throw new Error("DRAFT_CONFLICT");
+  markPreviousOfficeFile();
   const revision = crypto.randomUUID();
   await draftStore.put({ ...value, localRevision: revision }, { id, revision: localRevision });
   localRevision = revision;
@@ -375,6 +378,8 @@ function settleUploadHistory(stepId, version, priorState, failedState) {
   }
 }
 function remember(group = null) {
+  if (officeExportInFlight) officeEditStarted = true;
+  markPreviousOfficeFile();
   if (!group || historyGroup !== group) {
     undoStack.push(snapshot());
     if (undoStack.length > 40) undoStack.shift();
@@ -670,8 +675,7 @@ async function resumeOfficeAfterClaim(metadata) {
     }
     const format = intent.officeFormat;
     await clearOfficeIntent();
-    setOfficeExportStatus("認証と保存先の確認が完了しました。Officeファイルを作成しています。", "saving");
-    await exportOffice(format, null);
+    await exportOffice(format, intent.draftFingerprint);
   });
   const resume = metadata.officeReturnReceipt ? (async () => {
     const intent = await readOfficeIntent();
@@ -708,7 +712,7 @@ function setSaveState(label, state = "saved") {
   if (state === "saved" && queuedWrites > 1) return;
   saveState.textContent = label;
   saveState.dataset.state = state;
-  if (state === "saving") status.textContent = "変更をこの端末に保存しています…";
+  if (state === "saving" && !officeExportInFlight && !officeResumePromise && !showingOfficeWarning()) status.textContent = "変更をこの端末に保存しています…";
   else if (state === "saved" && status.textContent === "変更をこの端末に保存しています…") status.textContent = "この端末への保存が完了しました。";
 }
 
@@ -801,7 +805,14 @@ function mergePendingCandidate(base, candidate, current) {
   return merged;
 }
 
+function showingOfficeWarning() {
+  return ["error", "warning"].includes(officeExportStatus.dataset.state) && status.textContent === officeExportStatus.textContent;
+}
+
 function persist(message = "この端末に保存しました。", { preflight = false } = {}) {
+  // The save badge still follows every keystroke. A write queued while an
+  // export was active must not replace the reason why that export stopped.
+  const duringOffice = Boolean(officeExportInFlight || officeResumePromise);
   return enqueuePersist(async () => {
     draft.title = title.value;
     draft.description = description.value;
@@ -813,7 +824,7 @@ function persist(message = "この端末に保存しました。", { preflight =
       await refreshCloudReference();
       if (viewOnly) await draftStore.put(draft, { id, revision: localRevision, viewOnly });
       else await saveCurrent(draft);
-      if (!preflight || outputGate.open) status.textContent = message;
+      if ((!preflight || outputGate.open) && !(duringOffice && (officeExportInFlight || showingOfficeWarning()))) status.textContent = message;
       localWriteFailed = false; document.querySelector("#retrySave").hidden = true; setSaveState(pendingImages.size ? "画像を保存中…" : "端末に保存済み", pendingImages.size ? "saving" : "saved");
       return true;
     } catch (error) {
@@ -946,11 +957,12 @@ async function openImageEditor(step, initialTool = "select") {
       for (const id of ["save", "share", "mobileShare", "exportPdf", "exportWord", "exportPowerPoint"]) {
         const action = document.getElementById(id);
         if (!action) continue;
-        action.disabled = editing;
+        action.disabled = editing || (officeExportInFlight && id.startsWith("export"));
         if (editing) action.title = "画像の変更を適用してから保存・共有・書き出しへ進めます";
         else if (id === "save") action.title = action.getAttribute("aria-label");
         else action.removeAttribute("title");
       }
+      if (editing && officeExportInFlight) officeEditStarted = true;
       if (editing) editorViewStates.set(step.id, state);
       else editorViewStates.delete(step.id);
       renderListOnly();
@@ -1612,8 +1624,14 @@ function render() {
   instruction.placeholder = "例）カレンダーで予約を選びます。";
   instruction.rows = 2;
   instruction.value = step.instruction; instruction.setAttribute("aria-description", "500文字以内");
+  function composingInstruction() {
+    instruction.dataset.composing = "true";
+    if (officeExportInFlight) officeEditStarted = true;
+  }
+  instruction.addEventListener("compositionstart", composingInstruction);
   const updateInstruction = (event) => {
-    if (event.isComposing) return;
+    if (event.isComposing) { composingInstruction(); return; }
+    delete instruction.dataset.composing;
     remember(`instruction:${step.id}`);
     instruction.value = Array.from(instruction.value).slice(0, 500).join("");
     updateStepInstruction(draft, step.id, instruction.value);
@@ -1846,19 +1864,66 @@ function officeFileName(value, extension) {
 function officeError(code, message, step = null) {
   const error = new Error(code); error.code = code; error.step = step; error.userMessage = message; return error;
 }
-function setOfficeExportStatus(message, state = "") {
-  if (!officeExportStatus) return;
-  officeExportStatus.textContent = message; officeExportStatus.dataset.state = state;
+const officeDetails = document.querySelector(".header-office-actions");
+const officeSummary = officeDetails.querySelector("summary");
+const officeMenu = officeDetails.querySelector(".header-office-menu");
+const officeFeedback = document.querySelector("#officeFeedback");
+const officeMeter = document.querySelector("#officeMeter");
+const officeProgress = document.querySelector("#officeProgress");
+const officeCount = document.querySelector("#officeCount");
+const officeFilename = document.querySelector("#officeFilename");
+const officeResultNote = document.querySelector("#officeResultNote");
+const officeChanges = document.querySelector("#officeChanges");
+const officeSplit = document.querySelector("#officeSplit");
+const officeActions = officeMenu.querySelector(".office-action-buttons");
+
+function markPreviousOfficeFile() {
+  if (officeExportStatus.dataset.state !== "success") return;
+  if (status.textContent === officeExportStatus.textContent) status.textContent = "";
+  officeExportStatus.dataset.state = "previous";
+  officeExportStatus.textContent = "前回の出力";
+  officeChanges.hidden = false;
+  officeResultNote.hidden = true;
 }
-async function editedOfficeImage(step, index, imageBudget, tools) {
-  const screenshot = screenshotFor(step);
+
+const officeIdleLabel = officeSummary.getAttribute("aria-label");
+
+function setOfficeExportStatus(message, state = "", filename = "") {
+  const saving = state === "saving";
+  const wasSaving = officeExportStatus.dataset.state === "saving";
+  const resetScroll = !wasSaving || !saving;
+  officeFeedback.hidden = !message;
+  if (message) officeMenu.tabIndex = 0;
+  else officeMenu.removeAttribute("tabindex");
+  officeMeter.hidden = !saving;
+  officeFilename.hidden = !filename;
+  officeResultNote.hidden = !filename;
+  officeChanges.hidden = true;
+  officeSplit.hidden = true;
+  officeFilename.textContent = filename;
+  officeExportStatus.textContent = message;
+  officeExportStatus.dataset.state = state;
+  officeSummary.setAttribute("aria-label", saving ? "書き出す（作成中）" : officeIdleLabel);
+  if (message && resetScroll) officeMenu.scrollTop = 0;
+  // One live region stays available even when the menu is closed. Do not
+  // interrupt a save failure or announce every change to the step counter.
+  if (message && !localWriteFailed && !draftConflict) status.textContent = message;
+}
+function showOfficeProgress(completed, total) {
+  officeProgress.max = total;
+  officeProgress.value = completed;
+  officeProgress.setAttribute("aria-valuetext", `${total}手順のうち${completed}手順を処理済み`);
+  officeCount.textContent = `${completed} / ${total}`;
+}
+async function editedOfficeImage(step, screenshot, index, imageBudget, tools) {
   if (!screenshot?.dataUrl || imageStatus(step) !== "ready") throw officeError("office-image-failed", `手順${index + 1}の画像を確認できないため、Officeファイルを作成できません。画像を確認してから再試行してください。`, step);
   let timer;
+  const canvas = document.createElement("canvas");
   try {
     const image = new Image(); image.src = screenshot.dataUrl;
     await Promise.race([image.decode(), new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("IMAGE_DECODE_TIMEOUT")), 8_000); })]);
     assertImageDimensions(image.naturalWidth || image.width, image.naturalHeight || image.height);
-    const canvas = document.createElement("canvas"); drawScreenshot(canvas.getContext("2d"), image, screenshot);
+    drawScreenshot(canvas.getContext("2d"), image, screenshot);
     const blob = await new Promise((resolve, reject) => canvas.toBlob((value) => value ? resolve(value) : reject(new Error("IMAGE_ENCODE_FAILED")), "image/png"));
     imageBudget.used = tools.assertOfficeImageBudget(blob.size, imageBudget.used);
     const bytes = new Uint8Array(await blob.arrayBuffer()); if (!bytes.length) throw new Error("IMAGE_ENCODE_EMPTY");
@@ -1866,12 +1931,16 @@ async function editedOfficeImage(step, index, imageBudget, tools) {
   } catch (error) {
     if (error?.code === "office-image-failed" || error?.code === "office-image-budget") throw error;
     throw officeError("office-image-failed", `手順${index + 1}の画像を読み込めませんでした。画像を確認してから再試行してください。`, step);
-  } finally { clearTimeout(timer); }
+  } finally {
+    clearTimeout(timer);
+    canvas.width = 0;
+  }
 }
 function downloadOffice(bytes, titleValue, format) {
   const mimeType = format === "docx" ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document" : "application/vnd.openxmlformats-officedocument.presentationml.presentation";
   const blob = new Blob([bytes], { type: mimeType }); const url = URL.createObjectURL(blob); const link = document.createElement("a");
   link.href = url; link.download = officeFileName(titleValue, format === "docx" ? "docx" : "pptx"); link.rel = "noopener"; document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 0);
+  return link.download;
 }
 function officeExportMessage(error) {
   const message = String(error?.message || "");
@@ -1903,42 +1972,86 @@ function officeDraftContent(draft, titleValue, descriptionValue) {
   delete canonical.updatedAt;
   return JSON.stringify(canonical);
 }
-async function exportOffice(format, button) {
-  if (officeExportInFlight || imageDialog.open) return;
+async function exportOffice(format, authorizedFingerprint) {
+  if (officeExportInFlight) return;
+  if (detail.querySelector("textarea[data-composing]")) {
+    setOfficeExportStatus("説明を入力中のため作成を中止しました。変換を確定してから再試行してください。", "warning");
+    return;
+  }
+  if (imageDialog.open || editorViewStates.size) {
+    setOfficeExportStatus("画像の編集中のため書き出しを中止しました。編集を閉じてから再試行してください。", "warning");
+    return;
+  }
   if (!textFieldsValid()) { setOfficeExportStatus(title.validationMessage || description.validationMessage, "error"); title.reportValidity(); description.reportValidity(); return; }
   if (pendingImages.size || unresolvedSteps().length) { setOfficeExportStatus("準備中または要確認の画像があります。各手順の画像を確認するか、説明だけの手順にしてから再試行してください。", "warning"); return; }
-  // Claim the export slot before any asynchronous fingerprint work so a
-  // second click cannot start a concurrent snapshot.
-  officeExportInFlight = true; [exportPdf, exportWord, exportPowerPoint].forEach((item) => { if (item) item.disabled = true; }); if (button) button.setAttribute("aria-busy", "true");
-  setOfficeExportStatus(`${format === "docx" ? "Word" : "PowerPoint"}ファイルを作成しています…`);
+  const label = format === "docx" ? "Word" : "PowerPoint";
+  const actions = [exportPdf, exportWord, exportPowerPoint];
+  const changed = () => officeError("office-export-changed", "編集中の内容が変わったため、作成を中止しました。最新の内容で再試行してください。");
+  officeExportInFlight = true;
+  officeEditStarted = false;
+  if (actions.includes(document.activeElement)) officeSummary.focus({ preventScroll: true });
+  actions.forEach(item => { item.disabled = true; });
+  // Keep the first retry target and keyboard order the same.
+  const selected = format === "docx" ? exportWord : exportPowerPoint;
+  if (officeActions.firstElementChild !== selected) officeActions.prepend(selected);
+  showOfficeProgress(0, draft.steps.length);
+  setOfficeExportStatus(`${label}ファイルを作成しています…`, "saving");
   try {
+    const snapshot = captureOfficeDraft(draft);
     const exportContent = officeDraftContent(draft, title.value, description.value);
-    const exportFingerprint = await fingerprintDraft(draft);
-    if (officeDraftContent(draft, title.value, description.value) !== exportContent) throw officeError("office-export-changed", "編集中の内容が変わったため、Officeファイルの作成を中止しました。最新の内容で再試行してください。");
+    function checkDraft() {
+      if (officeEditStarted || editorViewStates.size || title.value !== snapshot.title || description.value !== snapshot.description || imageDialog.open ||
+          pendingImages.size || !snapshot.matches(draft)) throw changed();
+    }
+    // The one-time intent has just been consumed. A change during that
+    // storage operation must not establish a new baseline for this export.
+    if (await fingerprintDraft(draft) !== authorizedFingerprint) throw changed();
+    checkDraft();
     const tools = await import("../export/office-export.js");
-    if (officeDraftContent(draft, title.value, description.value) !== exportContent || await fingerprintDraft(draft) !== exportFingerprint) throw officeError("office-export-changed", "編集中の内容が変わったため、Officeファイルの作成を中止しました。最新の内容で再試行してください。");
-    const exportSnapshot = { title: title.value, description: description.value, steps: draft.steps.map((step) => ({ id: step.id, instruction: step.instruction, screenshotId: step.screenshotId })) };
+    checkDraft();
     const imageBudget = { used: 0 };
     const steps = [];
-    for (const [index, step] of exportSnapshot.steps.entries()) {
-      if (await fingerprintDraft(draft) !== exportFingerprint) throw officeError("office-export-changed", "編集中の内容が変わったため、Officeファイルの作成を中止しました。最新の内容で再試行してください。", step);
-      const current = draft.steps.find((item) => item.id === step.id); if (!current) throw officeError("office-export-changed", "手順が変わったため、Officeファイルの作成を中止しました。最新の内容で再試行してください。", step);
-      steps.push({ number: index + 1, instruction: String(step.instruction || ""), image: step.screenshotId ? await editedOfficeImage(current, index, imageBudget, tools) : null });
+    for (const [index, step] of snapshot.steps.entries()) {
+      const current = draft.steps[index];
+      let image = null;
+      if (step.screenshotId) {
+        try {
+          image = await editedOfficeImage(current, step.image, index, imageBudget, tools);
+        } catch (error) {
+          // Do not offer to split a new edition because an old image failed.
+          checkDraft();
+          throw error;
+        }
+        checkDraft();
+        if (imageStatus(draft.steps[index]) !== "ready") throw changed();
+      }
+      steps.push({ number: index + 1, instruction: String(step.instruction || ""), image });
+      showOfficeProgress(index + 1, snapshot.steps.length);
     }
-    if (officeDraftContent(draft, title.value, description.value) !== exportContent || await fingerprintDraft(draft) !== exportFingerprint) throw officeError("office-export-changed", "編集中の内容が変わったため、Officeファイルの作成を中止しました。最新の内容で再試行してください。");
-    if (officeDraftContent(draft, title.value, description.value) !== exportContent) throw officeError("office-export-changed", "編集中の内容が変わったため、Officeファイルの作成を中止しました。最新の内容で再試行してください。");
-    if (await fingerprintDraft(draft) !== exportFingerprint) throw officeError("office-export-changed", "編集中の内容が変わったため、Officeファイルの作成を中止しました。最新の内容で再試行してください。");
-    if (officeDraftContent(draft, title.value, description.value) !== exportContent) throw officeError("office-export-changed", "編集中の内容が変わったため、Officeファイルの作成を中止しました。最新の内容で再試行してください。");
-    const bytes = format === "docx" ? tools.buildDocx({ title: exportSnapshot.title, description: exportSnapshot.description, steps }) : tools.buildPptx({ title: exportSnapshot.title, description: exportSnapshot.description, steps });
+    setOfficeExportStatus(`${label}の内容を確認しています…`, "saving");
+    if (await fingerprintDraft(draft) !== authorizedFingerprint) throw changed();
+    checkDraft();
+    if (unresolvedSteps().length) throw changed();
+    const manual = { title: snapshot.title, description: snapshot.description, steps };
+    const bytes = format === "docx" ? tools.buildDocx(manual) : tools.buildPptx(manual);
     if (!(bytes instanceof Uint8Array) || !bytes.length) throw officeError("office-export-failed", "Officeファイルを作成できませんでした。内容を確認して再試行してください。");
     await verifyCurrentRevision();
-    if (officeDraftContent(draft, title.value, description.value) !== exportContent) throw officeError("office-export-changed", "編集中の内容が変わったため、Officeファイルの作成を中止しました。最新の内容で再試行してください。");
-    downloadOffice(bytes, exportSnapshot.title, format); setOfficeExportStatus(`${format === "docx" ? "Word" : "PowerPoint"}ファイルを書き出しました。認証済みワークスペースへの保存を確認しました。共有設定は変更していません。`, "success");
+    checkDraft();
+    if (unresolvedSteps().length || officeDraftContent(draft, title.value, description.value) !== exportContent) throw changed();
+    const filename = downloadOffice(bytes, snapshot.title, format);
+    setOfficeExportStatus(`${label}のダウンロードを開始しました。`, "success", filename);
   } catch (error) {
     if (handleConflict(error)) setOfficeExportStatus(conflictMessage, "warning");
-    else setOfficeExportStatus(officeExportMessage(error), error?.code === "office-export-changed" ? "warning" : "error");
+    else {
+      setOfficeExportStatus(officeExportMessage(error), error?.code === "office-export-changed" ? "warning" : "error");
+      const overBudget = ["office-image-budget", "office-archive-budget", "office-zip32-overflow"].includes(error?.code);
+      officeSplit.hidden = !overBudget || draft.steps.length < 2;
+    }
+  } finally {
+    officeExportInFlight = false;
+    actions.forEach(item => { item.disabled = imageDialog.open || editorViewStates.size > 0; });
+    updateImageSummary();
   }
-  finally { officeExportInFlight = false; [exportPdf, exportWord, exportPowerPoint].forEach((item) => { if (item) item.disabled = false; }); if (button) button.removeAttribute("aria-busy"); updateImageSummary(); }
 }
 function validateNewOutput(action) {
   if (!textFieldsValid()) {
@@ -1957,9 +2070,11 @@ function validateNewOutput(action) {
 
 async function openOutput(action, officeFormat = undefined) {
   if (draftConflict) { showConflict(); return; }
+  if (officeExportInFlight) { status.textContent = "ファイルを作成中です。完了後にもう一度お試しください。"; return; }
   if (action === "office" && !validOfficeFormat(officeFormat)) return;
   if (action !== "office") officeFormat = undefined;
-  if (imageDialog.open) { status.textContent = "画像の変更を適用するか、閉じてから保存・共有へ進んでください。"; return; }
+  if (imageDialog.open || editorViewStates.size) { status.textContent = "画像の変更を適用するか、閉じてから保存・共有へ進んでください。"; return; }
+  if (action === "office" || action === "export_pdf") setOfficeExportStatus("");
 
   // A lookup reads a receipt for the earlier edition. The current draft may
   // be halfway through a title change or have no steps at all.
@@ -2350,7 +2465,7 @@ async function startOutput(outputAction, officeFormat = undefined) {
           if (activateHandoff) activateHandoff.hidden = true;
           if (handoffProgress) handoffProgress.hidden = true;
           gateStatus.textContent = "保存先の準備画面を表示しました。ログインが必要な場合は、表示された画面で続けてください。";
-          outputGate.close();
+          outputGate.close("activated");
           return;
         }
         if (activation.reason !== "expired") throw new Error("HANDOFF_CANCELLED");
@@ -2398,7 +2513,7 @@ activateHandoff?.addEventListener("click", async () => {
     activeHandoffAttempt = null;
     pendingHandoffTabId = null;
     activateHandoff.hidden = true;
-    outputGate.close();
+    outputGate.close("activated");
   } catch (error) {
     const retryLabel = outputIntent === "share" ? startShare.textContent : startRegistration.textContent;
     dismissManualHandoff(attempt, error?.message === "HANDOFF_OLD_PAGE" ? oldPageMessage :
@@ -2434,7 +2549,13 @@ outputGate.addEventListener("close", () => {
     writing.open(improveOutput, true);
     return;
   }
-  status.textContent = "ログイン・保存の準備を閉じました。下書きはこの端末に残っています。";
+  if (outputGate.returnValue === "activated") {
+    if (!localWriteFailed && !draftConflict && (outputIntent !== "office" || !officeExportStatus.textContent)) {
+      status.textContent = "保存先の画面を開きました。必要な手続きはそちらで続けてください。";
+    }
+  } else {
+    status.textContent = "ログイン・保存の準備を閉じました。下書きはこの端末に残っています。";
+  }
   const returnTo = outputIntent === "share" ? (document.querySelector("#share").getClientRects().length ? "#share" : "#mobileShare")
     : outputIntent === "export_pdf" ? "#exportPdf"
     : outputIntent === "office" ? (outputOfficeFormat === "docx" ? "#exportWord" : "#exportPowerPoint") : "#save";

@@ -125,6 +125,12 @@ async function downloadBytes(page, button) {
     const action = page.locator("#startRegistration");
     assert.match(await action.textContent(), /ログインして(?:Word|PowerPoint)を書き出す/u);
     const [download] = await Promise.all([page.waitForEvent("download", { timeout: 30_000 }), action.click({ timeout: 30_000 })]);
+    await page.locator("#officeExportStatus[data-state=success]").waitFor({ state: "attached" });
+    assert.equal(await page.locator("#officeFilename").textContent(), download.suggestedFilename());
+    assert.match(await page.locator("#officeExportStatus").textContent(), /ダウンロードを開始しました/u);
+    assert.match(await page.locator("#officeResultNote").textContent(), /ダウンロード履歴/u);
+    assert.equal(await page.locator("#officeMeter").isVisible(), false);
+    assert.match(await page.locator("#status").textContent(), /ダウンロードを開始しました/u);
     return readFile(await download.path());
   } catch (error) {
     const diagnostic = await page.evaluate(() => ({
@@ -312,7 +318,15 @@ test("local extension editor requires the auth gate before downloading 20 edited
     assert.equal(await powerpoint.isVisible(), true);
     assert.equal(await page.locator("#outputGate").isVisible(), false, "Office actions start from the editor without an open gate");
 
+    await page.evaluate(() => {
+      const count = document.querySelector("#officeProgress");
+      window.__stepCounts = [];
+      new MutationObserver(() => { window.__stepCounts.push(count.value); }).observe(count, { attributes: true, attributeFilter: ["value"] });
+    });
     const wordBytes = await downloadBytes(page, word);
+    const completed = await page.evaluate(() => window.__stepCounts);
+    assert.deepEqual([...new Set(completed)], Array.from({ length: 21 }, (_, i) => i));
+    assert.equal(await page.locator("#officeProgress").getAttribute("max"), "20");
     const wordEntries = zipEntries(wordBytes);
     const wordImages = [...wordEntries.keys()].filter((name) => /^word\/media\/image\d+\.(png|jpeg)$/u.test(name));
     assert.equal(wordImages.length, 20, "Word keeps every referenced image");
@@ -322,6 +336,7 @@ test("local extension editor requires the auth gate before downloading 20 edited
     await assertAllMasks(page, wordEntries, "word", "Word");
 
     const powerpointBytes = await downloadBytes(page, powerpoint);
+    assert.equal(await page.locator(".office-action-buttons > button").first().getAttribute("id"), "exportPowerPoint");
     const powerpointEntries = zipEntries(powerpointBytes);
     const powerpointImages = [...powerpointEntries.keys()].filter((name) => /^ppt\/media\/image\d+\.(png|jpeg)$/u.test(name));
     assert.equal(powerpointImages.length, 20, "PowerPoint keeps every referenced image");
@@ -350,6 +365,7 @@ test("local extension editor requires the auth gate before downloading 20 edited
     page.off("download", countUnreadyDownload);
     await page.locator("#cancelOutput").click();
     await page.locator("#outputGate").waitFor({ state: "hidden" });
+    await page.locator("#status").filter({ hasText: "準備を閉じました" }).waitFor();
 
     await page.evaluate(async () => {
       const { draftStore } = await import("/storage/draft-store.js");
@@ -378,28 +394,62 @@ test("local extension editor requires the auth gate before downloading 20 edited
     page.off("download", countDelayedImportDownload);
     server.officeModuleDelayMs = 0;
 
+    // A completed handoff authorizes only its own draft. Simulate editing
+    // while the one-time Office intent is being removed from local storage.
+    await page.evaluate(() => {
+      const local = chrome.storage.local;
+      const remove = local.remove;
+      local.remove = async key => {
+        if (typeof key === "string" && key.startsWith("meccha-manual:office-intent:")) {
+          await new Promise(resolve => { window.__releaseOfficeIntent = resolve; });
+          local.remove = remove;
+        }
+        return remove.call(local, key);
+      };
+    });
+    let intentDownloads = 0;
+    const countIntentDownload = () => { intentDownloads++; };
+    page.on("download", countIntentDownload);
+    await startAuthenticatedExport(page, page.locator("#exportPowerPoint"));
+    await page.waitForFunction(() => typeof window.__releaseOfficeIntent === "function" && !document.querySelector("#outputGate").open);
+    await page.locator("#title").fill("認証の直後に編集したタイトル");
+    await page.waitForFunction(() => document.querySelector("#saveState").dataset.state === "saved");
+    await page.evaluate(() => window.__releaseOfficeIntent());
+    await page.locator("#officeExportStatus[data-state=warning]").filter({ hasText: "中止" }).waitFor();
+    assert.equal(intentDownloads, 0, "a title change before snapshot capture invalidates the authenticated edition");
+    page.off("download", countIntentDownload);
+
     // Mutating the title while the final fingerprint digest is pending must
     // still be rejected before the synchronous Office build/download.
     await page.locator(".office-actions").evaluate((details) => { details.open = true; });
     await page.evaluate(() => {
       const subtle = crypto.subtle;
       const original = subtle.digest.bind(subtle);
-      let calls = 0;
+      const encode = HTMLCanvasElement.prototype.toBlob;
+      let images = 0;
+      HTMLCanvasElement.prototype.toBlob = function (callback, ...args) {
+        return encode.call(this, value => { if (value) images++; callback(value); }, ...args);
+      };
       let release;
       const gate = new Promise((resolve) => { release = resolve; });
       Object.defineProperty(subtle, "digest", { configurable: true, value: async (...args) => {
-        calls += 1;
-        if (calls === 23) { window.__officeDigestReady = true; await gate; }
+        if (images === 20) { window.__officeDigestReady = true; await gate; }
         return original(...args);
       } });
       window.__releaseOfficeDigest = release;
-      window.__restoreOfficeDigest = () => Object.defineProperty(subtle, "digest", { configurable: true, value: original });
+      window.__restoreOfficeDigest = () => {
+        HTMLCanvasElement.prototype.toBlob = encode;
+        Object.defineProperty(subtle, "digest", { configurable: true, value: original });
+      };
     });
     let digestDownloads = 0;
     const countDigestDownload = () => { digestDownloads += 1; };
     page.on("download", countDigestDownload);
     await startAuthenticatedExport(page, page.locator("#exportWord"));
     await page.waitForFunction(() => window.__officeDigestReady === true);
+    assert.equal(await page.locator("#officeCount").textContent(), "20 / 20");
+    assert.match(await page.locator("#officeExportStatus").textContent(), /内容を確認/u);
+    assert.equal(await page.locator("#officeFilename").textContent(), "");
     await page.locator("#title").fill("final digest待機中の変更");
     await page.evaluate(() => window.__releaseOfficeDigest?.());
     await page.locator("#officeExportStatus[data-state=warning]").waitFor();
@@ -410,33 +460,94 @@ test("local extension editor requires the auth gate before downloading 20 edited
     // Hold the first real canvas encoding, mutate the title while export is
     // definitely in flight, then release the encoder. A wall-clock delay is
     // too weak here because the export may finish before the mutation.
-    await page.locator(".office-actions").evaluate((details) => { details.open = true; });
-    await page.evaluate(() => {
-      const original = HTMLCanvasElement.prototype.toBlob;
-      let held = null;
-      window.__restoreOfficeToBlob = () => { HTMLCanvasElement.prototype.toBlob = original; held = null; };
-      window.__releaseOfficeToBlob = () => { const pending = held; held = null; if (pending) original.apply(pending.canvas, pending.args); };
-      window.__officeToBlobStarted = false;
-      HTMLCanvasElement.prototype.toBlob = function heldToBlob(...args) {
-        if (!held) { held = { canvas: this, args }; window.__officeToBlobStarted = true; return; }
-        return original.apply(this, args);
-      };
-    });
+    const holdEncoding = async () => {
+      await page.locator(".office-actions").evaluate((details) => { details.open = true; });
+      await page.evaluate(() => {
+        const original = HTMLCanvasElement.prototype.toBlob;
+        let held = null;
+        window.__restoreOfficeToBlob = () => { HTMLCanvasElement.prototype.toBlob = original; held = null; };
+        window.__releaseOfficeToBlob = () => { const pending = held; held = null; if (pending) original.apply(pending.canvas, pending.args); };
+        window.__oversizeHeld = () => { const item = held; held = null; item.args[0]({ size: 64 * 1024 * 1024 + 1 }); };
+        window.__officeToBlobStarted = false;
+        HTMLCanvasElement.prototype.toBlob = function heldToBlob(...args) {
+          if (!held) { held = { canvas: this, args }; window.__officeToBlobStarted = true; return; }
+          return original.apply(this, args);
+        };
+      });
+      await startAuthenticatedExport(page, page.locator("#exportWord"));
+      await page.waitForFunction(() => window.__officeToBlobStarted === true);
+    };
     let changedDownloads = 0;
     const countChangedDownload = () => { changedDownloads += 1; };
     page.on("download", countChangedDownload);
-    await startAuthenticatedExport(page, page.locator("#exportWord"));
-    await page.waitForFunction(() => window.__officeToBlobStarted === true);
+    await holdEncoding();
+    assert.equal(await page.locator("#officeProgress").getAttribute("value"), "0");
+    assert.equal(await page.locator("#officeMeter").isVisible(), true);
+    assert.equal(await page.locator("#exportPowerPoint").isDisabled(), true);
+    await page.setViewportSize({ width: 320, height: 320 });
+    const largeText = await page.addStyleTag({ content: ".header-office-menu :is(p,h2) { font-size: 200% !important }" });
+    await headerSummary.focus();
+    await page.keyboard.press("Tab");
+    assert.equal(await headerMenu.evaluate(el => document.activeElement === el), true, "Tab enters the progress region");
+    assert.equal(await headerMenu.evaluate(el => el.scrollHeight > el.clientHeight), true, "large text overflows the short menu");
+    await page.keyboard.press("End");
+    await page.waitForFunction(() => document.querySelector(".header-office-menu").scrollTop > 0);
+    await page.keyboard.press("Escape");
+    assert.equal(await headerSummary.evaluate(el => document.activeElement === el), true);
+    await largeText.evaluate(el => el.remove());
+    await page.setViewportSize({ width: 1366, height: 900 });
+    assert.match(await page.locator("#status").textContent(), /Wordファイルを作成/u);
     await page.locator("#title").fill("編集中に変更したタイトル");
     await page.evaluate(() => window.__releaseOfficeToBlob?.());
-    await page.locator("#officeExportStatus[data-state=warning]").waitFor();
+    await page.locator("#officeExportStatus[data-state=warning]").waitFor({ state: "attached" });
+    assert.match(await page.locator("#status").textContent(), /中止/u);
+    await page.locator(".office-actions > summary").click();
+    assert.equal(await page.locator("#officeMeter").isVisible(), false);
+    assert.equal(await page.locator("#officeResultNote").isVisible(), false);
     assert.match(await page.locator("#officeExportStatus").textContent(), /内容が変わった|中止/u);
     assert.equal(changedDownloads, 0, "changed snapshots do not trigger a download");
+    await page.evaluate(() => window.__restoreOfficeToBlob());
+
+    await holdEncoding();
+    await headerSummary.click();
+    await page.locator("#stepInstruction").evaluate(field => {
+      field.focus();
+      field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+      field.value = "仮予約を確定";
+      field.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true }));
+    });
+    await page.evaluate(() => window.__releaseOfficeToBlob());
+    const interrupted = page.locator("#officeExportStatus[data-state=warning]");
+    await interrupted.waitFor({ state: "attached" });
+    assert.equal(changedDownloads, 0, "uncommitted Japanese input stops the old download");
+    await page.locator("#stepInstruction").evaluate(field => field.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true })));
+    await page.evaluate(() => window.__restoreOfficeToBlob());
+
+    await holdEncoding();
+    await headerSummary.click();
+    await page.locator("#step-step-1 .image-edit-button").click();
+    await page.locator("#imageEditorDialog").waitFor({ state: "visible" });
+    await page.evaluate(() => window.__releaseOfficeToBlob());
+    await interrupted.waitFor({ state: "attached" });
+    for (const id of ["exportPdf", "exportWord", "exportPowerPoint"]) assert.equal(await page.locator("#" + id).isDisabled(), true);
+    await page.locator("[data-editor-cancel]").first().click();
+    await page.locator("#imageEditorDialog").waitFor({ state: "hidden" });
+    assert.equal(await word.isEnabled(), true);
+    await page.evaluate(() => window.__restoreOfficeToBlob());
+
+    await holdEncoding();
+    await page.locator("#title").fill("編集中に容量超過が届いた原稿");
+    await page.evaluate(() => window.__oversizeHeld());
+    await interrupted.waitFor({ state: "attached" });
+    assert.match(await interrupted.textContent(), /中止/u);
+    assert.equal(await page.locator("#officeSplit").isVisible(), false);
+    assert.equal(changedDownloads, 0, "a stale size error offers neither download nor split for a different edition");
     page.off("download", countChangedDownload);
-    await page.evaluate(() => window.__restoreOfficeToBlob?.());
+    await page.evaluate(() => window.__restoreOfficeToBlob());
 
     const retryBytes = await downloadBytes(page, page.locator("#exportWord"));
     assert.equal(zipEntries(retryBytes).get("word/media/image20.png")?.length > 0, true, "retry exports the final image");
+    assert.match(entryText(zipEntries(retryBytes), "word/document.xml"), /仮予約を確定/u);
 
     // A rendered Blob over the image budget must fail before arrayBuffer and
     // download, then recover after the encoder is restored.
@@ -454,13 +565,92 @@ test("local extension editor requires the auth gate before downloading 20 edited
     page.on("download", countOversizedDownload);
     await startAuthenticatedExport(page, page.locator("#exportWord"));
     await page.locator("#officeExportStatus").filter({ hasText: "画像容量が大きいため" }).waitFor();
+    assert.equal(await page.locator("#officeFilename").textContent(), "");
+    assert.equal(await page.locator("#officeMeter").isVisible(), false);
+    assert.equal(await page.locator("#exportWord").isEnabled(), true);
     assert.equal(oversizedDownloads, 0, "oversized rendered images do not trigger a download");
+    const split = page.locator("#officeSplit");
+    assert.equal(await split.isVisible(), true);
+    await page.setViewportSize({ width: 568, height: 320 });
+    await split.click();
+    await page.locator("#copyDialog[open]").waitFor();
+    const submitCopy = page.locator("#saveCopy");
+    assert.equal(await submitCopy.isDisabled(), true, "a split starts without silently duplicating all steps");
+    assert.equal(await page.locator("#copyAll").isVisible(), false);
+    assert.equal(await page.locator("#copyChoices").evaluate(list => {
+      const area = list.getBoundingClientRect(), fields = list.parentElement.getBoundingClientRect();
+      return Math.min(area.bottom, fields.bottom) - Math.max(area.top, fields.top) >= 96;
+    }), true, "at least two rows of the selection fit next to the short form");
+    const checked = () => page.locator("#copyChoices input:checked").evaluateAll(boxes => boxes.map(box => box.value));
+    await page.locator("#copyFirst").click();
+    assert.deepEqual(await checked(), Array.from({ length:10 }, (_, i) => "step-" + (i + 1)));
+    assert.match(await page.locator("#copyName").inputValue(), /^前半/u);
+    await page.locator("#copyLast").click();
+    assert.deepEqual(await checked(), Array.from({ length:10 }, (_, i) => "step-" + (i + 11)));
+    assert.match(await page.locator("#copyName").inputValue(), /^後半/u);
+    assert.ok(await page.locator("#copyChoices").evaluate(list => {
+      const row = list.querySelector("input:checked").closest("li").getBoundingClientRect();
+      const area = list.getBoundingClientRect();
+      return row.top + 1 >= area.top && row.bottom <= area.bottom;
+    }), "selecting the second half reveals its first step");
+    await page.locator("#copyName").fill("個別に決めたコピー名");
+    await page.locator("#copyChoices").evaluate(list => {
+      for (const box of list.querySelectorAll("input:not(:checked)")) box.click();
+    });
+    assert.equal(await submitCopy.isDisabled(), true);
+    assert.match(await page.locator("#copyCount").textContent(), /減らして/u);
+    await page.locator("#copyNone").click();
+    assert.equal(await page.locator("#copyName").inputValue(), "個別に決めたコピー名");
+    await page.locator("#copyChoices input[type=checkbox]").first().check();
+    await page.locator("#copyChoices input[type=checkbox]").last().check();
+    await page.locator("#saveCopy").click();
+    await page.locator("#copyDone").waitFor();
+    const counts = await page.evaluate(async () => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      const original = await draftStore.get("extension-office-browser-fixture");
+      const copy = await draftStore.get(document.querySelector("#openCopy").hash.slice(1));
+      return [original.steps.length, original.screenshots.length, copy.steps.length, copy.screenshots.length];
+    });
+    assert.deepEqual(counts, [20, 20, 2, 2], "capacity recovery keeps the original and copies only selected steps");
+    const remaining = page.locator("#copyRest");
+    assert.equal(await remaining.textContent(), "残り18手順を選ぶ");
+    const firstCopy = await page.locator("#openCopy").getAttribute("href");
+    await remaining.click();
+    assert.deepEqual(await checked(), Array.from({ length:18 }, (_, i) => "step-" + (i + 2)));
+    assert.match(await page.locator("#copyName").inputValue(), /^残り・/u);
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "copyTitle");
+    assert.equal(await page.locator("#openCopy").getAttribute("href"), null);
+    await submitCopy.click();
+    await page.locator("#copyDone").waitFor();
+    assert.equal(await remaining.isVisible(), false);
+    assert.notEqual(await page.locator("#openCopy").getAttribute("href"), firstCopy);
+    const portions = await page.evaluate(async (first) => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      const ids = ["extension-office-browser-fixture", first.split("#")[1], document.querySelector("#openCopy").hash.slice(1)];
+      return Promise.all(ids.map(async id => {
+        const draft = await draftStore.get(id);
+        return [draft.steps.length, draft.screenshots.length, Boolean(draft.cloudRef)];
+      }));
+    }, firstCopy);
+    assert.deepEqual(portions.map(part => part.slice(0, 2)), [[20, 20], [2, 2], [18, 18]]);
+    assert.deepEqual(portions.slice(1).map(part => part[2]), [false, false]);
+    await page.locator("#closeCopy").click();
+    await page.waitForFunction(() => document.activeElement?.id === "officeSplit");
+    assert.equal(oversizedDownloads, 0, "copying a subset never retries the export");
     oversizedArrayBufferCalls = await page.evaluate(() => window.__oversizedArrayBufferCalls);
+    await page.setViewportSize({ width: 1366, height: 900 });
     assert.equal(oversizedArrayBufferCalls, 0, "oversized rendered images fail before arrayBuffer");
     page.off("download", countOversizedDownload);
     await page.evaluate(() => window.__restoreOfficeToBlob?.());
     const recoveredBytes = await downloadBytes(page, page.locator("#exportWord"));
     assert.equal(zipEntries(recoveredBytes).get("word/media/image20.png")?.length > 0, true, "Office export can be retried after a capacity failure");
+    assert.equal(await split.isVisible(), false);
+    const previous = await page.locator("#officeFilename").textContent();
+    await page.locator("#title").fill("出力後に編集した別の題名");
+    await page.locator("#officeExportStatus[data-state=previous]").waitFor();
+    assert.equal(await page.locator("#officeFilename").textContent(), previous);
+    assert.equal(await page.locator("#officeChanges").isVisible(), true);
+    assert.equal(await page.locator("#officeResultNote").isVisible(), false);
   } finally {
     await context?.close();
     server.closeAllConnections?.();

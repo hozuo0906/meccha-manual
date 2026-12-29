@@ -44,15 +44,26 @@
       <button id="previewManual" type="button" class="quiet" data-icon="play" aria-haspopup="dialog" aria-label="プレビューで読む" title="プレビュー"><span>プレビュー</span></button>
       <details class="header-office-actions office-actions">
         <summary data-icon="download" aria-label="書き出す（ファイル出力）" title="書き出す"><span>書き出す</span></summary>
-        <div class="header-office-menu">
-          <h2>ファイルに書き出す</h2>
+        <div class="header-office-menu" role="region" aria-labelledby="officeHeading" aria-describedby="officeExportStatus">
+          <h2 id="officeHeading">ファイルに書き出す</h2>
+          <div id="officeFeedback" hidden>
+            <p id="officeExportStatus"></p>
+            <div id="officeMeter" hidden>
+              <div><span>処理済みの手順</span><span id="officeCount" aria-hidden="true"></span></div>
+              <progress id="officeProgress" max="1" value="0" aria-label="処理済みの手順"></progress>
+              <p>編集すると作成を中止します。</p>
+            </div>
+            <bdi id="officeFilename" hidden></bdi>
+            <p id="officeResultNote" hidden>ブラウザーのダウンロード履歴で確認できます。<span>認証済みワークスペースへの保存を確認しました。共有設定は変更していません。</span></p>
+            <p id="officeChanges" hidden>出力後の変更はこのファイルに含まれません。</p>
+            <button type="button" class="secondary" id="officeSplit" aria-haspopup="dialog" hidden>手順を選んで複製</button>
+          </div>
           <p id="officeOutputNote" class="hint">ワークスペースに保存後、Word・PowerPointファイルをこの端末に保存します。チームのロゴは入りません。PDFは印刷画面で保存先を選びます。</p>
           <div class="office-action-buttons">
-            <button id="exportPdf" type="button" class="secondary" aria-haspopup="dialog">PDFで書き出す</button>
-            <button id="exportWord" type="button" aria-describedby="officeOutputNote" class="secondary">Wordで書き出す</button>
-            <button id="exportPowerPoint" type="button" aria-describedby="officeOutputNote" class="secondary">PowerPointで書き出す</button>
+            <button id="exportPdf" type="button" class="secondary" aria-haspopup="dialog">PDFで書き出す<span aria-hidden="true">PDF</span></button>
+            <button id="exportWord" type="button" aria-describedby="officeOutputNote" class="secondary">Wordで書き出す<span aria-hidden="true">DOCX</span></button>
+            <button id="exportPowerPoint" type="button" aria-describedby="officeOutputNote" class="secondary">PowerPointで書き出す<span aria-hidden="true">PPTX</span></button>
           </div>
-          <p id="officeExportStatus" class="hint" role="status" aria-live="polite"></p>
         </div>
       </details>
       <button id="save" type="button" class="secondary" data-icon="cloud" aria-label="クラウドに保存" title="クラウドに保存">クラウドに保存</button>
@@ -253,6 +264,8 @@
         <div class="copy-options">
           <button type="button" class="text-button" id="copyAll">すべて</button>
           <button type="button" class="text-button" id="copyMain" title="クリックと入力、最後の手順を選択">操作と最後の手順</button>
+          <button type="button" class="text-button" id="copyFirst" aria-controls="copyChoices" hidden>前半</button>
+          <button type="button" class="text-button" id="copyLast" aria-controls="copyChoices" hidden>後半</button>
           <button type="button" class="text-button" id="copyNone">選択解除</button>
         </div>
         <ul id="copyChoices"></ul>
@@ -277,6 +290,7 @@
       <p id="copySummary"></p>
       <ol id="copyNext" aria-label="下書きを開いたら"></ol>
       <footer>
+        <button type="button" class="secondary" id="copyRest" hidden>残りを選ぶ</button>
         <button type="button" class="secondary" id="closeCopy">閉じる</button>
         <a id="openCopy" target="_blank" rel="noopener noreferrer">複製を開く</a>
       </footer>

@@ -4,6 +4,16 @@ Status: Accepted
 
 2026-12-28。比較元は PR #305 を含む `6586b47`。対象は [DEC-126](decision-log.md) に記載した拡張 0.2.3 と共有の表示。TSM は架空の練習店で、実際の予約や個人情報は使わない。
 
+## 配布するファイルを作る（DEC-141）
+
+1. 研修用の下書きで「書き出す」を開く。用途に合わせて、読みながら確認する Word、画面に映す PowerPoint を選ぶ。ロゴが必要な場合は PDF と印刷プレビューを確認する。
+2. 保存する内容と保存先を確認する。作成中は処理済みの手順数と合計が表示される。「内容を確認しています」と表示されたら、画面の案内が変わるまで待つ。
+3. ダウンロードが始まったら、ブラウザーの履歴でファイル名と保存先を確認する。最後の画像まで入り、見せてはいけない箇所が黒塗りになっているかを確かめる。作成だけでは共有設定は変わらない。
+4. 次はテスト用の下書きで作成中に題名を変える。作成が止まり、古いファイルがダウンロードされないことを確かめる。新しい題名でやり直す。
+5. 容量を超えたときは「手順を選んで複製」を開く。例えば20手順なら「前半」で1〜10を選び、名前を確かめて「複製する」を押す。元の下書きには20手順すべてが残る。
+6. 続けて「残り10手順を選ぶ」を押す。11〜20にチェックが入り、名前に「後半」と付く。必要なら名前を直し、内容を確かめてから「複製する」を押す。複製した下書きは「この端末の下書き」から開き、それぞれ書き出す。共有設定は引き継がれない。
+7. 必要な手順だけを個別に選ぶこともできる。画像の大きさは手順ごとに違うため、分けても容量を超えるときは、より少ない手順を選び直す。
+
 ## 作成者が保存前に注意事項と画像を読み直す（DEC-140）
 
 1. 手順7の最初の行を「3項目を確認し、『予約を更新』を一度だけ押します。」に直す。「読者表示」を開く。横向きで画像下の操作が見えないときは、画面下の「編集」からも開ける。
@@ -142,6 +152,7 @@ Status: Accepted
 
 ## 参考にした公開実装
 
+- [Fluent UI の進捗表示](https://github.com/microsoft/fluentui/blob/2a7b620d972da33efc97f8f19030cb7d6e41910b/packages/react-components/react-progress/library/src/components/ProgressBar/useProgressBar.tsx)と[表示の切り替え](https://github.com/microsoft/fluentui/blob/2a7b620d972da33efc97f8f19030cb7d6e41910b/packages/react-components/react-progress/library/src/components/ProgressBar/useProgressBarStyles.styles.ts)（[MIT](https://github.com/microsoft/fluentui/blob/2a7b620d972da33efc97f8f19030cb7d6e41910b/LICENSE)）を参考にした。拡張では HTML の progress 要素に実際の処理数と合計を設定し、読み上げ用に単位を添える。通常は棒の長さを150ミリ秒で切り替える。動きの軽減と強制配色ではアニメーションを使わない。
 - [Fluent UIの時間設定](https://github.com/microsoft/fluentui/blob/2a7b620d972da33efc97f8f19030cb7d6e41910b/packages/tokens/src/global/durations.ts)と[減速の曲線](https://github.com/microsoft/fluentui/blob/2a7b620d972da33efc97f8f19030cb7d6e41910b/packages/tokens/src/global/curves.ts)（[MIT](https://github.com/microsoft/fluentui/blob/2a7b620d972da33efc97f8f19030cb7d6e41910b/LICENSE)）を参考に、Webで手順の切替は150ms、共有設定の表示は180ms、手順一覧と編集パネルの表示は200ms、保存を確認できたときのチェック印は180msにした。本文の濃さは変えず、位置だけ3〜6px動かす。幅320pxの共有設定では動き始めにも「閉じる」の枠が見えるようにする。動きを減らす設定ではその場で表示する。
 - [Fluent UI のフォーカス表示](https://github.com/microsoft/fluentui/blob/2a7b620d972da33efc97f8f19030cb7d6e41910b/packages/react-components/react-tabster/src/focus/createFocusOutlineStyle.ts)（[MIT](https://github.com/microsoft/fluentui/blob/2a7b620d972da33efc97f8f19030cb7d6e41910b/LICENSE)）を参考に、キーボード操作の輪郭と画像中の目印を別々に描く。強制配色ではフォーカスにシステム色を使い、画像の目印には明暗両方の縁を残す。練習の矢印は上記の時間と曲線に合わせ、150ミリ秒で2px動かす。動きを減らす設定では移動させない。
 - [PhotoSwipe の画像位置計算](https://github.com/dimsemenov/PhotoSwipe/blob/v5.4.4/src/js/slide/slide.js) と [タップ操作](https://github.com/dimsemenov/PhotoSwipe/blob/v5.4.4/src/js/gestures/tap-handler.js)（[MIT](https://github.com/dimsemenov/PhotoSwipe/blob/v5.4.4/LICENSE)）を参考に、加工済みの画像内で押した位置を比率で扱った。枠の移動、拡大、練習の判定は分けている。

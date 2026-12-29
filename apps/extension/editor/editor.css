@@ -108,9 +108,64 @@ textarea:focus,input:focus { border-color:var(--teal);box-shadow:0 0 0 3px #d3ed
 .description-popover .brand-color-label { display:flex;align-items:center;justify-content:space-between }
 .description-popover input[type=color] { width:72px;padding:3px }
 .description-popover textarea { min-height:112px }
-.office-action-buttons { display:grid;gap:8px }
-#brandStatus:empty,#officeExportStatus:empty { display:none }
-#officeExportStatus[data-state=error] { color:#a03127 }
+.header-office-menu { grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere;scroll-padding-block:12px }
+.header-office-menu h2 { font-size:17px;line-height:1.45 }
+.header-office-menu:focus-visible { outline-offset:-4px }
+.header-office-menu :is(h2,p) { margin:0 }
+.header-office-menu :is(.hint,#officeResultNote,#officeChanges,#officeMeter p) { font-size:13px;color:#384f55;line-height:1.65 }
+.office-action-buttons { display:grid;gap:8px;grid-template-columns:minmax(0,1fr) }
+.office-action-buttons button.secondary {
+  display:flex;align-items:center;justify-content:flex-start;gap:10px;min-width:0;text-align:left;white-space:normal;
+  padding:11px 12px;line-height:1.45;border-color:#c2d1d4;color:var(--ink)
+}
+.office-action-buttons button.secondary:hover { color:var(--teal-dark);border-color:var(--teal);background:#f2faf8 }
+.office-action-buttons button span {
+  order:-1;flex:none;display:grid;place-items:center;width:42px;min-height:28px;
+  color:#8a2e29;background:#fcefee;border-radius:6px;font-size:12px;font-weight:700;line-height:1.3
+}
+#exportWord span { color:#205593;background:#e8f2ff }
+#exportPowerPoint span { color:#8e420f;background:#fff1e4 }
+#brandStatus:empty { display:none }
+#officeFeedback { display:grid;gap:8px;padding:14px;border-radius:10px;background:#eff8f6;color:var(--teal-dark);border:1px solid #bfdfd9 }
+#officeExportStatus { font-size:15px;line-height:1.5;font-weight:700;text-wrap:pretty }
+#officeResultNote span { display:block }
+#officeSplit { min-height:44px;white-space:normal;color:var(--teal-dark);font-size:14px }
+#officeFeedback:has([data-state=previous]) { background:var(--paper);border-color:var(--border);color:var(--ink) }
+.header-office-menu:has(#officeFeedback:not([hidden])) #officeOutputNote { order:2 }
+.header-office-menu { animation:none }
+@keyframes office-reveal { from { transform:translateY(-3px) } }
+#officeFilename { font-size:14px;font-weight:600;overflow-wrap:anywhere;color:var(--ink) }
+#officeFeedback:has([data-state=error]) { color:#90261e;background:#fff5f3;border-color:#edc4bf }
+#officeFeedback:has([data-state=warning]) { color:#744305;background:#fff8ea;border-color:#eed6ac }
+#officeMeter { display:grid;gap:7px }
+#officeMeter div { display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 10px;font-size:14px }
+#officeCount { font-weight:700;white-space:nowrap }
+#officeProgress { width:100%;height:7px;border:0;appearance:none;border-radius:6px;overflow:hidden }
+#officeProgress::-webkit-progress-bar { background:#cfe4df }
+#officeProgress::-webkit-progress-value { background:var(--teal);border-radius:6px }
+.header-office-menu:has([data-state=saving]) :is(#officeOutputNote,.office-action-buttons) { display:none }
+.header-office-actions:has([data-state=saving])>summary { color:var(--teal-dark);background:var(--soft) }
+.header-office-actions:has([data-state=saving])>summary::before {
+  content:"";position:absolute;right:4px;top:4px;width:8px;height:8px;background:var(--teal);border-radius:50%
+}
+.header-office-actions>summary { position:relative }
+@media (prefers-reduced-motion:no-preference) and (forced-colors:none) {
+  #officeProgress:not([value="0"])::-webkit-progress-value { transition:width .15s cubic-bezier(.33,0,.1,1) }
+  .header-office-menu,#officeFeedback { animation:office-reveal .15s ease-out }
+}
+@media (forced-colors:active) {
+  #officeProgress { appearance:auto }
+  .office-action-buttons button span { border:1px solid ButtonText }
+  .header-office-actions:has([data-state=saving])>summary { outline:2px solid Highlight;outline-offset:-3px }
+}
+@media (max-width:379px),(max-height:460px) {
+  .header-office-menu { gap:10px;padding:14px }
+  #officeFeedback { padding:10px }
+  .header-office-menu:has(#officeFeedback:not([hidden])) #officeHeading { display:none }
+  #officeFeedback:has([data-state=success]) { gap:4px }
+  #officeExportStatus { text-wrap:balance }
+  .office-action-buttons button.secondary { font-size:14px;gap:8px;padding-inline:9px }
+}
 
 /* Keep the user's list, content and tools independently scrollable. */
 .layout { position:relative;flex:1;min-height:0;overflow:hidden;display:grid;grid-template-columns:clamp(246px,20vw,310px) minmax(0,1fr) clamp(230px,18.5vw,284px);grid-template-rows:minmax(0,1fr) }
@@ -166,6 +221,11 @@ textarea:focus,input:focus { border-color:var(--teal);box-shadow:0 0 0 3px #d3ed
 #copyDialog { border:0;color:var(--ink);border-radius:18px;width:min(94vw,580px);max-height:94dvh;padding:0;box-shadow:0 18px 68px #13272d35 }
 #copyDialog::backdrop { background:#12222966 }
 #copyDialog[open] { animation:sheet-in 150ms ease-out }
+#copyDialog[data-split="true"][open] { animation:none }
+@media (prefers-reduced-motion:no-preference) and (forced-colors:none) {
+  #copyDialog[data-split="true"][open] { animation:office-reveal .15s ease-out }
+  #copyDialog[data-split="true"] #copyChoices label { transition:background-color .13s ease-out }
+}
 #copyForm,#copyDone { display:grid;padding:clamp(14px,4vw,26px);gap:12px }
 #copyDialog h2 { font-size:20px }
 #copyDialog p { color:var(--muted);font-size:14px;overflow-wrap:anywhere }
@@ -1059,6 +1119,44 @@ dialog::backdrop { background:#172d3666 }
 #copyForm footer { position:static }
 #copyError { flex-basis:100% }
 #copyChoices { overscroll-behavior-y:auto }
+#copyDialog[data-split="true"] #copyForm #copyChoices { min-height:100px;max-height:36dvh;overflow:auto }
+#copyDialog[data-split="true"] #copyForm .copy-selection { min-width:0 }
+#copyDialog[data-split="true"] #copyMore { color:#384f55;white-space:normal }
+#copyDialog[data-split="true"] #copyHint { color:#384f55 }
+#copyDialog[data-split="true"] #copyDone { padding:clamp(14px,3vw,24px);gap:10px;min-width:0 }
+#copyDialog[data-split="true"] #copyNext { padding:10px 14px 10px 33px;line-height:1.6;overflow-wrap:anywhere }
+#copyDialog[data-split="true"] #copyNext:has(> li:only-child) { padding-inline:14px;list-style:none }
+#copyDialog[data-split="true"] #copyDone footer :is(button,a) { min-height:46px }
+#copyDialog[data-split="true"] #copyDone footer { position:static;gap:8px }
+#copyRest { margin-inline-end:auto;min-height:44px }
+@media (max-width:479px) {
+  #copyDialog[data-split="true"] #copyRest { width:100% }
+  #copyDialog[data-split="true"] #copyDone footer :is(#closeCopy,#openCopy) { flex:auto;padding-inline:8px }
+}
+#copyDialog[data-split="true"] #copyChoices label { overflow-wrap:anywhere }
+#copyDialog[data-split="true"] .copy-options { margin:0;gap:5px }
+#copyDialog[data-split="true"] .copy-options button { min-height:44px;min-width:44px;font-size:14px;padding-inline:9px }
+#copyDialog[data-split="true"] :is(#copyFirst,#copyLast) { background:#ecf6f4;color:var(--teal-dark) }
+#copyDialog[data-split="true"] .copy-options button[aria-pressed="true"] { box-shadow:inset 0 0 0 2px var(--teal);text-decoration:underline;text-underline-offset:3px }
+@media (forced-colors:active) { #copyDialog .copy-options button[aria-pressed="true"] { border:2px solid Highlight } }
+#copyDialog[data-split="true"] #copyFields { grid-template-columns:minmax(0,1fr) }
+@media (min-width:450px) and (max-height:520px) {
+  #copyDialog[data-split="true"] { width:min(96vw,840px) }
+  #copyDialog[data-split="true"] #copyForm { padding:12px 14px;gap:8px }
+  #copyDialog[data-split="true"] #copyFields { grid-template-columns:minmax(0,.84fr) minmax(0,1.16fr);gap:7px 14px }
+  #copyDialog[data-split="true"] #copyFields>:not(#copyChoices) { grid-column:1 }
+  #copyDialog[data-split="true"] #copyTitle { font-size:17px;line-height:1.3 }
+  #copyDialog[data-split="true"] #copyHint { font-size:13px }
+  #copyDialog[data-split="true"] #copyForm .copy-selection { flex:1 1 104px }
+  #copyDialog[data-split="true"] #copyFields #copyMissing { grid-column:1/-1 }
+  #copyDialog[data-split="true"] label[for="copyName"] { font-size:14px }
+  #copyDialog[data-split="true"] #copyForm #copyChoices {
+    grid-area:1/2/6/3;min-width:0;max-height:none;height:0;min-height:100%;align-self:start;
+    border:1px solid var(--border);border-radius:10px;scroll-padding-block:6px
+  }
+  #copyDialog[data-split="true"] .copy-options { flex-wrap:wrap }
+  #copyDialog[data-split="true"] .copy-options button { padding:6px;font-size:13px }
+}
 #discardPrompt {
   width:min(390px,94vw);max-height:94dvh;padding:20px;border:0;border-radius:16px;
   box-shadow:var(--shadow);color:var(--ink)

@@ -2,18 +2,19 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { resumeCompletedOfficeStartup } from "../apps/extension/editor/handoff.js";
+import { captureOfficeDraft } from "../apps/extension/editor/office-snapshot.js";
 
 const root = new URL("../", import.meta.url);
 const read = (path) => readFile(new URL(path, root), "utf8");
 
-test("0.2.7 editor exposes Office actions behind the authenticated cloud gate", async () => {
+test("0.2.8 editor exposes Office actions behind the authenticated cloud gate", async () => {
   const [manifest, editor, html, serviceWorker] = await Promise.all([
     read("apps/extension/manifest.json").then(JSON.parse),
     read("apps/extension/editor/editor.js"),
     read("apps/extension/editor/editor.html"),
     read("apps/extension/background/service-worker.js")
   ]);
-  assert.equal(manifest.version, "0.2.7");
+  assert.equal(manifest.version, "0.2.8");
   assert.match(html, /header-office-actions/u);
   assert.match(html, /Word・PowerPointファイルをこの端末に保存/u);
   assert.match(html, /id="officeOutputNote"[^>]*>[^<]*チームのロゴは入りません。/u);
@@ -37,7 +38,44 @@ test("0.2.7 editor exposes Office actions behind the authenticated cloud gate", 
   assert.match(editor, /office-image-failed/u);
   assert.match(editor, /手順\$\{step\[1\]\}の説明を入力してから再試行してください/u);
   assert.match(editor, /手順を1件以上、200件以内にしてから再試行してください/u);
-  assert.match(editor, /認証済みワークスペースへの保存を確認しました。共有設定は変更していません/u);
+  assert.match(html, /認証済みワークスペースへの保存を確認しました。共有設定は変更していません/u);
+});
+
+test("Office compares every image and keeps the authorized masks and annotations during rendering", () => {
+  const draft = {
+    id: "sample", title: "題名", description: "説明",
+    steps: [{ id: "a", order: 1, instruction: "確認", screenshotId: "one" }, { id: "b", order: 2, instruction: "戻る" }],
+    screenshots: [{
+      id: "one", dataUrl: "data:image/png;base64,YQ==",
+      masks: [{ x: .2, y: .2, width: .1, height: .1 }],
+      annotations: [{ id: "r1", type: "rectangle", x: .1, y: .1, width: .2, height: .2, color: "#dc2626", strokeWidth: 3 }]
+    }, { id: "two", dataUrl: "data:image/png;base64,Yg==" }],
+    branding: { themeColor: "#087f7a", logoDataUrl: "data:image/png;base64,YQ==" }
+  };
+  const snapshot = captureOfficeDraft(draft);
+  assert.ok(snapshot.matches({ ...structuredClone(draft), updatedAt: "later" }));
+  for (const change of [
+    copy => { copy.screenshots[0].dataUrl = copy.screenshots[1].dataUrl; },
+    copy => { copy.screenshots[1].dataUrl = copy.screenshots[0].dataUrl; },
+    copy => { copy.branding.logoDataUrl = copy.screenshots[1].dataUrl; },
+    copy => { copy.screenshots.reverse(); },
+    copy => { copy.screenshots.pop(); },
+    copy => { copy.steps.reverse(); },
+    copy => { copy.steps[0].screenshotId = "two"; },
+    copy => { copy.steps[0].instruction = "再確認"; },
+    copy => { copy.steps[0].imageState = { status: "failed", version: 2 }; },
+    copy => { copy.screenshots[0].masks[0].width = .3; },
+    copy => { copy.screenshots[0].annotations[0].width = .3; }
+  ]) {
+    const copy = structuredClone(draft);
+    change(copy);
+    assert.equal(snapshot.matches(copy), false, String(change));
+  }
+  draft.screenshots[0].masks.length = 0;
+  draft.screenshots[0].annotations[0].width = .3;
+  assert.equal(snapshot.steps[0].image.masks.length, 1);
+  assert.equal(snapshot.steps[0].image.annotations[0].width, .2);
+  assert.equal(snapshot.steps[1].image, undefined);
 });
 
 test("editor Office wiring refuses silent image loss and guards a changed snapshot", async () => {

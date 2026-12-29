@@ -2,6 +2,12 @@
 
 Status: Accepted
 
+## 2026-12-29 拡張の Word・PowerPoint 作成中の案内（DEC-141）
+
+| 要件 | 操作と条件 | 検査 |
+|---|---|---|
+| FR-004、005、024、NFR-001、004、007、AC-064、065、081、ADR-0040 | [端末の出力](../05-api/manual-local-office-export-api.md)で認証した原稿を照合する。進捗、編集による中止、画像と黒塗りの一致、ダウンロード開始、容量超過後の分割と残りの選択、再試行を確認する | extension-office-wiring、extension-office-export-browser、extension-cloud-save-runtime-browser、office-auth-runtime-browser |
+
 ## 2026-12-29 入力中の原稿を確認する（DEC-140）
 
 | 要件 | 操作と条件 | 検査 |
