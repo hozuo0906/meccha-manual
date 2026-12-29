@@ -366,11 +366,31 @@ test("TSM 原稿の読者表示は編集中の手順を保ち、画像の注釈�
     const button = name => modal.getByRole("button",{name,exact:true});
     const values = () => field.evaluate(e => [e.value,e.selectionStart,e.selectionEnd,e.selectionDirection,e.scrollTop]);
     const text = "更新は一度だけ。\n\n" + "通知がなくても再更新せず照合します。\n".repeat(35);
-    await field.fill(text);
-    await field.evaluate(e => { e.setSelectionRange(4,15,"backward"); e.scrollTop = 16; });
+    await field.fill(text.slice(0,-1));
+    // Finish the edit and select earlier lines in the same frame. A later
+    // caret reveal must not move the reader button out from under a pointer.
+    const point = await field.evaluate(e => {
+      e.setRangeText("\n", e.value.length, e.value.length, "end");
+      e.dispatchEvent(new InputEvent("input", { bubbles:true, inputType:"insertLineBreak" }));
+      e.setSelectionRange(4,15,"backward");
+      e.scrollTop = 16;
+      const open = e.closest(".cloud-step").querySelector(".draft-open");
+      open.scrollIntoView({ block:"center", behavior:"instant" });
+      const rect = open.getBoundingClientRect();
+      const xy = [rect.left + rect.width/2, rect.top + rect.height/2];
+      return { xy, hit:open.contains(document.elementFromPoint(...xy)) };
+    });
+    assert.ok(point.hit, "選択直後に読者表示を押せる");
+    const afterLayout = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await afterLayout();
+    assert.ok(await launch.evaluate((el, xy) => el.contains(document.elementFromPoint(...xy)), point.xy),
+      "説明を選択してから、押そうとしていた読者表示の位置が変わらない");
     const before = await values();
-    await launch.click();
-    await photo.waitFor();
+    assert.deepEqual(before.slice(0,4), [text,4,15,"backward"], "表示の調整中も選択と向きを保つ");
+    await page.mouse.click(...point.xy);
+    await modal.waitFor();
+    await photo.or(button("画像を再読み込み")).waitFor();
+    assert.ok(await photo.isVisible(), "再試行せずに編集画面の画像を表示する");
     assert.deepEqual(reads,["image"],"reuse the already annotated current step");
     assert.match(await modal.locator(".draft-reader-status").innerText(),/未保存/);
     assert.equal(await modal.locator(".draft-reader-copy h2").innerText(),"更新は一度だけ。");
@@ -530,6 +550,19 @@ test("TSM 原稿の読者表示は編集中の手順を保ち、画像の注釈�
     assert.deepEqual(await values(),before);
     assert.equal(await page.locator(".manual-step-nav [aria-current=step]").getAttribute("data-step-key"),"s0");
     assert.equal(await page.locator("[data-history=undo]").isDisabled(),false);
+    await page.setViewportSize({width:390,height:844});
+    await field.focus();
+    await afterLayout();
+    await page.setViewportSize({width:390,height:320});
+    await afterLayout();
+    assert.ok(await field.evaluate(el => {
+      const pane = el.closest(".manual-step-center").getBoundingClientRect();
+      const rect = el.getBoundingClientRect();
+      return el === document.activeElement && rect.top >= Math.max(0,pane.top) &&
+        rect.bottom <= Math.min(innerHeight,pane.bottom);
+    }), "画面を縮めたときは選択した説明欄が操作列に隠れない");
+    assert.deepEqual((await values()).slice(0,4), before.slice(0,4));
+    await page.setViewportSize({width:1366,height:800});
     await launch.click();
     status = 403;
     await button("次の手順").click();
