@@ -490,6 +490,7 @@ test("product session provider config failure exposes retry and preserves entere
   });
   await harness.api.loadSession();
   harness.api.renderLogin();
+  harness.api.setBox("login-message", "セッションの有効期限が切れました。", "error");
   harness.advanceTime(0);
   for (let index = 0; index < 20; index += 1) await Promise.resolve();
 
@@ -497,6 +498,9 @@ test("product session provider config failure exposes retry and preserves entere
   assert.match(harness.element("product-auth-buttons").innerHTML, /id="product-auth-retry"/);
   assert.match(harness.app.innerHTML, /id="login-form"[^>]*hidden/);
   assert.match(harness.element("login-message").className, /show/);
+  assert.equal(harness.element("login-message").textContent, "セッションの有効期限が切れました。");
+  assert.match(harness.element("login-heading").textContent, /ログイン方法を読み込めませんでした/);
+  assert.equal(harness.element("login-heading")["data-error"], "");
   harness.element("email").value = "draft@example.test";
   harness.element("password").value = "draft-password";
   harness.element("product-auth-retry").listeners.get("click")();
@@ -508,7 +512,10 @@ test("product session provider config failure exposes retry and preserves entere
   assert.match(harness.app.innerHTML, /id="login-form"[^>]*hidden/);
   assert.equal(harness.element("email").value, "draft@example.test");
   assert.equal(harness.element("password").value, "draft-password");
-  assert.equal(harness.element("login-message").className.includes("show"), false);
+  assert.equal(harness.element("login-message").textContent, "セッションの有効期限が切れました。");
+  assert.match(harness.element("login-message").className, /show/);
+  assert.equal(harness.element("login-heading").textContent, "Googleでログインしてください。");
+  assert.equal(harness.element("login-heading")["data-error"], undefined);
 });
 
 test("未確認の初回provider設定失敗はpasswordへfallbackせず、retry成功後だけpasswordを表示する", async () => {
@@ -527,7 +534,10 @@ test("未確認の初回provider設定失敗はpasswordへfallbackせず、retry
   await waitForCondition(() => providerCalls === 1 && harness.element("product-auth-buttons").innerHTML?.includes("product-auth-retry"), "初回provider設定失敗を表示できませんでした");
   assert.match(harness.app.innerHTML, /id="login-form"[^>]*hidden/);
   assert.match(harness.element("product-auth-buttons").innerHTML, /id="product-auth-retry"/);
-  assert.match(harness.element("login-message").className, /show/);
+  assert.match(harness.element("login-heading").textContent, /ログイン方法を読み込めませんでした/);
+  assert.equal(harness.element("login-heading")["data-error"], "");
+  assert.equal(harness.element("login-message").className.includes("show"), false);
+  assert.match(harness.element("product-auth-buttons").innerHTML, /aria-describedby="login-heading"/);
 
   harness.element("email").value = "draft@example.test";
   harness.element("password").value = "draft-password";
@@ -541,6 +551,8 @@ test("未確認の初回provider設定失敗はpasswordへfallbackせず、retry
   assert.equal(harness.focusedId(), "email");
   assert.match(harness.element("product-auth-buttons").innerHTML, /api\/auth\/google\/start/);
   assert.equal(harness.element("login-message").className.includes("show"), false);
+  assert.equal(harness.element("login-heading")["data-error"], undefined);
+  assert.equal(harness.element("login-heading").textContent, "ログイン方法を選んでください。");
 });
 
 test("lock待機中に認証世代が変わったら古いrefreshを送信しない", async () => {
@@ -3809,6 +3821,29 @@ test("product logout完了時は待機中に表示されたログイン入力を
   assert.equal(harness.element("password").value, "draft-password");
   assert.equal(providerCalls, 1);
   assert.match(harness.element("product-auth-buttons").innerHTML, /api\/auth\/google\/start/);
+});
+
+test("表示済みのフォームでログイン方法の再試行に成功したら、入力を保ってメール欄に戻る", async () => {
+  let calls = 0;
+  const harness = createHarness({ fetch: async () => {
+    if (++calls === 2) throw new Error("provider unavailable");
+    return Response.json({ providers: { google: true, chatgpt: false }, password: true });
+  } });
+  harness.api.renderLogin();
+  harness.advanceTime(0);
+  await waitForCondition(() => harness.element("login-form").hidden === false, "初回フォームの表示");
+  harness.api.renderLogin();
+  harness.advanceTime(0);
+  await waitForCondition(() => harness.element("product-auth-retry").listeners.has("click"), "再試行の表示");
+  harness.element("email").value = "synthetic@example.test";
+  harness.element("password").value = "synthetic-password";
+  harness.element("product-auth-retry").focus();
+  harness.element("product-auth-retry").listeners.get("click")();
+  await waitForCondition(() => harness.element("product-auth-buttons").innerHTML.includes("google/start"), "再試行の完了");
+  assert.equal(harness.focusedId(), "email");
+  assert.equal(harness.element("email").value, "synthetic@example.test");
+  assert.equal(harness.element("password").value, "synthetic-password");
+  assert.equal(calls, 3);
 });
 
 test("provider再取得成功時は表示済みpassword入力のフォーカスと値を保持する", async () => {

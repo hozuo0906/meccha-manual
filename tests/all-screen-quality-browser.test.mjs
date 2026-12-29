@@ -99,7 +99,25 @@ test('all-screen source render inventory covers public, library, authentication,
       await page.getByRole('button',{name:'PDF・印刷プレビュー',exact:true}).click();await page.locator('.manual-print-step').waitFor();await page.getByRole('button',{name:'編集に戻る',exact:true}).click();
 
       for(const state of ['setup-unavailable','setup-invalid']){mode=state;await page.goto(origin+'/onboarding/continue');await page.locator('#bootstrap:disabled').waitFor();await checkpoint(page,state+'-'+width);}
-      await page.goto(origin+'/s/');await page.getByText(/共有リンク/).first().waitFor();await checkpoint(page,'reader-link-missing-'+width);
+      const attempts = [];
+      const watchShare = request => {
+        const { pathname } = new URL(request.url());
+        if (pathname.startsWith('/s/api/')) attempts.push(pathname);
+      };
+      page.on('request', watchShare);
+      for (const fragment of ['', '#token=short']) {
+        await page.goto(origin + '/s/' + fragment);
+        const missing = page.locator('#share-message[data-kind="reopen"]');
+        await missing.waitFor();
+        await page.waitForFunction(() => location.hash === '');
+        assert.match(await missing.innerText(), /確認できません[\s\S]*元の共有リンク[\s\S]*再送/);
+        assert.equal(await page.locator('#share-auth').isVisible(), false);
+        assert.equal(await page.locator('#share-content').isVisible(), false);
+        assert.equal(await page.locator('#share-viewer a:visible, #share-viewer input:visible').count(), 0);
+        if (!fragment) await checkpoint(page, 'reader-link-missing-' + width);
+      }
+      page.off('request', watchShare);
+      assert.deepEqual(attempts, []);
       await page.goto(origin+'/s/#token='+'T'.repeat(43));await page.locator('#share-auth:not([hidden])').waitFor();await checkpoint(page,'reader-passcode-'+width);await page.getByRole('button',{name:'手順書を表示する'}).click();await checkpoint(page,'reader-passcode-validation-'+width);
       assert.deepEqual(errors,[]);await page.close();
     }

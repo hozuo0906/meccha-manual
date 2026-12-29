@@ -28,6 +28,8 @@ tokenとgrantは256 bitの乱数をクライアントまたはWorkerで生成し
 
 fragmentは初期読取直後に現在のhistory entryから除去する。token、grant、passcodeはlocalStorage、sessionStorage、history state、queryへ保存せず、認証後は入力欄とtoken変数を消去する。再読込でgrantを復元せず、「元の共有リンクから開き直してください」と案内する。元のリンクとpasscodeで再認証した後だけ、公開snapshotの先頭step UUIDをキーに保存した非機密の手順indexを復帰する。本文、画像、タイトル、秘密値を位置記録へ含めない。storageを利用できない場合も閲覧を妨げない。
 
+2026-12-29（DEC-135）同じタブで共有リンクが切り替わったら、情報の欠落や形式不正を含め、前のリンクへの入力・メモリ上の閲覧許可・表示内容を破棄する。前のリンクに対する確認や取得の結果は反映しない。既に別の移動が完了している場合に遅れて届いた変更通知は無視する。リンクを確認できないときは元のリンクを開き直す方法と再送依頼を示す。
+
 別タブへ移るvisibilitychangeとpagehideで本文・拡大dialog・object URLを破棄する。visibility復帰／pageshowでは同じメモリ内grantを使って既存の `POST /s/api/content` を再検証し、成功する前に本文を表示しない。中断された取得・画像decodeの遅い応答は世代照合で破棄する。通信失敗は本文を空にして再確認を案内し、受信済みgrant期限のtimerでも本文・画像を破棄する。期限切れ、共有停止等の権限拒否、画像だけの取得失敗を表示上区別する。ただしserverの401は停止理由を開示しないため、停止を断定せず「共有が停止されたか、閲覧権限を確認できません」と案内する。server側の匿名拒否理由・grant期間・認可条件は変更しない。
 
 回帰は `tests/share-viewer-browser.test.mjs` の20手順、1366／1024／390px、17/20、前後移動、拡大とフォーカス、別タブ復帰、元リンクからの再認証、期限、通信失敗、停止、遅延応答を対象とする。pageshowのBFCache経路は明示的な合成lifecycle eventも使い、実BFCacheへの格納成功とは扱わない。mock APIの実ブラウザ回帰であり、live Access／D1／R2の認可やproduction失効の証拠ではない。実行は既存の公式Chrome CIを使い、ソケット制限環境ではNode／構文検査と区別する。

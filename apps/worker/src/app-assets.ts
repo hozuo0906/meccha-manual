@@ -1,4 +1,4 @@
-export const APP_ASSET_VERSION = "sha256-a2653e82d8b66a2b";
+export const APP_ASSET_VERSION = "sha256-4419d68faf12438d";
 import { WORKSPACE_SHARES_CSS, WORKSPACE_SHARES_JS } from "./workspace-share-assets.ts";
 import { WORKSPACE_HOME_CSS, WORKSPACE_HOME_JS } from "./workspace-home-assets.ts";
 
@@ -32,7 +32,10 @@ export const APP_HTML = `<!doctype html>
     <div class="recording-guide-body" role="region" aria-label="記録の手順" tabindex="0">
       <p>パソコン版の Brave または Chrome で、ログインせずに記録できます。</p>
       <p>拡張機能は限定配布です。ZIPがない場合や会社の端末で導入できない場合は、社内の管理者にご相談ください。</p>
-      <button type="button" id="recording-installed">導入済みの方は手順2へ</button>
+      <div class="recording-shortcuts">
+        <button type="button" id="recording-installed">導入済みの方は手順2へ</button>
+        <button type="button" class="guest-alternative">サンプルの案内に移動</button>
+      </div>
       <ol>
         <li>
           <h3>拡張機能を読み込む <small>初回のみ</small></h3>
@@ -47,6 +50,7 @@ export const APP_HTML = `<!doctype html>
         <li>
           <h3 id="recording-site" tabindex="-1">記録したいページを開く</h3>
           <p>拡張機能の管理画面や空の新しいタブでは記録できません。作業するサイトに移動します。</p>
+          <p><strong>画像は未加工で端末に残ります。</strong>練習には架空の情報を使ってください。</p>
           <p>ツールバーの「拡張機能」から「めっちゃマニュアル」を開き、画面の種類を選びます。<strong>「記録を開始」</strong>を押したタブだけを記録します。</p>
         </li>
         <li>
@@ -213,30 +217,65 @@ button:disabled {
 
 .login-intro {
   display: grid;
-  place-content: center;
-  padding: clamp(32px, 5vw, 80px);
-  background: linear-gradient(145deg, #edf9f4, #edf7fa);
+  place-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  padding: clamp(32px, 4vw, 72px);
+  background: radial-gradient(95% 80% at 96% 12%, #d9f2ec, transparent 80%), linear-gradient(145deg, #f1faf6, #eaf5f9);
   border-right: 1px solid var(--border);
   color: #202124;
 }
 
-.login-copy { max-width: 510px; }
-.login-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 40px; }
+.login-copy { width: min(100%, 540px); min-width: 0; container: welcome / inline-size; }
+.login-brand { display: flex; align-items: center; gap: 12px; margin-bottom: clamp(22px, 4vh, 40px); }
 .login-brand .logo-mark { width: 40px; height: 40px; flex: none; margin: 0; background: #08645f; }
+.login-jump, .recipient-hint { display: none; }
+#login-options { scroll-margin-top: 16px; }
+#login-options:focus-visible { outline: 3px solid #165ac6; outline-offset: 3px; box-shadow: none; border-radius: 3px; }
 .login-brand .logo-mark span { font-size: 23px; }
 .login-brand h1 { margin: 0; font-size: 1.25rem; line-height: 1.5; letter-spacing: -.025em; }
 .login-intro-title {
-  margin-bottom: 18px;
-  font-size: clamp(1.875rem, 3.35vw, 3rem);
-  font-weight: 750;
-  line-height: 1.4;
-  letter-spacing: -.045em;
+  word-break: auto-phrase;
+  margin-bottom: 16px; font-size: clamp(1.875rem, 3.3vw, 3rem);
+  font-weight: 750; line-height: 1.4; letter-spacing: -.045em; color: #152f37; text-wrap: balance;
 }
-.login-intro-hint { margin-bottom: 26px; color: #435857; line-height: 1.8; }
-.guest-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px; }
-.guest-actions a { display: inline-flex; align-items: center; min-height: 44px; color: #08645f; font-weight: 600; text-underline-offset: 4px; }
-.guest-actions .recording-help { padding: 12px 16px; min-height: 48px; background: #08645f; line-height: 1.5; }
+.login-intro-title span { color: #08645f; }
+.login-intro-hint { margin: 0 0 18px; color: #314e54; line-height: 1.8; text-wrap: pretty; word-break: auto-phrase; }
+.guest-actions { display: grid; gap: clamp(20px, 4vh, 36px); }
+.guest-actions .recording-help { justify-self: start; padding: 12px 18px; min-height: 48px; background: #08645f; line-height: 1.5; }
 .guest-actions .recording-help:hover { background: #064e4a; }
+.sample-entry {
+  display: grid; grid-template-columns: minmax(134px, 34%) minmax(0,1fr); gap: 20px; align-items: center;
+  padding: 18px; background: #fff; border: 1px solid #608782; border-radius: 15px;
+  text-decoration: none; color: var(--text);
+}
+.sample-entry:where(:hover,:focus-visible) { border-color: #08645f; }
+.sample-entry:hover:not(:focus-visible) { box-shadow: 0 8px 24px #17433912; }
+.sample-diagram { display: block; width: 100%; max-width: 174px; }
+.sample-copy { display: grid; gap: 6px; }
+#sample-topic { font-size: 1.0625rem; line-height: 1.5; letter-spacing: -.02em; }
+#sample-topic span {
+  display: inline-block; background: #e6f6f2; color: #065f56; border-radius: 5px;
+  font-size: .8125rem; font-weight: 700; padding: 2px 7px; vertical-align: 1px;
+}
+#sample-note { font-size: .9375rem; line-height: 1.65; color: #3c555e; text-wrap: balance; word-break: auto-phrase; }
+#sample-link { color: #075f59; display: inline-flex; align-items: center; gap: 8px; font-weight: 700; }
+#sample-link svg, .link-recipient svg {
+  width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor;
+  stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
+@container welcome (max-width: 26rem) {
+  .guest-actions { gap: 14px; }
+  .guest-actions .recording-help { justify-self: stretch; justify-content: center; }
+  .guest-actions .recording-help svg:last-child { margin-left: 0; }
+  .sample-entry { grid-template-columns: minmax(0,1fr); padding: 12px 15px; }
+  .sample-diagram { display: none; }
+  #sample-note { font-size: .875rem; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sample-pointer, #sample-link svg { transition: transform 150ms cubic-bezier(.1,.9,.2,1); }
+  .sample-entry:is(:hover,:focus-visible) .sample-pointer { transform: translate(-5px, -4px); }
+  .sample-entry:is(:hover,:focus-visible) #sample-link svg { transform: translateX(3px); }
+}
 .recording-help svg, #recording-guide header svg {
   width: 20px; height: 20px; flex: none;
   fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
@@ -278,8 +317,14 @@ html:has(#recording-guide[open]) { overflow: hidden; }
 }
 .recording-guide-body:focus-visible { outline: 3px solid #1d4ed8; outline-offset: -3px; box-shadow: none; }
 .recording-guide-body p, .recording-guide-body dd { margin: 0; }
+.recording-shortcuts { display: flex; gap: 4px 12px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+.guest-alternative {
+  display: none; min-height: 44px; padding: 6px; background: transparent; border: 0; color: #075f59;
+  font-weight: 600; text-decoration: underline; text-underline-offset: .22em;
+}
+body:has(.login-screen .sample-entry) .guest-alternative { display: block; }
 #recording-installed {
-  margin-top: 10px; min-height: 44px; padding: 6px 12px; border: 1px solid #56857f;
+  min-height: 44px; padding: 6px 12px; border: 1px solid #56857f;
   background: #f3faf9; color: #075751; border-radius: 8px; font-weight: 600;
 }
 #recording-installed:hover { background: #e1f2ef; }
@@ -341,6 +386,21 @@ h1 {
   padding: clamp(28px, 4vw, 52px);
   background: var(--surface);
 }
+.login-panel .panel-heading { margin-bottom: 18px; }
+.login-panel #login-purpose { margin: 0; color: #334e57; text-wrap: balance; word-break: auto-phrase; }
+.login-panel #login-heading { margin: 8px 0 0; font-size: .9375rem; }
+.login-panel #login-heading[data-error] { color: var(--danger); font-weight: 600; }
+.login-panel .secondary-button {
+  min-height: 48px; padding-block: 10px; border-color: #738e93; color: #123d41; font-weight: 700;
+}
+.login-panel .secondary-button:hover { background: #eef8f6; border-color: #08645f; }
+.login-panel .field input:not(:focus):not([aria-invalid="true"]) { border-color: #738e93; }
+.login-panel :is(a, button, input):focus-visible, .login-intro :is(a, button):focus-visible {
+  outline: 3px solid #165ac6; outline-offset: 2px; box-shadow: none;
+}
+.link-recipient { margin-top: 20px; padding-top: 24px; border-top: 1px solid var(--border); }
+.link-recipient h2 { display: flex; gap: 9px; margin: 0 0 8px; align-items: center; font-size: 1rem; color: #124c4b; text-wrap: balance; }
+.link-recipient p { margin: 0; line-height: 1.8; color: #425b62; font-size: .9375rem; text-wrap: pretty; word-break: auto-phrase; }
 
 .panel-heading {
   margin-bottom: 28px;
@@ -1105,9 +1165,18 @@ a.nav-item:hover {
     border-bottom: 1px solid var(--border);
   }
   .login-screen { background: #fff; grid-template-rows: auto 1fr; }
-  .login-brand { margin-bottom: 20px; }
+  .login-brand { margin-bottom: 16px; flex-wrap: wrap; }
+  .login-jump {
+    margin-left: auto; display: inline-flex; min-height: 44px; gap: 4px; align-items: center; justify-content: center;
+    color: #075f59; font-size: .9375rem; font-weight: 700; text-decoration: none;
+  }
+  .login-jump:hover { text-decoration: underline; text-underline-offset: .22em; }
+  .login-jump svg { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; }
+  @container welcome (max-width: 16rem) { .login-jump { margin-left: 0; } }
   .login-intro-hint { margin-bottom: 16px; }
-  .login-panel { align-content: start; }
+  .login-panel { align-content: start; grid-template-columns: minmax(0, 540px); }
+  .login-title-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; justify-content: space-between; }
+  .recipient-hint { display: block; margin-bottom: 8px; color: #075f59; font-size: .875rem; line-height: 1.6; }
 
   .sidebar {
     min-height: auto;
@@ -1141,14 +1210,25 @@ a.nav-item:hover {
     grid-template-columns: 1fr;
   }
 
-  .login-brand { gap: 9px; margin-bottom: 16px; }
+  .login-brand { gap: 9px; margin-bottom: 10px; }
   .login-brand .logo-mark { width: 34px; height: 34px; }
   .login-brand h1 { font-size: 1.0625rem; }
   .login-intro-title { margin-bottom: 10px; font-size: clamp(1.5rem, 7.2vw, 1.875rem); }
   .login-intro-hint { font-size: .875rem; }
-  .guest-actions { gap: 4px 14px; }
-  .guest-actions .recording-help, .guest-actions a { width: 100%; justify-content: center; }
-  .guest-actions .recording-help svg:last-child { margin-left: 0; }
+  .login-panel .panel-heading { margin-bottom: 12px; }
+  .login-panel .panel-heading p, .login-panel #login-heading, .link-recipient p { font-size: .875rem; line-height: 1.65; }
+  .link-recipient { margin-top: 4px; padding-top: 16px; }
+  @media (max-height: 630px) {
+    .login-intro, .login-panel { padding-block: 10px; }
+    .login-intro-hint { line-height: 1.6; margin-bottom: 12px; }
+    .login-brand { margin-bottom: 6px; }
+    .guest-actions { gap: 10px; }
+    .sample-entry { padding-block: 9px; }
+    .sample-copy { gap: 4px; }
+    .login-panel .panel-heading { margin-bottom: 8px; }
+    .login-panel .panel-heading h2 { font-size: 1.375rem; margin-bottom: 4px; }
+    .login-panel #login-heading { margin-top: 4px; line-height: 1.5; }
+  }
   #recording-guide header { padding: 8px 10px 8px 16px; }
   #recording-guide h2 { font-size: 1.125rem; }
   .recording-guide-body { padding: 14px 16px 20px; font-size: .875rem; }
@@ -1218,9 +1298,30 @@ let recordingAnchorHandled = false;
 const app = document.getElementById("app");
 const recordingGuide = document.getElementById("recording-guide");
 
-function recordingGuideButton(inNavigation = false) {
+function sampleEntry() {
+  // The diagram is decorative. No sample assets or manual data are loaded until navigation.
+  return '<a class="sample-entry" href="/manuals/sample" aria-labelledby="sample-link" aria-describedby="sample-topic sample-note">' +
+    '<svg class="sample-diagram" viewBox="0 0 174 118" aria-hidden="true" focusable="false">' +
+      '<rect x="1" y="1" width="172" height="116" rx="10" fill="#fff" stroke="#a7c9c6"/>' +
+      '<circle cx="20" cy="21" r="11" fill="#076762"/><text x="20" y="26" font-size="14" font-weight="700" fill="white" text-anchor="middle">2</text>' +
+      '<path d="M42 21h83M16 96h65m10 0h20" stroke="#b2cccb" stroke-width="6" stroke-linecap="round"/>' +
+      '<rect x="16" y="43" width="103" height="33" rx="5" fill="#087771"/>' +
+      '<text x="67" y="65" text-anchor="middle" font-size="15" fill="#fff" font-weight="700">新しく申請</text>' +
+      '<rect class="sample-target" x="11" y="38" width="113" height="43" rx="9" fill="none" stroke="#08645f" stroke-width="2"/>' +
+      '<path class="sample-pointer" d="m106 66 30 14-12 4 7 13-6 3-7-13-8 9Z" fill="#132e36" stroke="#fff" stroke-width="2.5" stroke-linejoin="round"/>' +
+    '</svg>' +
+    '<span class="sample-copy">' +
+      '<strong id="sample-topic">備品の貸出申請 <span>全6手順</span></strong>' +
+      '<span id="sample-note">拡張機能なしで編集を試せます。<wbr>変更は保存されません。</span>' +
+      '<span id="sample-link">サンプルを見る<svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 10h14m-6-6 6 6-6 6"/></svg></span>' +
+    '</span></a>';
+}
+
+function recordingGuideButton(placement = "home") {
+  const inNavigation = placement === "navigation";
   const className = inNavigation ? "nav-item nav-button recording-help" : "primary-button recording-help";
-  return '<button type="button" class="' + className + '" aria-haspopup="dialog" aria-controls="recording-guide" aria-label="操作を記録するには">' +
+  return '<button type="button" class="' + className + '" aria-haspopup="dialog" aria-controls="recording-guide" aria-label="操作を記録するには"' +
+    (placement === "login" ? ' aria-describedby="recording-purpose"' : '') + '>' +
     '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4" fill="currentColor" stroke="none"/></svg>' +
     (inNavigation ? '操作を記録' : '操作を記録するには') +
     '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>';
@@ -1232,6 +1333,13 @@ app.addEventListener("click", (event) => {
   if (!event.target.closest('button[aria-controls="recording-guide"]') || recordingGuide.open) return;
   recordingGuide.showModal();
   recordingGuide.querySelector(".recording-guide-body").scrollTop = 0;
+});
+recordingGuide.querySelector(".guest-alternative")?.addEventListener("click", () => {
+  const sample = document.querySelector(".login-screen .sample-entry");
+  if (!sample) return;
+  recordingGuide.close();
+  sample.focus();
+  sample.scrollIntoView({ block: "nearest" });
 });
 document.getElementById("recording-installed")?.addEventListener("click", () => {
   const target = document.getElementById("recording-site");
@@ -1969,7 +2077,11 @@ function renderProductAuthLinks(providers, showDivider = false) {
   const links = [];
   if (providers.google === true) links.push('<a class="secondary-button" href="/api/auth/google/start?return=' + returnPath + '">Googleでログイン</a>');
   if (providers.chatgpt === true) links.push('<a class="secondary-button" href="/api/auth/chatgpt/start?return=' + returnPath + '">ChatGPTでログイン</a>');
-  return showDivider && links.length ? '<p class="auth-divider">または</p>' + links.join("") : links.join("");
+  return links.join("") + (showDivider && links.length ? '<p class="auth-divider">または</p>' : "");
+}
+
+function passwordAuthInstruction(providerLinks) {
+  return providerLinks ? "ログイン方法を選んでください。" : "登録済みのメールアドレスとパスワードを入力してください。";
 }
 
 function productAuthInstruction(providers) {
@@ -1992,16 +2104,19 @@ function renderLogin(message = "") {
     '<section id="screen-content" class="login-screen" aria-labelledby="service-title" tabindex="-1">' +
       '<div class="login-intro">' +
         '<div class="login-copy">' +
-          '<div class="login-brand"><div class="logo-mark" aria-hidden="true"><span>め</span></div><h1 id="service-title">めっちゃマニュアル</h1></div>' +
-          '<p class="login-intro-title">いつもの操作を、<br>画像付きの手順書に。</p>' +
-          '<p class="login-intro-hint">ログインせずに記録・編集できます。<br>下書きはこの端末に保存されます。</p>' +
-          '<div class="guest-actions">' + recordingGuideButton() + '<a href="/manuals/sample">サンプルを見る</a></div>' +
+          '<div class="login-brand"><div class="logo-mark" aria-hidden="true"><span>め</span></div><h1 id="service-title">めっちゃマニュアル</h1>' +
+            '<a id="login-jump" class="login-jump" href="#login-options" aria-label="ログイン欄に移動">ログイン<svg aria-hidden="true" viewBox="0 0 20 20"><path d="M10 2v15m-6-6 6 6 6-6"/></svg></a>' +
+          '</div>' +
+          '<p class="login-intro-title">いつもの操作を、<br><span>画像付きの手順書</span>に。</p>' +
+          '<p id="recording-purpose" class="login-intro-hint">PC用の拡張機能（限定配布）で記録・編集。<br>ログインは不要で、下書きは端末に残ります。</p>' +
+          '<div class="guest-actions">' + recordingGuideButton("login") + sampleEntry() + '</div>' +
         '</div>' +
       '</div>' +
       '<div class="login-panel">' +
         '<div class="panel-heading">' +
-          '<h2>ログイン</h2>' +
-          '<p id="login-heading">' + (productOnlyLogin ? productAuthInstruction(configuredAuthProviders?.providers) : '登録済みのメールアドレスとパスワードを入力してください。') + '</p>' +
+          '<div class="login-title-row"><h2 id="login-options" tabindex="-1">ログイン</h2><span class="recipient-hint">共有リンクの閲覧には不要です</span></div>' +
+          '<p id="login-purpose">クラウドで手順書を編集・保存・共有・書き出しできます。</p>' +
+          '<p id="login-heading" tabindex="-1" role="status" aria-atomic="true">' + (productOnlyLogin ? productAuthInstruction(configuredAuthProviders?.providers) : passwordAuthInstruction(initialProviderLinks)) + '</p>' +
         '</div>' +
         '<div id="product-auth-buttons" class="product-auth-buttons" aria-live="polite">' + initialProviderLinks + '</div>' +
         '<div id="login-message" class="error-box' + (message ? ' show' : '') + '" role="alert" aria-live="assertive" aria-atomic="true" tabindex="-1">' + escapeHtml(message) + '</div>' +
@@ -2016,9 +2131,19 @@ function renderLogin(message = "") {
           '</div>' +
           '<button class="primary-button" type="submit">ログイン</button>' +
         '</form>' +
+        '<section class="link-recipient" aria-labelledby="recipient-title">' +
+          '<h2 id="recipient-title"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 15 6-6m-4-2 3-3a4.95 4.95 0 1 1 7 7l-3 3M6 10l-3 3a4.95 4.95 0 1 0 7 7l3-3"/></svg>共有リンクを受け取った方へ</h2>' +
+          '<p>閲覧にログインは不要です。届いたリンクを開き、共有元から受け取ったパスコードを入力してください。</p>' +
+        '</section>' +
       '</div>' +
     '</section>';
 
+  document.getElementById("login-jump").addEventListener("click", (event) => {
+    event.preventDefault();
+    const heading = document.getElementById("login-options");
+    heading.focus({ preventScroll: true });
+    heading.scrollIntoView({ block: "start" });
+  });
   document.getElementById("login-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     clearBox("login-message");
@@ -2062,11 +2187,19 @@ function renderLogin(message = "") {
   const renderProviderLoadFailure = () => {
     const buttons = document.getElementById("product-auth-buttons");
     if (!buttons) return;
-    buttons.innerHTML = '<button id="product-auth-retry" class="secondary-button" type="button">ログイン方法をもう一度読み込む</button>';
+    buttons.innerHTML = '<button id="product-auth-retry" class="secondary-button" type="button" aria-describedby="login-heading">ログイン方法をもう一度読み込む</button>';
     const heading = document.getElementById("login-heading");
-    if (heading) heading.textContent = "ログイン方法を読み込めませんでした。もう一度お試しください。";
-    setBox("login-message", "ログイン方法を読み込めませんでした。時間をおいて、もう一度お試しください。", "error", canFocusLogin());
+    heading.setAttribute("data-error", "");
+    heading.textContent = "ログイン方法を読み込めませんでした。";
+    const retry = document.getElementById("product-auth-retry");
+    if (canFocusLogin()) retry.focus();
     providerLoadFailed = true;
+    retry.addEventListener("click", () => {
+      retry.disabled = true;
+      heading.removeAttribute("data-error");
+      heading.textContent = "ログイン方法を読み込んでいます。";
+      void loadProviderConfig();
+    });
   };
   const loadProviderConfig = async () => {
     const requestSequence = ++providerRequestSequence;
@@ -2080,46 +2213,30 @@ function renderLogin(message = "") {
       if (!buttons) return;
       if (!providers || typeof payload?.password !== "boolean") {
         renderProviderLoadFailure();
-        const retry = document.getElementById("product-auth-retry");
-        retry?.addEventListener("click", () => {
-          retry.disabled = true;
-          const heading = document.getElementById("login-heading");
-          if (heading) heading.textContent = "ログイン方法を読み込んでいます。";
-          void loadProviderConfig();
-        });
         return;
       }
       configuredAuthProviders = payload;
       const links = renderProductAuthLinks(providers, payload.password === true);
       buttons.innerHTML = links;
       const focusLogin = canFocusLogin();
-      if (providerLoadFailed) {
-        clearBox("login-message");
-        providerLoadFailed = false;
-      }
+      const retrying = providerLoadFailed;
+      providerLoadFailed = false;
       if (payload.password === false) {
         productAuthSessionSeen = true;
         const form = document.getElementById("login-form");
         if (form) { form.hidden = true; form.setAttribute("aria-hidden", "true"); }
         if (heading) heading.textContent = productAuthInstruction(providers);
-        if (focusLogin) buttons.querySelector("a")?.focus?.();
+        if (focusLogin) (buttons.querySelector("a") || (retrying ? heading : null))?.focus();
       } else {
         const form = document.getElementById("login-form");
         const wasHidden = form?.hidden !== false;
         if (form) { form.hidden = false; form.removeAttribute("aria-hidden"); }
-        if (heading) heading.textContent = "登録済みのメールアドレスとパスワードを入力してください。";
-        if (wasHidden && focusLogin) document.getElementById("email")?.focus?.();
+        if (heading) heading.textContent = passwordAuthInstruction(links);
+        if ((wasHidden || retrying) && focusLogin) document.getElementById("email")?.focus?.();
       }
     } catch {
       if (currentLoginRender !== loginRenderSequence || requestSequence !== providerRequestSequence) return;
       renderProviderLoadFailure();
-      const retry = document.getElementById("product-auth-retry");
-      retry?.addEventListener("click", () => {
-        retry.disabled = true;
-        const heading = document.getElementById("login-heading");
-        if (heading) heading.textContent = "ログイン方法を読み込んでいます。";
-        void loadProviderConfig();
-      });
     }
   };
   setTimeout(() => { void loadProviderConfig(); }, 0);
@@ -2901,7 +3018,7 @@ function manualSidebarHtml(session, activeScreen) {
       '<button id="workspace-nav-button" class="nav-item nav-button' + (activeScreen === "workspace" ? ' active' : '') + '" type="button"' + (activeScreen === "workspace" ? ' aria-current="page"' : '') + '>ワークスペース</button>' +
       memberNavigation +
       manualNavigation +
-      (home ? '' : recordingGuideButton(true)) +
+      (home ? '' : recordingGuideButton("navigation")) +
     '</nav>' +
     '<div class="user-box">' +
       '<span>ログイン中：' + escapeHtml(sessionLoginLabel(session)) + '</span>' +
