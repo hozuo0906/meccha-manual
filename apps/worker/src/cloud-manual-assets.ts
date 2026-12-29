@@ -1854,6 +1854,15 @@ export const CLOUD_MANUAL_JS = `(() => {
       }
       previousTop = top;
     });
+    // A resize may arrive after keyboard navigation but before its scroll
+    // event. Record a deliberate return to the end while the caret is there.
+    instruction.addEventListener("keyup", event => {
+      if (event.isComposing || event.keyCode === 229 || event.shiftKey ||
+          !["End", "ArrowDown", "ArrowRight", "PageDown"].includes(event.key)) return;
+      if (instruction.selectionStart !== instruction.value.length) return;
+      readingEarlierLines.delete(instruction);
+      instruction.scrollTop = instruction.scrollHeight;
+    });
     const sync = make("span", "", "manual-heading-sync");
     const useLine = action("1行目を見出しに", "up", "manual-heading-use");
     useLine.title = "見出しを説明の1行目に置き換えます。取り消すことができます。";

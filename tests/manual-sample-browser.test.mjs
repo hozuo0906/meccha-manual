@@ -367,6 +367,30 @@ test("unauthenticated sample edits only in memory, resets fixture and sends zero
         assert.deepEqual(await field.evaluate(el => [el.scrollTop, el.selectionStart, el.selectionEnd]),
           [0, long.length, long.length], "resizing does not interrupt a reader looking back at the first lines");
         await page.setViewportSize({ width:320, height:568 });
+        // A resize can be delivered between navigation and its first scroll
+        // event. Model that ordering even on browsers with a fast paint.
+        await field.evaluate(el => {
+          const delayScroll = event => event.stopImmediatePropagation();
+          el.addEventListener("scroll", delayScroll, true);
+          el.addEventListener("keyup", function shrink(event) {
+            if (event.key !== "End") return;
+            el.removeEventListener("keyup", shrink);
+            el.style.height = "96px";
+            window.dispatchEvent(new Event("resize"));
+            el.removeEventListener("scroll", delayScroll, true);
+          });
+        });
+        await field.press("Control+Home");
+        await field.press("Control+End");
+        assert.ok(await field.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop <= 1),
+          "the caret follows End even when a resize beats the scroll event");
+        await field.evaluate(el => {
+          el.style.removeProperty("height");
+          return new Promise(resolve => {
+            el.addEventListener("scroll", resolve, {once:true});
+            el.scrollTop = 0;
+          });
+        });
         await field.press("Control+Home");
         await field.press("Control+End");
         await page.waitForFunction(() => document.querySelector(".cloud-step textarea").scrollTop > 0);
