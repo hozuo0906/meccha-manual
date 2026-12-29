@@ -354,8 +354,14 @@ test("shared highlights magnify only the painted output, follow the selected fra
       }), "切替後はボタンにフォーカスを残し、固定メニューの下に拡大図まで収める");
     }
     await page.setViewportSize({ width: 844, height: 390 });
-    const heading = await page.locator("#share-step-1").boundingBox(), frame = await page.locator("#reader-step-1 .reader-image-frame").boundingBox();
-    assert.ok(heading.x + heading.width <= frame.x && Math.abs(heading.y - frame.y) <= 4, "keep the instruction alongside the image in landscape");
+    // Width changes re-anchor the current step. Take both positions on the
+    // same frame so the reader cannot scroll between the two measurements.
+    const landscape = await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
+      const heading = document.querySelector("#share-step-1").getBoundingClientRect();
+      const frame = document.querySelector("#reader-step-1 .reader-image-frame").getBoundingClientRect();
+      resolve({ gap: frame.left - heading.right, offset: Math.abs(heading.top - frame.top) });
+    }))));
+    assert.ok(landscape.gap >= 0 && landscape.offset <= 4, "keep the instruction alongside the image in landscape " + JSON.stringify(landscape));
     await page.setViewportSize({ width: 390, height: 844 });
     assert.match(await spot.innerText(), /1\s*\/\s*2/u);
     assert.equal(state.assetAttempts, 2, "only the two initial grant-authorized images");

@@ -860,17 +860,35 @@ test("guided copy uses only author-entered option names for known selection inst
     const session = await page.context().newCDPSession(page);
     try {
       await state.focus();
+      // A field's current value alone does not indicate an active composition.
+      // Observe a real composing input after the editor has handled it and
+      // exercise both commands in that same turn, before any native commit.
+      await state.evaluate(input => {
+        const preview = () => input.closest("li").querySelector("label > span").textContent;
+        const form = document.getElementById("copyForm");
+        let active = false;
+        input.addEventListener("compositionstart", () => { active = true; }, { once:true });
+        input.addEventListener("compositionend", () => { active = false; }, { once:true });
+        input.addEventListener("input", event => {
+          if (!event.isComposing || input.value !== "かりよやく" || window.copyImeCheck) return;
+          const before = preview();
+          document.getElementById("applyWording").dispatchEvent(new Event("change", { bubbles:true }));
+          const after = preview();
+          const prevented = !form.dispatchEvent(new Event("submit", { cancelable:true, bubbles:true }));
+          window.copyImeCheck = { before, after, active, focused: document.activeElement === input, prevented };
+        });
+      });
       await session.send("Input.imeSetComposition", { text: "かりよやく", selectionStart: 5, selectionEnd: 5 });
-      await page.waitForFunction(() => document.activeElement?.value === "かりよやく");
+      await page.waitForFunction(() => !!window.copyImeCheck);
+      const sample = await page.evaluate(() => window.copyImeCheck);
+      assert.ok(sample.active && sample.focused && sample.prevented, "変換中の入力欄で提出を止める");
+      assert.doesNotMatch(sample.before, /かりよやく/);
+      assert.doesNotMatch(sample.after, /かりよやく/);
       assert.equal(await state.inputValue(), "かりよやく");
       assert.doesNotMatch(await caption(1), /かりよやく/);
-      // Rebuilding proposals must use committed names even if the active
-      // field contains an IME candidate while a different control changes.
-      await page.locator("#applyWording").dispatchEvent("change", { bubbles:true });
-      assert.doesNotMatch(await caption(1), /かりよやく/);
-      await page.locator("#copyForm").dispatchEvent("submit", { cancelable:true, bubbles:true });
       assert.deepEqual(await read(), [original], "変換中の提出で未確定の候補を下書きにしない");
       await session.send("Input.insertText", { text: "仮予約" });
+      await page.waitForFunction(() => document.activeElement?.value === "仮予約");
     } finally {
       await session.detach();
     }
