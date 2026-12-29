@@ -383,6 +383,27 @@ test("resuming with a long instruction keeps its first line at the top", { timeo
   }, { firstHeading: "更新の結果を確認します。\n" + "日時と顧客と担当者を確認します。\n".repeat(15) });
 });
 
+test("a shallow practice pane shows the enlarged action before the first tap", { timeout: 25_000 }, async () => {
+  await withReader(async page => {
+    const action = page.locator(".reader-detail-action");
+    for (const [width, height] of [[416,320], [390,320], [360,320], [320,320], [479,350]]) {
+      await page.setViewportSize({ width, height });
+      await action.waitFor();
+      await settle(page);
+      assert.ok(await action.evaluate(button => {
+        const rect = button.getBoundingClientRect();
+        const field = button.querySelector("canvas").getBoundingClientRect();
+        const portal = document.querySelector("#readerScroll").getBoundingClientRect();
+        return rect.top >= portal.top && rect.bottom <= portal.bottom && field.height >= 68 &&
+          [rect.top + 2, rect.bottom - 2].every(y => button.contains(document.elementFromPoint(rect.left + rect.width / 2, y)));
+      }), width + "x" + height + " keeps the close-up above the footer");
+      assert.equal(await page.locator("#practiceProgress").evaluate(el => el.value), 0);
+    }
+    await action.tap();
+    assert.equal(await page.locator("#practiceProgress").evaluate(el => el.value), 1);
+  }, { firstHeading: "「明日」をクリックします。" });
+});
+
 test("a short portrait screen keeps a compact second target and its action label together on resume", { timeout: 25000 }, async () => {
   await withReader(async page => {
     await page.setViewportSize({ width: 320, height: 568 });

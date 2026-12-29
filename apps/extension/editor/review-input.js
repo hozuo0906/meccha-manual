@@ -1,7 +1,41 @@
 // Confirmation can replace the focused button with a different picture,
 // another action or an editable caption before a physical gesture ends.
 const confirmation = "[data-confirm-image], [data-confirm-next]";
-const transfersFocus = `${confirmation}, [data-inspect-image], #dismissZoom, .edit-instruction, #editWording, .return-to-step`;
+const transfersFocus = `${confirmation}, [data-inspect-image], #dismissZoom, .edit-instruction, #editWording, #copyJump, #resolveCopyImages, #keepText, #writingFromOutput, .return-to-step`;
+
+export function createSupplementField({ multiline }) {
+  const field = document.createElement(multiline ? "textarea" : "input");
+  if (multiline) field.rows = 3;
+  else field.type = "text";
+  field.maxLength = multiline ? 160 : 64;
+  field.autocomplete = "off";
+  field.spellcheck = false;
+  return field;
+}
+
+// A resized textarea can still have focus while its caret is below the
+// fold. Measure the wrapped text up to the active end without modifying
+// the selection, interrupting composition or adding to the undo history.
+export function revealSupplementSelection(input) {
+  if (input.tagName !== "TEXTAREA" || input.scrollHeight <= input.clientHeight) return;
+  const end = input.selectionDirection === "backward" ? input.selectionStart : input.selectionEnd;
+  const style = getComputedStyle(input);
+  const probe = document.createElement("textarea");
+  probe.inert = true;
+  probe.style.cssText = "position:fixed;visibility:hidden;overflow:hidden;min-height:0;height:1px;padding:0;border:0";
+  for (const property of ["font", "lineHeight", "letterSpacing", "whiteSpace", "wordBreak", "overflowWrap"]) {
+    probe.style[property] = style[property];
+  }
+  const px = property => parseFloat(style[property]);
+  probe.style.width = input.clientWidth - px("paddingLeft") - px("paddingRight") + "px";
+  probe.value = input.value.slice(0, end);
+  document.body.append(probe);
+  const bottom = probe.scrollHeight + px("paddingTop") + px("paddingBottom");
+  probe.remove();
+  const top = bottom - px("lineHeight") - px("paddingTop") - px("paddingBottom");
+  if (top < input.scrollTop) input.scrollTop = top;
+  else if (bottom > input.scrollTop + input.clientHeight) input.scrollTop = bottom - input.clientHeight;
+}
 
 // The browser can deliver a non-cancelable dialog cancel after repeated
 // Escape presses. Handle the key in the open dialog before native dismissal.

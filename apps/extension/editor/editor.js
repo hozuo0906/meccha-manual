@@ -274,9 +274,9 @@ function confirmDiscard(owner, discard) {
   if (!owner.open || prompt.open) return;
   // Native focus restoration can put the visible caret at the start of
   // a scrolled field. Restore synchronously, before another edit is possible.
-  const field = owner.querySelector("input:focus");
+  const field = owner.querySelector(":is(input, textarea):focus");
   const start = field?.selectionStart, end = field?.selectionEnd;
-  const direction = field?.selectionDirection, left = field?.scrollLeft;
+  const direction = field?.selectionDirection, left = field?.scrollLeft, top = field?.scrollTop;
   function keep(event) {
     if (event.submitter?.value === "discard") return;
     event.preventDefault();
@@ -284,6 +284,7 @@ function confirmDiscard(owner, discard) {
     if (start != null && owner.open && document.activeElement === field) {
       field.setSelectionRange(start, end, direction);
       field.scrollLeft = left;
+      field.scrollTop = top;
     }
   }
   prompt.returnValue = "keep";

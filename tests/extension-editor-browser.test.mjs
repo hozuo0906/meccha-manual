@@ -683,7 +683,7 @@ test("guided copy previews the shorter manual and only rewrites selected templat
       assert.equal(await page.locator("#saveCopy").evaluate(hittable), true, size + " keeps the action visible");
       assert.equal(await page.locator("#copyFields").evaluate((el) => el.scrollWidth <= el.clientWidth), true);
       const stepBox = "#copyChoices input[type=checkbox]";
-      const supplement = ["#copyChoices .copy-prompt button", "#copyChoices input[type=text]"];
+      const supplement = ["#copyChoices .copy-prompt button", "#copyChoices :is(input[type=text],textarea)"];
       for (const selector of ["#applyWording", "#copyJump", "#showOmitted", stepBox, stepBox, ...supplement,
         ...Array(5).fill(stepBox), ...supplement, "#cancelCopy", "#saveCopy"]) {
         await page.keyboard.press("Tab");
@@ -723,12 +723,38 @@ test("guided copy previews the shorter manual and only rewrites selected templat
     assert.equal(await page.locator("#copyName").inputValue(), "「登録」までの操作手順");
     const result = page.getByRole("textbox", { name: "手順7 最後に確認すること（任意）" });
     assert.equal(await result.getAttribute("placeholder"), "完了を判断できる表示");
+    const filled = page.locator("#copyFilled");
+    assert.equal(await filled.innerText(), "任意欄 0 / 2 記入");
+    assert.equal(await result.evaluate(el => el.tagName), "TEXTAREA");
+    assert.equal(await result.getAttribute("maxlength"), "160");
     const jump = page.locator("#copyJump");
     const field = page.locator("#copyChoices input[type=text]").first();
     await field.fill("仮予約");
-    await jump.click();
+    assert.equal(await filled.innerText(), "任意欄 1 / 2 記入");
+    const announcements = await field.evaluate(input => {
+      const watch = new MutationObserver(() => {});
+      watch.observe(document.getElementById("copyFilled"), { childList: true, subtree: true, characterData: true });
+      input.value += "済み";
+      input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      const total = watch.takeRecords().length;
+      watch.disconnect();
+      return total;
+    });
+    assert.equal(announcements, 0, "a stable count must not announce each letter");
+    await jump.focus();
+    await page.keyboard.down("Enter");
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
     assert.equal(await result.evaluate(el => el === document.activeElement), true, "skip a filled field");
+    assert.equal(await result.inputValue(), "", "held Enter must not add a line");
+    await result.fill("　 ");
+    assert.equal(await filled.innerText(), "任意欄 1 / 2 記入");
     await result.fill("一覧が更新されます。");
+    await result.press("End");
+    await result.press("Enter");
+    await page.keyboard.insertText("表示が不明なら再更新しません。");
+    assert.equal(await result.inputValue(), "一覧が更新されます。\n表示が不明なら再更新しません。");
+    assert.equal(await filled.innerText(), "任意欄 2 / 2 記入");
     await jump.click();
     assert.equal(await field.evaluate(el => el === document.activeElement), true, "return to the start after all fields are filled");
     await field.fill("");
@@ -736,12 +762,15 @@ test("guided copy previews the shorter manual and only rewrites selected templat
     const last = page.locator('#copyChoices input[value="step-9"]');
     await selected.uncheck();
     assert.equal(await jump.textContent(), "入力欄へ（全1件）");
+    assert.equal(await filled.innerText(), "任意欄 1 / 1 記入");
     await jump.click();
     assert.equal(await page.getByRole("textbox", { name: "手順6 最後に確認すること（任意）" }).evaluate(el => el === document.activeElement), true, "skip a deselected field");
     await last.uncheck();
     assert.ok(await jump.isHidden());
+    assert.ok(await filled.isHidden());
     await selected.check();
     await last.check();
+    assert.equal(await filled.innerText(), "任意欄 1 / 2 記入");
     const view = page.getByRole("button", { name: "手順7の画像を見る" });
     await view.click();
     await page.locator("#readerZoom[open]").waitFor();
@@ -753,6 +782,8 @@ test("guided copy previews the shorter manual and only rewrites selected templat
     assert.ok(await result.evaluate(n => n === document.activeElement), "Tab after inspecting the last image must reach its input");
     assert.match(await page.locator("#copyChoices li").last().textContent(), /一覧が更新されます。/);
     await result.fill("");
+    assert.equal(await filled.innerText(), "任意欄 0 / 2 記入");
+    assert.ok(await page.locator("#saveCopy").isEnabled(), "empty supplements remain optional");
     assert.equal(await page.locator("#copyChoices li:visible").count(), 7);
     assert.match(await page.locator("#copyChoices li").nth(3).textContent(), /下にスクロール/);
     assert.match(await page.locator("#copyChoices li").last().textContent(), /「登録」をクリックした後/);
@@ -779,6 +810,7 @@ test("guided copy previews the shorter manual and only rewrites selected templat
     await page.locator("#openCopy").waitFor();
     assert.equal(await page.locator("#openCopy").textContent(), "下書きを開く");
     assert.equal(await page.locator("#copyDialog").getAttribute("aria-describedby"), "copySummary copyNext");
+    assert.equal(await page.locator("#copySummary strong").innerText(), "7手順");
     assert.match(await page.locator("#copyNext").innerText(), /画像7枚を「原寸」[\s\S]*選ぶ項目名1件と最後の確認点[\s\S]*手順右上の「…」/);
     const all = await read();
     assert.deepEqual(all.find((value) => value.id === id), before);
@@ -794,23 +826,27 @@ test("guided copy previews the shorter manual and only rewrites selected templat
   });
 });
 
-async function assertVisibleSelectionAfterEscape(page, field) {
+async function assertVisibleSelectionAfterEscape(page, field, { multiline = false } = {}) {
   const selection = () => field.evaluate(input => ({
     range: [input.selectionStart, input.selectionEnd, input.selectionDirection],
-    left: input.scrollLeft, focused: input === document.activeElement
+    offset: input.tagName === "TEXTAREA" ? input.scrollTop : input.scrollLeft, focused: input === document.activeElement
   }));
-  await field.fill("一覧で明日の予約を確認".repeat(5));
-  await field.press("End");
+  await field.fill(multiline ? Array(12).fill("一覧で予約を確認").join("\n") : "一覧で明日の予約を確認".repeat(5));
+  await field.press(multiline ? "Control+End" : "End");
   await field.press("Shift+ArrowLeft");
   await field.press("Shift+ArrowLeft");
   const before = await selection();
-  assert.ok(before.focused && before.left > 10 && before.range[1] > before.range[0]);
+  assert.ok(before.focused && before.offset > 10 && before.range[1] > before.range[0]);
   for (const keep of ["Escape", "Enter", "click"]) {
     await page.keyboard.press("Escape");
     const button = page.locator("#keepText:focus");
     await button.waitFor();
     if (keep === "click") await button.click();
-    else await page.keyboard.press(keep);
+    else if (keep === "Enter") {
+      await page.keyboard.down("Enter");
+      await page.keyboard.down("Enter");
+      await page.keyboard.up("Enter");
+    } else await page.keyboard.press(keep);
     await page.locator("#discardPrompt").waitFor({ state: "hidden" });
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert.deepEqual(await selection(), before, keep + " must keep the selected characters visible");
@@ -846,7 +882,7 @@ test("guided copy uses only author-entered option names for known selection inst
     await page.reload();
     const [original] = await read();
     const click = (selector) => page.locator(selector).click();
-    const options = page.locator("#copyChoices input[type=text]");
+    const options = page.locator("#copyChoices :is(input[type=text],textarea)");
     const state = options.first();
     const caption = (index) => page.locator("#copyChoices li").nth(index).locator("label > span").first().textContent();
     await click("#quickCopyCompact");
@@ -912,13 +948,15 @@ test("guided copy uses only author-entered option names for known selection inst
           document.getElementById("applyWording").dispatchEvent(new Event("change", { bubbles:true }));
           const after = preview();
           const prevented = !form.dispatchEvent(new Event("submit", { cancelable:true, bubbles:true }));
-          window.copyImeCheck = { before, after, active, focused: document.activeElement === input, prevented };
+          window.copyImeCheck = { before, after, active, focused: document.activeElement === input, prevented,
+            count: document.getElementById("copyFilled").textContent };
         });
       });
       await session.send("Input.imeSetComposition", { text: "かりよやく", selectionStart: 5, selectionEnd: 5 });
       await page.waitForFunction(() => !!window.copyImeCheck);
       const sample = await page.evaluate(() => window.copyImeCheck);
       assert.ok(sample.active && sample.focused && sample.prevented, "変換中の入力欄で提出を止める");
+      assert.equal(sample.count, "任意欄 0 / 8 記入", "do not count a composing field");
       assert.doesNotMatch(sample.before, /かりよやく/);
       assert.doesNotMatch(sample.after, /かりよやく/);
       assert.equal(await state.inputValue(), "かりよやく");
@@ -932,6 +970,7 @@ test("guided copy uses only author-entered option names for known selection inst
     await state.press("Enter");
     assert.equal(await state.evaluate((el) => el === document.activeElement), true);
     assert.match(await caption(1), /「状態」で「仮予約」を選びます。見つからない場合は下にスクロール/);
+    assert.equal(await page.locator("#copyFilled").innerText(), "任意欄 1 / 8 記入");
     await state.fill("「仮予約」");
     assert.match(await caption(1), /「状態」で「仮予約」を選びます。/);
     await state.fill("仮予約");
@@ -991,6 +1030,72 @@ test("guided copy uses only author-entered option names for known selection inst
   });
 });
 
+test("guided copy and writing review keep the selected final check in view with a missing image", { timeout: 30_000 }, async () => {
+  await withLocalReader(4, async (page, id) => {
+    await page.evaluate(async key => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      const draft = await draftStore.get(key);
+      const steps = [
+        ["input", "「状態」で項目を選びます。"], ["scroll", "画面を下へスクロールする"],
+        ["click", "【登録】をクリック"], ["navigation", "次のページへ移動する"]
+      ];
+      steps.forEach(([kind, instruction], i) => {
+        Object.assign(draft.steps[i], { kind, instruction, at: i * 1000, imageState: { status: "protected", version: 1 } });
+        draft.screenshots[i].masks = [];
+        draft.screenshots[i].privacyReview = { reviewRequired: true };
+      });
+      draft.screenshots.shift();
+      await draftStore.put(draft);
+    }, id);
+    await page.reload();
+    const notice = Array(10).fill("一覧で予約を確認").join("\n");
+    const resizeWithSelection = async result => {
+      await result.fill(notice);
+      await result.press("Control+End");
+      await result.press("Shift+ArrowLeft");
+      for (const [width, height] of [[390, 844], [390, 640], [320, 622], [416, 320], [320, 320], [683, 384], [1024, 700]]) {
+        await page.setViewportSize({ width, height });
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        assert.ok(await result.evaluate(input => {
+          const r = input.getBoundingClientRect();
+          const label = input.closest(".copy-prompt")?.querySelector("span") || input.labels[0];
+          const rect = label.getBoundingClientRect();
+          return label.contains(document.elementFromPoint(rect.left + 4, rect.top + 3)) &&
+            document.activeElement === input && input.selectionStart === input.value.length - 1 &&
+            input.selectionEnd === input.value.length && input.scrollTop + input.clientHeight >= input.scrollHeight - 12 &&
+            [r.top + 2, r.bottom - 2].every(y => document.elementFromPoint(r.left + r.width / 2, y) === input);
+        }), width + "x" + height + " keeps the prompt, selection and both edges of the control in view");
+      }
+    };
+    await page.locator("#quickCopy").click();
+    const result = page.locator("#copyChoices textarea");
+    await resizeWithSelection(result);
+    const missing = page.getByRole("button", { name: "画像なし1件を確認" });
+    const save = page.locator("#saveCopy");
+    assert.ok(await save.isDisabled() && await save.isHidden());
+    await page.setViewportSize({ width: 320, height: 320 });
+    await missing.focus();
+    await page.keyboard.down("Enter");
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    await page.locator("#copyMissingHint:focus").waitFor();
+    assert.ok(await page.locator("#copyMissing").evaluate(note => {
+      const r = note.getBoundingClientRect(), area = document.getElementById("copyFields").getBoundingClientRect();
+      return r.top >= area.top - 1 && r.bottom <= area.bottom + 1;
+    }));
+    assert.equal(await page.locator("#copyWithoutMissing").isChecked(), false);
+    assert.equal(await result.inputValue(), notice);
+    await page.locator("#copyWithoutMissing").check();
+    assert.ok(await missing.isHidden() && await save.isVisible() && await save.isEnabled());
+    await page.locator("#cancelCopy").click();
+    await page.locator("#discardText").click();
+    await page.locator("#copyDialog").waitFor({ state: "hidden" });
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await page.locator("#editWording").click();
+    await resizeWithSelection(page.locator("#writingFields textarea"));
+  });
+});
+
 test("guided copy can name anonymous actions while inspecting the original image", { timeout: 35_000 }, async () => {
   await withLocalReader(12, async (page, id) => {
     const read = () => page.evaluate(async () => (await import("/storage/draft-store.js")).draftStore.list());
@@ -1018,7 +1123,7 @@ test("guided copy can name anonymous actions while inspecting the original image
     const [original] = await read();
     const click = selector => page.locator(selector).click();
     await click("#quickCopyCompact");
-    const fields = page.locator("#copyChoices input[type=text]");
+    const fields = page.locator("#copyChoices :is(input[type=text],textarea)");
     const link = fields.first();
     const jump = page.locator("#copyJump");
     const caption = page.locator("#copyChoices li").nth(1).locator("label > span").first();
@@ -1056,6 +1161,25 @@ test("guided copy can name anonymous actions while inspecting the original image
     assert.equal(await jump.innerText(), "入力欄へ（全4件）");
     await jump.click();
     assert.ok(await fields.last().evaluate(el => document.activeElement === el));
+    const result = fields.last();
+    const note = "通知と「確定」を確認します。\n\n不明なら再更新しません。";
+    await result.fill(note);
+    assert.equal(await page.locator("#copyChoices li em").last().textContent(), note);
+    assert.ok(await result.evaluate(el => el.scrollHeight <= el.clientHeight + 1 && el.maxLength === 160));
+    await result.press("End");
+    await result.press("Shift+ArrowLeft");
+    const selection = () => result.evaluate(el => [el.selectionStart, el.selectionEnd, el.selectionDirection]);
+    const savedSelection = await selection();
+    for (const [width, height] of [[390, 844], [390, 480], [320, 310], [320, 640]]) {
+      await page.setViewportSize({ width, height });
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.ok(await result.evaluate(el => {
+        const r = el.getBoundingClientRect();
+        return el === document.activeElement && [r.top + 2, r.bottom - 2].every(y =>
+          document.elementFromPoint(r.left + r.width / 2, y) === el);
+      }), width + "x" + height + " shows the selected result field");
+      assert.deepEqual(await selection(), savedSelection);
+    }
     await click("#saveCopy");
     await page.locator("#openCopy").waitFor();
     const all = await read();
@@ -1067,6 +1191,7 @@ test("guided copy can name anonymous actions while inspecting the original image
     ]);
     assert.equal(copy.steps[3].instruction, original.steps[5].instruction);
     assert.ok(copy.steps.every(s => s.privacyReview.reviewRequired));
+    assert.ok(copy.steps.at(-1).instruction.endsWith("\n" + note));
     assert.doesNotMatch(JSON.stringify(copy), /残さない名前/);
     assert.equal(JSON.stringify(copy).split("初回カウンセリング").length, 2);
     await click("#closeCopy");
@@ -2065,6 +2190,32 @@ test("a single recorded proposal identifies its step and leaves the current expl
   });
 });
 
+test("writing review keeps the selection in a long final check and saves line breaks", { timeout: 30_000 }, async () => {
+  await withLocalReader(2, async (page, id) => {
+    await page.evaluate(async (key) => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      const draft = await draftStore.get(key);
+      Object.assign(draft.steps[0], { kind: "click", instruction: "【登録】をクリック", at: 0 });
+      Object.assign(draft.steps[1], { kind: "navigation", instruction: "次のページへ移動する", at: 1000 });
+      await draftStore.put(draft);
+    }, id);
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.reload();
+    await page.locator(".step-controls #editWording").waitFor({ state: "attached" });
+    await page.locator(".step-menu summary").click();
+    await page.locator("#editWording").click();
+    const result = page.locator("#writingFields textarea[data-kind=result]");
+    await result.waitFor();
+    assert.ok(await result.evaluate(input => input === document.activeElement));
+    await assertVisibleSelectionAfterEscape(page, result, { multiline: true });
+    const value = await result.inputValue();
+    await page.locator("#writingApply").click();
+    await page.waitForFunction(() => document.querySelector("#status").textContent.includes("1手順の操作文を更新"));
+    const saved = await page.evaluate(async key => (await import("/storage/draft-store.js")).draftStore.get(key), id);
+    assert.equal(saved.steps[1].instruction, "次のページへ移動する\n" + value);
+  });
+});
+
 test("review the wording of an already checked manual before sharing without changing its pictures", { timeout: 35_000 }, async () => {
   await withLocalReader(7, async (page, id) => {
     const read = () => page.evaluate(async (key) => (await import("/storage/draft-store.js")).draftStore.get(key), id);
@@ -2103,7 +2254,7 @@ test("review the wording of an already checked manual before sharing without cha
     assert.equal(await option.evaluate((node) => document.activeElement === node), true);
     assert.equal(await previous.isChecked(), false);
     assert.equal(await confirm.isDisabled(), true);
-    assert.equal(await page.locator("#writingFields input").count(), 3);
+    assert.equal(await page.locator("#writingFields :is(input,textarea)").count(), 3);
     assert.equal(await option.inputValue(), "");
     await page.setViewportSize({ width: 416, height: 320 });
     const example = page.locator("#writingFields .writing-example").first();
@@ -2205,7 +2356,10 @@ test("review the wording of an already checked manual before sharing without cha
       await page.waitForFunction(() => document.activeElement?.value === "仮予約");
     } finally { await session.detach(); }
     await page.locator("#writingFields [data-kind=target]").fill("予約<詳細>");
-    await page.locator("#writingFields [data-kind=result]").fill("一覧に「確定」と表示されます。");
+    const completion = page.locator("#writingFields textarea[data-kind=result]");
+    assert.equal(await completion.getAttribute("maxlength"), "160");
+    await completion.fill("一覧に「確定」と表示されます。\n\n分からなければ確認します。");
+    assert.match(await page.locator("#writingFields .writing-example p").last().textContent(), /表示されます。\n\n分からなければ確認します。/);
     assert.equal(await page.locator("#writingCount").innerText(), "5手順を変更");
     await confirm.click();
     await page.waitForFunction(() => document.getElementById("status").textContent.includes("5手順の操作文を更新"));
@@ -2216,7 +2370,7 @@ test("review the wording of an already checked manual before sharing without cha
       before.steps[2].instruction, before.steps[3].instruction,
       "「予約<詳細>」を開きます。\n見つからない場合は左にスクロールしてください。",
       "「更新」をクリックします。",
-      "「更新」をクリックした後の画面を確認します。\n一覧に「確定」と表示されます。"
+      "「更新」をクリックした後の画面を確認します。\n一覧に「確定」と表示されます。\n\n分からなければ確認します。"
     ]);
     assert.deepEqual(edited.screenshots, before.screenshots);
     assert.deepEqual(edited.steps.map((s) => s.imageState), before.steps.map((s) => s.imageState));

@@ -260,7 +260,6 @@
       <div class="copy-prompt">
         <label class="copy-option">
           <span>項目名（任意）<small>個人情報は入力しない</small></span>
-          <input type="text" autocomplete="off" spellcheck="false" maxlength="64">
         </label>
       </div>
     </template>
@@ -284,7 +283,7 @@
         </div>
         <ul id="copyChoices"></ul>
         <div id="copyMissing" hidden>
-          <p id="copyMissingHint" role="status"></p>
+          <p id="copyMissingHint" role="status" tabindex="-1"></p>
           <label><input type="checkbox" id="copyWithoutMissing" aria-describedby="copyMissingHint">複製先では該当の手順を説明だけにする</label>
           <button class="text-button" type="button" id="showMissingSource">元の手順で画像を追加</button>
         </div>
@@ -293,9 +292,11 @@
         <p id="copyError" role="alert" hidden></p>
         <div class="copy-selection">
           <span id="copyCount" role="status"></span>
+          <span id="copyFilled" role="status" aria-atomic="true" hidden></span>
           <span id="copyMore" hidden>下に続きます ↓</span>
         </div>
         <button type="button" class="secondary" id="cancelCopy">キャンセル</button>
+        <button type="button" id="resolveCopyImages" aria-controls="copyMissing" hidden>画像なしの手順を確認</button>
         <button type="submit" id="saveCopy">複製する</button>
       </footer>
     </form>
