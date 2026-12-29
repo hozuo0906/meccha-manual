@@ -80,6 +80,7 @@ Status: Accepted
 | 拡張の練習 | 幅 600・601・320px で同じ手順の説明を読み直し、次に押す枠に戻る。拡大中や判定後の操作、目次と本文の Home を区別する | extension-reader-ux-browser |
 | 配布版・印刷 | 先に押した枠と次の枠を区別する。原稿を改訂しても配布版はそのまま。版名や連絡先を含む題名を本文と反復欄で区別し、閲覧不可になったら両方を消去 | share-viewer-browser、cloud-manual-uiux-browser |
 | ファイルに書き出す | 作成前にロゴの扱いを示す。処理済み手順数、出力の中止、ファイル名とダウンロード開始を区別する。容量超過時は横画面でも前半・後半や残りの手順を確認し、選択だけでは複製しない。Word のページ順と投影用の複数行の説明を照合 | extension-office-wiring、extension-office-export-browser、office-export、cloud-office-export-browser |
+| 下書きを開く | 読み込み中に保存済み表示や入力欄が出ず、読み込みが長引いたときと失敗時に再試行できる。原稿なしと読取失敗を区別する。別の下書きを開く場合は対象を照合し、元の下書きを変更しない | extension-editor-browser、extension-sidepanel-browser |
 
 ## 2026-12-28 保存と配布、引継ぎ（DEC-127）
 

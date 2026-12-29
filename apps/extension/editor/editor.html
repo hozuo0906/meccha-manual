@@ -9,7 +9,21 @@
   <link rel="stylesheet" href="reader.css">
 </head>
 <body>
-<main>
+<main class="editor-opening">
+  <section id="editorLoading" aria-labelledby="openDraftTitle">
+    <div class="opening-brand">
+      <img src="../assets/meccha-manual-logo-mark.png" width="40" height="40" alt="めっちゃマニュアル">
+      <p class="eyebrow">この端末の下書き</p>
+    </div>
+    <h1 id="openDraftTitle" tabindex="-1">下書きを開いています</h1>
+    <p id="openDraftStatus" role="status">保存した内容を読み込んでいます。</p>
+    <div class="opening-actions">
+      <button id="openDrafts" type="button" hidden>この端末の下書きを開く</button>
+      <button id="retryOpen" type="button" hidden>もう一度読み込む</button>
+    </div>
+  </section>
+</main>
+<template id="editorControls">
   <header class="editor-header">
     <img class="brand-mark" src="../assets/meccha-manual-logo-mark.png" width="44" height="44" alt="めっちゃマニュアル">
     <div class="header-fields">
@@ -21,7 +35,7 @@
       </label>
       <div class="save-feedback">
         <span id="saveState" class="save-state" role="status" aria-live="polite" data-state="saved">端末に保存済み</span>
-        <span id="cloudSaveState" aria-live="polite">クラウド未保存</span>
+        <span id="cloudSaveState" aria-live="polite">クラウド確認中</span>
       </div>
     </div>
     <button id="retrySave" type="button" class="text-button" hidden>保存を再試行</button>
@@ -372,7 +386,7 @@
       <p id="gateStatus" role="status" aria-live="polite"></p>
     </form>
   </dialog>
-</main>
+</template>
 <script type="module" src="editor.js"></script>
 </body>
 </html>

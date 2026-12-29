@@ -18,22 +18,63 @@ import { draftStore } from "../storage/draft-store.js";
 import { normalizeOfficeManual } from "../export/office-export.js";
 import { captureOfficeDraft } from "./office-snapshot.js";
 
-const id = location.hash.slice(1);
-const loaded = await draftStore.get(id).then(draft => ({ draft, failed: false }), () => ({ draft: null, failed: true }));
+const requestedDraft = () => location.hash.slice(1);
+const main = document.querySelector("main");
+const controls = document.querySelector("#editorControls");
+const opening = document.querySelector("#editorLoading");
+const retryOpen = document.querySelector("#retryOpen");
+const openStatus = document.querySelector("#openDraftStatus");
+retryOpen.addEventListener("click", () => location.reload());
+const slowOpen = setTimeout(() => {
+  openStatus.textContent = "時間がかかっています。このまま待つこともできます。";
+  retryOpen.hidden = false;
+}, 5000);
+// Navigation to another fragment can reuse this document while IndexedDB is
+// still reading. Never attach a result to a different draft's URL.
+let requestedId, loaded;
+do {
+  requestedId = requestedDraft();
+  loaded = await draftStore.get(requestedId).then(draft => ({ draft, failed: false }), () => ({ draft: null, failed: true }));
+} while (requestedId !== requestedDraft());
+clearTimeout(slowOpen);
+const id = requestedId;
 const draft = loaded.draft;
 if (!draft) {
-  // A missing or temporarily unreadable draft must not leave a live-looking,
-  // unusable editor behind. No empty replacement draft is written here.
-  const main = document.querySelector("main");
+  // A failed read must not create or save an empty replacement.
+  controls.remove();
   main.className = "editor-unavailable";
-  main.replaceChildren();
-  const logo = document.createElement("img"); logo.src = "../assets/meccha-manual-logo-mark.png"; logo.alt = "めっちゃマニュアル"; logo.width = 44; logo.height = 44;
-  const eyebrow = document.createElement("p"); eyebrow.className = "eyebrow"; eyebrow.textContent = "この端末の下書き";
-  const heading = document.createElement("h1"); heading.tabIndex = -1; heading.textContent = loaded.failed ? "下書きを読み込めませんでした" : "下書きが見つかりません";
-  const explanation = document.createElement("p"); explanation.textContent = loaded.failed ? "端末の保存領域を読み込めませんでした。下書きは上書きしていません。時間をおいて、もう一度読み込んでください。" : "このリンクの下書きを確認できません。拡張機能の「この端末の下書き」から、開きたい手順書を選び直してください。";
-  const retry = document.createElement("button"); retry.type = "button"; retry.textContent = "もう一度読み込む"; retry.addEventListener("click", () => location.reload());
-  main.append(logo, eyebrow, heading, explanation, retry); heading.focus();
+  opening.removeAttribute("id");
+  const heading = document.querySelector("#openDraftTitle");
+  heading.textContent = loaded.failed ? "下書きを読み込めませんでした" : "下書きが見つかりません";
+  openStatus.textContent = loaded.failed
+    ? "端末の保存領域を読み込めませんでした。下書きは上書きしていません。時間をおいて、もう一度読み込んでください。"
+    : "このリンクの下書きを確認できません。拡張機能の「この端末の下書き」から、開きたい手順書を選び直してください。";
+  retryOpen.hidden = false;
+  heading.focus();
+  // Keep the panel action tied to this editor tab, even if the user moves it.
+  if (!loaded.failed && globalThis.chrome?.sidePanel?.open && chrome.tabs?.getCurrent) {
+    void chrome.tabs.getCurrent().then(tab => {
+      if (!Number.isInteger(tab?.id) || tab.id < 0) return;
+      const showDrafts = document.querySelector("#openDrafts");
+      showDrafts.hidden = false;
+      retryOpen.classList.add("secondary");
+      showDrafts.addEventListener("click", async () => {
+        try {
+          await chrome.sidePanel.open({ tabId: tab.id });
+          openStatus.textContent = "「この端末の下書き」から、開きたい手順書を選んでください。";
+        } catch {
+          openStatus.textContent = "一覧を開けませんでした。ブラウザーの拡張機能から「めっちゃマニュアル」を開き、「この端末の下書き」を確認してください。";
+        }
+      });
+    }).catch(() => { /* The manual route through the extension remains available. */ });
+  }
+  window.addEventListener("hashchange", () => { if (requestedDraft() !== id) location.reload(); });
 } else {
+  // The form stays inert in a template until its data is available. Mount it
+  // before measuring the restored selection, in the same task as filling it.
+  main.classList.remove("editor-opening");
+  main.replaceChildren(controls.content);
+  controls.remove();
 
 const title = document.querySelector("#title");
 const description = document.querySelector("#description");
@@ -72,10 +113,14 @@ let handoffRunGeneration = 0;
 let previousResult = null;
 // Selection and magnification are per-tab view state. A reader moving
 // through an old tab must never write the entire draft back to IndexedDB.
-const initialView = history.state?.draftId === id ? history.state : draft.editorState;
+const tabView = history.state;
+const initialView = tabView?.draftId === id && draft.steps.some(step => step.id === tabView.selectedStepId)
+  ? tabView : draft.editorState;
 let selectedStepId = initialView?.selectedStepId || draft.steps[0]?.id;
 let previewZoom = Math.max(1, Math.min(3, Number(initialView?.zoom) || 1));
 function rememberView() {
+  const last = history.state;
+  if (last?.draftId === id && last.selectedStepId === selectedStepId && last.zoom === previewZoom) return;
   try { history.replaceState({ draftId: id, selectedStepId, zoom: previewZoom }, ""); }
   catch { /* The editor still works if history updates are rate limited. */ }
 }
@@ -1441,7 +1486,6 @@ function selectStep(stepId) {
   render();
   workSurface.scrollTop = 0;
   workSurface.closest(".layout").scrollTop = 0;
-  rememberView();
 }
 async function reorderStep(stepId, direction, focusList = false) {
   if (imageDialog.open || stepNavigation.inert) return;
@@ -1479,6 +1523,8 @@ function render() {
   detail.querySelectorAll(".screenshot-canvas").forEach(releasePreview);
   detail.replaceChildren();
   const step = draft.steps.find((entry) => entry.id === selectedStepId) || draft.steps[0]; selectedStepId = step?.id;
+  // Include add, copy, remove, undo and redo as well as direct selection.
+  rememberView();
   renderListOnly();
   document.querySelector("#openTools").disabled = !step;
   if (!step) {
@@ -1717,6 +1763,18 @@ document.querySelector("#retrySave").addEventListener("click", () => {
     return;
   }
   void persist();
+});
+window.addEventListener("hashchange", () => {
+  if (requestedDraft() === id) return;
+  if (localWriteFailed || queuedWrites || pendingImages.size || document.querySelector("dialog[open]") ||
+      activeHandoffAttempt || outputPreflight || outputInFlight || officeExportInFlight || document.querySelector("[data-composing]")) {
+    // Keep a pending edit attached to its original URL. Replacing the current
+    // entry does not trigger another hashchange or start a save.
+    history.replaceState({ draftId: id, selectedStepId, zoom: previewZoom }, "", "#" + id);
+    status.textContent = "編集中の下書きを開いたままにしました。作業を終えてから、別の下書きを開いてください。";
+    return;
+  }
+  location.reload();
 });
 window.addEventListener("beforeunload", (event) => {
   if (draftCopy.hasUnsavedText() || writing.hasUnsavedText() || localWriteFailed || pendingImages.size || queuedWrites > 0) {
