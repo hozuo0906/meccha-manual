@@ -332,7 +332,8 @@ test("cloud manual editor keeps local edits until one batch save and reloads ret
     assert.equal(await titleField.inputValue(), "保存中に変更したタイトル");
 
     await page.getByRole("button", { name: "変更を保存" }).click();
-    await page.getByText("手順書を表示しています。").waitFor();
+    await page.locator("#cloud-message.success").filter({ hasText: "原稿を保存しました。配布版は発行時の内容のままです。" }).waitFor();
+    assert.equal(await page.locator(".cloud-save-state").getAttribute("data-state"), "saved");
     assert.equal(patches.length, 2);
     assert.equal(await page.getByLabel("手順 1のタイトル").inputValue(), "更新した手順");
     assert.equal(await page.getByRole("img", { name: "手順 1の画像" }).count(), 1);
