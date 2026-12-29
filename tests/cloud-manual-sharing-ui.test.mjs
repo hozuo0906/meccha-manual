@@ -257,14 +257,36 @@ test("cloud manual sharing requires confirmation, keeps token in memory, and sto
         return r.height && r.top >= head.bottom + 4 && r.bottom <= innerHeight;
       });
     }, null, { timeout:3000 });
-    assert.equal(await shortcut.isVisible(), false);
+    // The number may wrap below a visible button with a wider font. Check
+    // the top-of-drawer layout, not the copy result that was just revealed.
+    const checkJump = async () => {
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const cut = await drawer.evaluate(el => {
+        const top = el.scrollTop;
+        const limit = el.getBoundingClientRect().bottom - 5;
+        return [".share-reference button", ".share-reference span"].some(selector =>
+          el.querySelector(selector).getBoundingClientRect().bottom + top > limit);
+      });
+      assert.equal(await shortcut.isVisible(), cut, "番号と操作が先頭から見える場合にだけ移動を省く");
+    };
+    await checkJump();
+    await page.setViewportSize({width:320,height:900});
+    await checkJump();
+    assert.equal(await shortcut.isVisible(), false, "番号と操作が両方収まるときは移動不要");
+    await summary.evaluate(el => { el.style.letterSpacing = ".12em"; });
+    await page.setViewportSize({width:320,height:568});
+    await checkJump();
+    await summary.evaluate(el => { el.style.removeProperty("letter-spacing"); });
+    await page.setViewportSize({width:321,height:568});
+    await page.setViewportSize({width:320,height:568});
+    await checkJump();
     // Reading the edition summary again must not take the outcome away
     // from a copy button that is still visible.
     await drawer.evaluate(el => {
       const status = el.querySelector(".receipt-status");
       const button = el.querySelector(".share-reference button");
       const bottom = el.getBoundingClientRect().bottom;
-      status.style.minHeight = "108px";
+      status.style.minHeight = Math.max(108, innerHeight - status.getBoundingClientRect().top + 12) + "px";
       el.scrollTop = Math.max(0, el.scrollTop + button.getBoundingClientRect().bottom - bottom + 12);
     });
     await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
