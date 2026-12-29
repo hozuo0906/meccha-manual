@@ -293,7 +293,7 @@ test("TSM 原稿の説明を修正すると、自動見出しだけが手順一�
     const page = await browser.newPage({viewport:{width:1366,height:800}, locale:"ja-JP", reducedMotion:"reduce"});
     page.setDefaultTimeout(7000);
     const writes = [], errors = [];
-    let hold = null;
+    let hold = null, conflict = false;
     async function delay(stage) {
       if (hold?.stage !== stage) return;
       hold.reached.resolve();
@@ -313,6 +313,7 @@ test("TSM 原稿の説明を修正すると、自動見出しだけが手順一�
       if (path === api + "/tsm") return route.fulfill({json:{manual,draft,steps,permissions:{canEdit:true}}});
       if (path === api + "/tsm/share-links") return route.fulfill({json:{share:null}});
       if (path === api + "/tsm/draft" && request.method() === "PATCH") {
+        if (conflict) return route.fulfill({status:409, json:{code:"CONFLICT"}});
         const payload = request.postDataJSON();
         writes.push(payload);
         steps.splice(0, steps.length, ...payload.steps.map((step, index) => ({
@@ -387,8 +388,18 @@ test("TSM 原稿の説明を修正すると、自動見出しだけが手順一�
       await instruction.focus();
       await instruction.evaluate(el => el.setSelectionRange(0,0));
       await compose("仮入力");
+      assert.equal(await instruction.inputValue(), "仮入力" + corrected);
+      await page.setViewportSize({ width: 390, height: 420 });
+      await page.waitForFunction(() => {
+        const el = document.activeElement;
+        if (!el.matches(".cloud-step textarea")) return false;
+        const box = el.getBoundingClientRect(), pane = el.closest(".manual-step-center").getBoundingClientRect();
+        return box.top >= pane.top + 5 && box.bottom <= pane.bottom - 5;
+      });
+      assert.equal(await instruction.inputValue(), "仮入力" + corrected);
       assert.equal(await heading.inputValue(), first, "変換中の文を自動見出しに出さない");
       await compose("");
+      await page.setViewportSize({ width: 1366, height: 800 });
       assert.equal(await instruction.inputValue(), corrected);
       assert.equal(await heading.inputValue(), first);
       await button("次の手順").click();
@@ -499,6 +510,55 @@ test("TSM 原稿の説明を修正すると、自動見出しだけが手順一�
       hold?.release.resolve();
       await composition.detach();
     }
+    const original = page.getByLabel("手順 10の説明", {exact:true});
+    const remaining = "翌日の仮予約が確定になったことを確認します。".repeat(15);
+    await page.setViewportSize({width:390,height:680});
+    await original.fill("見直し中。" + remaining);
+    await original.press("Control+End");
+    await page.waitForFunction(() => document.querySelector(".cloud-step textarea").scrollTop > 0);
+    await original.evaluate(el => new Promise(resolve => {
+      el.addEventListener("scroll", resolve, {once:true});
+      el.scrollTop = 0;
+    }));
+    const savedLength = (await original.inputValue()).length;
+    await original.press("Control+s");
+    await page.locator('.cloud-save-state[data-state="saved"]').waitFor();
+    assert.equal(writes.at(-1).steps[9].instruction, "見直し中。" + remaining);
+    await page.setViewportSize({width:390,height:420});
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.deepEqual(await original.evaluate(el => [el === document.activeElement, el.scrollTop, el.selectionStart, el.selectionEnd]),
+      [true, 0, savedLength, savedLength], "文頭の読み返し中は保存成功と高さ変更をまたいでも末尾に戻さない");
+    await original.fill(remaining);
+    await original.press("Control+End");
+    conflict = true;
+    await original.press("Control+s");
+    await page.locator("#cloud-message.error").filter({hasText:"別の編集結果"}).waitFor();
+    for (const height of [420, 240]) {
+      await page.setViewportSize({width:390,height});
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.ok(await original.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        const pane = el.closest(".manual-step-center").getBoundingClientRect();
+        const message = document.getElementById("cloud-message").getBoundingClientRect();
+        return el === document.activeElement && message.height >= 24 && message.top >= 0 &&
+          box.top >= Math.max(message.bottom, pane.top) + 5 && box.bottom <= Math.min(innerHeight, pane.bottom) - 5 &&
+          box.height >= 48 && el.selectionStart === el.value.length && el.scrollTop + el.clientHeight >= el.scrollHeight - 1 &&
+          [box.top + 4, box.bottom - 4].every(y => document.elementFromPoint(box.left + 12, y) === el);
+      }), "保存競合の案内と説明の入力位置が同時に見える 高さ " + height);
+      assert.equal(await original.inputValue(), remaining);
+      if (height === 420) assert.ok(await original.evaluate(el => {
+        const actions = el.closest(".cloud-step").querySelector(".cloud-step-actions");
+        return actions.getBoundingClientRect().bottom + 5 <= el.closest(".manual-step-center").getBoundingClientRect().bottom;
+      }), "保存競合の案内が出ても操作列が下部のバーと重ならない");
+    }
+    await page.setViewportSize({width:390,height:844});
+    await page.waitForFunction(() => {
+      const save = document.querySelector("[data-manual-save]");
+      const box = save.getBoundingClientRect();
+      return save.contains(document.elementFromPoint(box.left + 10, box.top + 10));
+    });
+    assert.equal(await original.inputValue(), remaining, "入力欄が広がっても未保存の原稿を保持");
+    assert.equal(await page.locator(".cloud-save-state").getAttribute("data-state"), "dirty", "競合した原稿を保存扱いにしない");
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 });
