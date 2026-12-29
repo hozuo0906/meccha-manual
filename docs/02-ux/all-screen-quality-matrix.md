@@ -2,6 +2,14 @@
 
 Status: Accepted
 
+## 2026-12-29 練習と出力（DEC-128）
+
+| 画面 | 利用者の確認 | 検査 |
+|---|---|---|
+| 拡張の練習 | 幅 600・601・320px で同じ手順の説明を読み直し、次に押す枠に戻る。拡大中や判定後の操作、目次と本文の Home を区別する | extension-reader-ux-browser |
+| 配布版・印刷 | 先に押した枠と次の枠を区別する。原稿を改訂しても配布版はそのまま。版名や連絡先を含む題名を本文と反復欄で区別し、閲覧不可になったら両方を消去 | share-viewer-browser、cloud-manual-uiux-browser |
+| ファイルに書き出す | Word・PowerPoint のロゴの扱いをボタンの手前で確認する。Word のバラの紙、投影画面の複数行の確認事項を照合 | extension-office-wiring、office-export、cloud-office-export-browser |
+
 ## 2026-12-28 保存と配布、引継ぎ（DEC-127）
 
 | 場面 | 合成TSMを使う受入条件 | 対応試験 |

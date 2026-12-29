@@ -471,6 +471,9 @@ button:disabled {opacity:.5;cursor:not-allowed}
   .reader-back-to-reading {display:none!important}
   .share-brand,#share-message,#share-auth,.reader-outline,.reader-toc,.reader-print,.reader-print-note,.reader-find-image,.reader-navigation,.reader-image-zoom,.reader-spots,.reader-image-dialog,.reader-access-retry,.share-image-empty {display:none!important}
   .share-shell,.reader-document {margin:0;padding:0;max-width:none;background:white}
+  /* Preserve searchable Japanese names in Chromium PDFs. Some Windows
+     fonts map ordinary kanji to CJK radicals with the same glyph. */
+  .reader-document {font-family:"BIZ UDPGothic","BIZ UDGothic","MS PGothic","Hiragino Sans","Noto Sans CJK JP",sans-serif}
   /* Reserve a line on every page. A negative fixed offset can move the
      heading to the preceding sheet and omit it from the last one. */
   .reader-document {border:0;border-radius:0;padding-top:9mm;box-decoration-break:clone;print-color-adjust:exact}
@@ -630,6 +633,18 @@ const SHARE_JS = `(() => {
   function spotCursor(targets, index = 0, update) {
     return {
       current: () => targets[index],
+      context(width, height, availableWidth, availableHeight) {
+        // Include the other checks when they fit without shrinking the text.
+        const active = targets[index];
+        if (!active || targets.length < 2) return active;
+        let x = active.x, y = active.y, right = x + active.width, bottom = y + active.height;
+        for (const box of targets) {
+          x = Math.min(x, box.x); y = Math.min(y, box.y);
+          right = Math.max(right, box.x + box.width); bottom = Math.max(bottom, box.y + box.height);
+          if ((right - x) * width + 10 > availableWidth || (bottom - y) * height + 10 > availableHeight) return active;
+        }
+        return { x, y, width: right - x, height: bottom - y };
+      },
       count: () => targets.length > 1 ? ' ' + (index + 1) + ' / ' + targets.length : '',
       multiple: targets.length > 1,
       forPractice: active => spotCursor(targets, active),
@@ -719,7 +734,8 @@ const SHARE_JS = `(() => {
     edition.append(badge, 'リンク作成後の変更は反映されません。');
     documentHeader.append(edition);
     const printHeading = document.createElement('div'); printHeading.className = 'reader-print-heading';
-    printHeading.setAttribute('aria-hidden', 'true'); printHeading.dataset.heading = title.textContent;
+    printHeading.setAttribute('aria-hidden', 'true');
+    printHeading.dataset.heading = globalThis.MecchaImageTools?.repeatedPrintTitle?.(title.textContent) || '手順書';
     documentBody.prepend(printHeading);
     if (data.branding?.logoId) {
       imagePending++; const logo = document.createElement('img'); logo.className = 'reader-team-logo'; logo.alt = 'チームのロゴ'; logo.hidden = true; documentHeader.prepend(logo);
@@ -770,8 +786,8 @@ const SHARE_JS = `(() => {
       if (target) spotZoom.textContent = '操作箇所' + zoomSpots.count();
       hint.textContent = mode === 'fit' ? '画像の読みたい箇所を押すと拡大します' : 'スクロールや矢印キーで移動できます';
 
-      // In practice, show readable context from the beginning of the image.
-      // The dedicated frame button remains available for jumping to the mark.
+      // Practice opens at a readable scale. Keep the origin on axes where the
+      // active mark fits, and reveal the mark on the others before any manual pan.
       const overview = mode === 'context';
       if (overview) mode = zoomSource.naturalWidth > stage.offsetWidth * 2 || zoomSource.naturalHeight > stage.offsetHeight * 2 ? 'actual' : '200';
       stage.dataset.zoom = mode;
@@ -789,9 +805,15 @@ const SHARE_JS = `(() => {
       spotZoom.setAttribute('aria-pressed', String(mode === 'spot'));
       if (center && mode !== 'fit') {
         stage.scrollTo(center.x * width * ratio - stage.clientWidth / 2, center.y * height * ratio - stage.clientHeight / 2);
-      } else if (!overview && target && mode !== 'fit') {
-        stage.scrollTo((target.x + target.width / 2) * width * ratio - stage.clientWidth / 2,
-          (target.y + target.height / 2) * height * ratio - stage.clientHeight / 2);
+      } else if (target && mode !== 'fit') {
+        const area = overview ? zoomSpots.context(width * ratio, height * ratio, stage.clientWidth, stage.clientHeight) : target;
+        const offset = (start, length, visible) => {
+          if (overview && start + length + 12 <= visible) return 0;
+          if (overview && length > visible) return Math.max(0, start - Math.min(12, visible / 4));
+          return start + (length - visible) / 2;
+        };
+        stage.scrollTo(offset(area.x * width * ratio, area.width * width * ratio, stage.clientWidth),
+          offset(area.y * height * ratio, area.height * height * ratio, stage.clientHeight));
       } else stage.scrollTo(0, 0);
       zoomView = { requested, center, left: stage.scrollLeft, top: stage.scrollTop, width: stage.clientWidth, height: stage.clientHeight };
     };

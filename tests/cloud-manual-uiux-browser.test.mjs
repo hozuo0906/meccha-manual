@@ -236,7 +236,7 @@ test("cloud library, step navigation, edit history, delayed save and complete pr
 test("published-only manuals can print after both access checks, but a changed or missing revision blocks printing", {timeout: 60_000}, async () => {
   const origin = "https://manual.test";
   const api = "/api/workspaces/workspace-preview/manuals";
-  const manual = {id: "guide", title: "公開済みの手順書", currentDraftRevisionId: null, currentPublishedRevisionId: "published"};
+  const manual = {id: "guide", title: "【第2版】公開済みの手順書", currentDraftRevisionId: null, currentPublishedRevisionId: "published"};
   const draft = {id: "published", state: "published", title: manual.title, updatedAt: "v1", contentVersion: "a".repeat(32)};
   const saved = {manual, draft, permissions:{canEdit:false}, steps:[{id:"step", position:1, type:"action", title:"予約を開く", instruction:"日付を確認します。"}]};
   const browser = await chromium.launch({channel:"chromium", headless:true});
@@ -272,6 +272,21 @@ test("published-only manuals can print after both access checks, but a changed o
     await page.goto(origin + "/manuals");
     await openPreview();
     assert.equal(await page.locator(".manual-print-document h1").innerText(), manual.title);
+    const running = page.locator(".manual-running-title");
+    assert.equal(await running.isVisible(), false);
+    assert.equal(await running.getAttribute("aria-hidden"), "true");
+    assert.equal(await running.getAttribute("data-heading"), "公開版　/　" + manual.title);
+    await page.emulateMedia({ media:"print" });
+    for (const node of await page.locator(".manual-running-title, .manual-print-document h1, .manual-print-step h2, .manual-print-step p").all()) {
+      assert.match(await node.evaluate(el => getComputedStyle(el).fontFamily), /^"?BIZ UDPGothic/u, "use the Japanese print font for headings and instructions");
+    }
+    assert.ok(await running.evaluate(node => {
+      const style = getComputedStyle(node);
+      return style.position === "fixed" && style.display === "block" &&
+        getComputedStyle(node, "::before").content.includes("第2版") &&
+        node.getBoundingClientRect().bottom <= document.querySelector(".manual-print-document header").getBoundingClientRect().top;
+    }));
+    await page.emulateMedia({ media:"screen" });
     await print.click();
     await page.waitForFunction(() => window.prints === 1);
     assert.equal(reads, 3, "手順書を開く時、プレビュー表示前、印刷直前に読み直す");
@@ -292,6 +307,9 @@ test("published-only manuals can print after both access checks, but a changed o
       await page.getByText(/保存した版を確認できません/u).waitFor();
       assert.equal(await print.isDisabled(), true);
       assert.equal(await page.locator(".manual-print-document").isHidden(), true);
+      await page.emulateMedia({ media:"print" });
+      assert.ok(await running.isHidden(), "保存版を確認できなければヘッダーも印刷しない");
+      await page.emulateMedia({ media:"screen" });
       await button("一覧に戻る").click();
     }
     await openPreview();

@@ -88,7 +88,7 @@ export function placePracticeTarget(canvas, rect, label, advance) {
   resize.observe(canvas);
   align();
   return {
-    canvas, hit,
+    canvas, hit, align,
     showView(view) {
       if (!view) {
         outline.replaceChildren();

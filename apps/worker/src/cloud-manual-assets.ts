@@ -346,6 +346,7 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
 }
 .manual-context-tools[data-panel-open=true]:has(.manual-print-confirmed:not([hidden])) {animation:none}
 .cloud-office-export {display:flex;flex-direction:column-reverse}
+.cloud-office-export .office-logo-note {order:1;color:var(--manual-ink)}
 .office-panel-result {display:none}
 .manual-context-tools[data-panel-open=true] .office-panel-result:not(:empty) {
   display:block;margin:8px 0 0;padding:8px 10px;font-size:13px;line-height:1.6;border-radius:8px;
@@ -1679,6 +1680,13 @@ export const CLOUD_MANUAL_JS = `(() => {
     const officeActions = make("div", "", "cloud-office-export-actions");
     const wordExport = action("Wordで書き出す", "download");
     const powerpointExport = action("PowerPointで書き出す", "download");
+    if (brandLogo && mode.canOutput) {
+      const note = make("p", "チームのロゴはPDF・印刷にのみ入ります。", "cloud-note office-logo-note");
+      note.id = "office-logo-note";
+      office.append(note);
+      wordExport.setAttribute("aria-describedby", note.id);
+      powerpointExport.setAttribute("aria-describedby", note.id);
+    }
     for (const [control, format] of [[wordExport, "docx"], [powerpointExport, "pptx"]]) {
       control.disabled = !editorState.steps.length;
       control.addEventListener("click", async () => {

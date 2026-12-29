@@ -78,6 +78,7 @@ async function checkTextOnlyOffice(browser, origin) {
     await page.goto(origin + "/manuals");
     await page.getByRole("button", { name: "Office出力確認" }).click();
     await word.waitFor();
+    assert.equal(await page.locator("#office-logo-note").count(), 0);
     await page.evaluate(() => {
       const tools = globalThis.MecchaImageTools;
       globalThis.__builds = [];
@@ -189,12 +190,13 @@ test("cloud Office actions download both formats and refuse a failed image", { t
     if (path === "/assets/cloud-manual.js") return send(CLOUD_MANUAL_JS, "application/javascript");
     if (path === "/assets/editor-tools.js") return send(EDITOR_TOOLS_JS, "application/javascript");
     if (path === "/s/assets/brand/logo.png" || path === "/s/assets/brand/mascot.png") return send(imageBytes, "image/png");
+    if (path === "/api/workspaces/team/branding/logos/logo") return send(imageBytes, "image/png");
     if (path === "/api/workspaces/team/manuals") return send({ manuals: [{ id: "manual", title: "Office出力確認" }] });
     if (path === "/api/workspaces/team/manuals/manual") return send({
       manual: { id: "manual", currentDraftRevisionId: "draft", title: "Office出力確認" },
       draft: { id: "draft", title: "Office出力確認", description: "長い日本語の操作説明", updatedAt: "v1", contentVersion: "a".repeat(32) },
       steps: [{ id: "step-1", position: 1, type: "action", title: "画像付き手順", instruction: "操作を記録した画面を確認して保存します。", assetId: "asset-1", assetUrl: "/api/workspaces/team/assets/asset-1", annotations: [{ id: "mask-1", type: "rectangle", x: 0.2, y: 0.2, width: 0.2, height: 0.1, color: "#df4a36", strokeWidth: 4 }] }],
-      branding: { versionId: null, themeColor: "#087f7a", foregroundColor: "#ffffff", logoId: null, logoUrl: null },
+      branding: { versionId: null, themeColor: "#087f7a", foregroundColor: "#ffffff", logoId: "logo", logoUrl: "/api/workspaces/team/branding/logos/logo" },
       permissions: { canEdit: true }
     });
     if (path === "/api/workspaces/team/manuals/manual/share-links") return send({ share: null });
@@ -225,6 +227,12 @@ test("cloud Office actions download both formats and refuse a failed image", { t
     const word = page.getByRole("button", { name: /Word/ });
     const powerpoint = page.getByRole("button", { name: /PowerPoint/ });
     await word.waitFor();
+    const logoNotice = page.locator("#office-logo-note");
+    assert.match(await logoNotice.innerText(), /チームのロゴはPDF・印刷にのみ/u);
+    for (const button of [word, powerpoint]) {
+      assert.equal(await button.getAttribute("aria-describedby"), "office-logo-note");
+      assert.ok((await logoNotice.boundingBox()).y < (await button.boundingBox()).y);
+    }
     await page.locator("[data-step-add]").click();
     await page.locator(".manual-step-center textarea").fill("画像がない手順も本文を出力します。");
     const wordDownload = await Promise.all([page.waitForEvent("download"), word.click()]);

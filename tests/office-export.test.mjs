@@ -152,6 +152,68 @@ test("DOCX is a real OOXML package with text, page breaks, and edited image rela
   assert.deepEqual(Array.from(packageEntries.get("word/media/image1.png")), Array.from(PNG));
 });
 
+test("DOCX repeats one edition-aware footer with a native page number without changing illustrated steps", () => {
+  const title = "【第2版】TSMで明日の仮予約を確定する（研修用）";
+  const steps = Array.from({ length: 8 }, (_, i) => ({ instruction: `確認事項${i + 1}`, image: imageWithDimensions(1600, 700) }));
+  const entries = zipEntries(buildDocx({ title, steps }));
+  assertRelationshipTargets(entries);
+  const body = entryText(entries, "word/document.xml");
+  const footer = entryText(entries, "word/footer1.xml");
+  assert.ok(entryText(entries, "[Content_Types].xml").includes('PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"'));
+  assert.match(entryText(entries, "word/_rels/document.xml.rels"), /Id="rIdFooter" Type="[^"]+\/relationships\/footer" Target="footer1\.xml"/u);
+  assert.match(body, /<w:sectPr><w:footerReference w:type="default" r:id="rIdFooter"\/><w:pgSz/u);
+  assert.equal(body.match(/<w:sectPr>/gu).length, 1);
+  assert.match(body, /<w:pgMar w:top="1020" w:right="1160" w:bottom="1020" w:left="1160" [^>]*w:footer="500"/u);
+  assert.doesNotMatch(body, /<w:titlePg|<w:instrText/u);
+  assert.ok(body.includes(title) && footer.includes(title));
+  assert.equal(body.match(/<w:pageBreakBefore w:val="1"\/>/gu).length, 3);
+  assert.equal(body.match(/<wp:inline /gu).length, 8);
+  for (const step of steps) assert.ok(body.includes(step.instruction));
+  assert.match(footer, /<w:ftr [^>]+><w:p>.*<w:tab w:val="right" w:pos="9586"\/>.*<w:tab\/>/u);
+  assert.deepEqual(Array.from(footer.matchAll(/<w:instrText[^>]*>([^<]*)</gu), m => m[1].trim()), ["PAGE"]);
+  assert.equal(footer.match(/w:fldCharType="begin" w:dirty="true"/gu).length, 1);
+  assert.equal(footer.match(/w:fldCharType="separate"/gu).length, 1);
+  assert.equal(footer.match(/w:fldCharType="end"/gu).length, 1);
+  assert.match(footer, /ページ /u);
+  assert.doesNotMatch(footer, /NUMPAGES|> \/ </u);
+  assert.doesNotMatch(footer, /<w:br|<wp:inline|確認事項/u);
+});
+
+test("DOCX footer shortens only the repeated title by grapheme and escapes single-line text", () => {
+  const prefix = "【第２版】" + "あ".repeat(28);
+  for (const [last, expected] of [["か\u3099", "か\u3099"], ["👩‍💻", "👩‍💻"], ["「", ""], ["（", ""]]) {
+    const title = prefix + last + "末尾まで残す";
+    const entries = zipEntries(buildDocx({ title, steps: [{ instruction: "確認" }] }));
+    assert.ok(entryText(entries, "word/document.xml").includes(title));
+    assert.ok(entryText(entries, "word/footer1.xml").includes(`<w:t>${prefix}${expected}…</w:t>`));
+  }
+  const entries = zipEntries(buildDocx({ ...manual(), title: "A\t&B\r\n<w:r>\"'\u202e研修" }));
+  const footer = entryText(entries, "word/footer1.xml");
+  assert.ok(footer.includes("<w:t>A &amp;B &lt;w:r&gt;&quot;&apos;研修</w:t>"));
+  assert.doesNotMatch(footer, /<w:br|[\n\r\t\u202e]|第.+版/u);
+});
+
+test("DOCX footer never pulls in metadata or turns the title into an external link", () => {
+  const entries = zipEntries(buildDocx({
+    ...manual(), shareToken: "not-for-print", ownerEmail: "owner@example.invalid",
+    branding: { name: "隠し情報", logoId: "not-for-print" }, version: 99
+  }));
+  const footer = entryText(entries, "word/footer1.xml");
+  assert.match(footer, /<w:t>売上確認の手順<\/w:t>/u);
+  assert.doesNotMatch(footer, /第.+版|毎朝|一覧を開く|件数を確認/u);
+  for (const name of entries.keys()) {
+    if (/\.(xml|rels)$/u.test(name)) assert.doesNotMatch(entryText(entries, name), /隠し情報|not-for-print|owner@/u);
+  }
+  assert.ok(!entries.has("word/_rels/footer1.xml.rels"));
+  for (const sample of ["https://example.invalid/s/#demo", "/s/#demo", "demo@example.invalid", "０９０－００００－００００", "a".repeat(43)]) {
+    const title = "【第2版】" + sample;
+    const result = zipEntries(buildDocx({ ...manual(), title }));
+    assert.ok(entryText(result, "word/document.xml").includes(title));
+    assert.match(entryText(result, "word/footer1.xml"), /<w:t>【第2版】手順書<\/w:t>/u);
+    assert.doesNotMatch(entryText(result, "word/_rels/document.xml.rels"), /hyperlink|External|example\.invalid/u);
+  }
+});
+
 test("PPTX is a real OOXML package with one slide per step and edited image", () => {
   const packageEntries = zipEntries(buildPptx(manual()));
   assertRelationshipTargets(packageEntries);
@@ -350,10 +412,60 @@ test("PPTX widens a landscape screen without stretching a smaller crop or using 
   }
 });
 
+test("PPTX puts a short checklist over a legible landscape image without cropping or extra slides", () => {
+  const example = ["依頼内容と照合します。", "日時、顧客、担当者を確認します。", "不一致なら依頼者に確認します。", "この画面ではまだ保存されません。"];
+  const steps = [2, 3, 4].map(n => ({
+    instruction: ["照合してから確定します。", ...example.slice(0, n)].join("\n"),
+    image: imageWithDimensions(1260, 484)
+  }));
+  const entries = zipEntries(buildPptx({ title: "予約の研修", steps }));
+  assertRelationshipTargets(entries);
+  for (const [i, step] of steps.entries()) {
+    const slide = entryText(entries, "ppt/slides/slide" + (i + 1) + ".xml");
+    const text = slide.match(/name="操作と補足"[\s\S]*?<a:off x="540000" y="(\d+)"\/><a:ext cx="11112000" cy="(\d+)"\/>/u);
+    const image = slide.match(/<p:pic>[\s\S]*?<a:off x="(\d+)" y="(\d+)"\/><a:ext cx="(\d+)" cy="(\d+)"\/>/u);
+    assert.ok(text && image);
+    const [, x, y, width, height] = image.map(Number);
+    assert.ok(Number(text[1]) + Number(text[2]) + 80000 <= y);
+    assert.ok(width >= 990 * 9525 && width <= 11112000 && y + height <= 6500000);
+    assert.ok(Math.abs(2 * x + width - 12192000) <= 1);
+    assert.ok(Math.abs(width * step.image.height / step.image.width - height) < 1);
+    assert.equal(slide.match(/<a:br\/>/gu).length, i + 1);
+    assert.ok(step.instruction.split("\n").every(line => slide.includes(line)));
+    assert.deepEqual(entries.get("ppt/media/image" + (i + 1) + ".png"), step.image.bytes);
+  }
+  assert.ok(!entries.has("ppt/slides/slide4.xml"));
+});
+
+test("PPTX keeps the progress count on the same row across landscape, side-by-side and text slides", () => {
+  const steps = [
+    { instruction: "一覧を開きます。", image: imageWithDimensions(1280, 500) },
+    { instruction: "通知と確定を確認します。\n補足\n二行目", image: imageWithDimensions(622, 284) },
+    { instruction: "終了します。" }
+  ];
+  const entries = zipEntries(buildPptx({ title: "予約を更新する", description: "研修用の予約です。", steps }));
+  for (let i = 0; i < steps.length; i += 1) {
+    const slide = entryText(entries, "ppt/slides/slide" + (i + 1) + ".xml");
+    assert.match(slide, /name="手順書"[\s\S]*?<a:off x="540000" y="190000"\/><a:ext cx="9000000"/u);
+    assert.match(slide, /name="進み具合"[\s\S]*?<a:off x="9712000" y="190000"\/>/u);
+    assert.ok(slide.includes("手順 " + (i + 1) + " / 3"));
+    assert.equal(slide.includes("研修用の予約です。"), i === 0);
+  }
+  const long = "予約".repeat(20);
+  const fallback = entryText(zipEntries(buildPptx({ title: long, steps })), "ppt/slides/slide1.xml");
+  assert.ok(fallback.includes(long));
+  assert.match(fallback, /name="手順書"[\s\S]*?<a:ext cx="10992000"/u);
+  assert.match(fallback, /name="進み具合"[\s\S]*?<a:off x="600000" y="1810000"\/>/u);
+});
+
 test("PPTX retains a full text column and gutter for long notes and tall captures", () => {
   const steps = [
     { instruction: "予約を開く。\n" + "詳細を確認してください。".repeat(12), image: imageWithDimensions(1314, 508) },
-    { instruction: "担当者を確認する。\n氏名を照合する。\n日時を照合する。", image: imageWithDimensions(1314, 508) },
+    { instruction: "担当者を確認する。\n氏名を照合する。\n日時を照合する。", image: imageWithDimensions(880, 360) },
+    { instruction: "候補を確認する。\n1\n2\n3\n4\n5", image: imageWithDimensions(1314, 508) },
+    { instruction: "担当者を確認する。\n氏名を照合する。\n\n日時を照合する。", image: imageWithDimensions(1314, 508) },
+    { instruction: "担当者を確認する。\n氏名を照合する。\n" + "あ".repeat(39), image: imageWithDimensions(1314, 508) },
+    { instruction: "一覧を確認する。\n対象者を選ぶ。\n結果を確認する。", image: imageWithDimensions(1600, 920) },
     { instruction: "確認する。", image: imageWithDimensions(540, 1400) }
   ];
   const slides = zipEntries(buildPptx({ title: "画面の確認", steps }));
