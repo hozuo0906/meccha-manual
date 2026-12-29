@@ -17,7 +17,7 @@ export const CLOUD_MANUAL_CSS = `
   --manual-mint: #e6f5ef;
   --manual-teal: #08645f;
   --manual-control: #798789;
-  font: 16px/1.6 "Yu Gothic UI","Hiragino Sans","Noto Sans JP",system-ui,sans-serif;
+  font: 100%/1.6 "Yu Gothic UI","Hiragino Sans","Noto Sans JP",system-ui,sans-serif;
   color: var(--manual-ink);
   background: var(--manual-canvas);
 }
@@ -296,11 +296,13 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
 .manual-step-keys {margin-left:auto;color:var(--manual-muted);font-size:13px;font-weight:500;white-space:nowrap}
 .manual-step-nav:has(.manual-step-search:not(:placeholder-shown)) .manual-step-keys {display:none}
 .manual-step-count {display:inline-block;font-size:13px;color:var(--manual-muted);padding:0 7px;background:#edf2f3;border-radius:6px;font-variant-numeric:tabular-nums}
-.manual-step-nav .manual-find {margin-bottom:8px;flex:none}
+.manual-step-nav .manual-find {margin-bottom:8px;flex:none;container-type:inline-size}
 .manual-step-search {padding-right:44px}
 .manual-step-search:placeholder-shown {padding-right:6px}
 .manual-key-hint {position:absolute;right:9px;padding:1px 6px;font:12px/1.6 system-ui;color:var(--manual-muted);border:1px solid var(--manual-line);border-radius:5px;pointer-events:none}
 .manual-step-search:not(:placeholder-shown)~.manual-key-hint,.manual-step-search:focus~.manual-key-hint {display:none}
+/* Allow space for all five characters of the placeholder, the icon and key hint. */
+@container (width < calc(134px + 5rem)) { .manual-key-hint {display:none} }
 .manual-step-search::-webkit-search-cancel-button {display:none}
 .manual-find .manual-find-clear {position:absolute;right:0;display:grid;place-items:center;width:44px;height:44px;padding:0;border:none;background:transparent;color:var(--manual-muted);border-radius:7px}
 .manual-find-clear:hover {color:var(--manual-teal)}
@@ -323,6 +325,10 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
 .manual-step-nav>button {flex:none}
 .manual-step-nav [data-step-add] {color:var(--manual-teal);border-color:var(--manual-teal)}
 .manual-step-center {padding:16px clamp(20px,2.3vw,40px) 28px;overflow:auto;scroll-padding-block:16px}
+@media screen {
+  /* The bars and messages change height independently of the page. */
+  .manual-step-center {container-type:size}
+}
 .manual-step-center .cloud-step {max-width:1050px;margin:auto;animation:manual-step-in 150ms cubic-bezier(.33,0,.1,1)}
 .manual-step-center .cloud-step[data-resumed] {animation:none}
 .manual-read-title {min-width:0;flex:1;font-size:18px;line-height:1.55;overflow-wrap:anywhere;margin:0;max-height:18dvh;overflow:auto}
@@ -334,7 +340,7 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
 @media(max-width:910px) {.manual-title-wrap .manual-icon {display:none}}
 .manual-step-heading {display:flex;align-items:center;gap:12px;margin-bottom:12px}
 .manual-heading-editor input,.manual-step-heading>h2 {
-  flex:1;min-width:0;font-weight:700;font-size:clamp(19px,1.5vw,23px);line-height:1.5;margin:0;
+  flex:1;min-width:0;font-weight:700;font-size:clamp(1.1875rem,1.5vw,1.4375rem);line-height:1.5;margin:0;
   overflow-wrap:anywhere;color:var(--manual-ink);
 }
 .manual-heading-editor {display:flex;align-items:center;gap:6px;min-width:0;flex:1}
@@ -343,7 +349,7 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
 .manual-instruction {display:grid;gap:4px;min-width:0}
 .manual-instruction-row {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0 8px;min-height:44px}
 .manual-heading-sync,.manual-instruction-row button.manual-heading-use {
-  display:inline-flex;align-items:center;gap:6px;font-weight:600;color:var(--manual-teal);font-size:13px
+  display:inline-flex;align-items:center;gap:6px;font-weight:600;color:var(--manual-teal);font-size:.8125rem
 }
 .manual-heading-sync {min-height:28px;padding:3px 8px;background:var(--manual-mint);border-radius:6px}
 .manual-instruction-row button.manual-heading-use {min-height:44px;padding:4px 8px;background:transparent;border:1px solid transparent}
@@ -376,8 +382,8 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
 .cloud-image-error {color:#a5352d}
 .cloud-image-retry {margin-top:12px}
 .cloud-image-empty {margin-bottom:14px}
-.cloud-step label {display:grid;gap:8px;font-size:14px;font-weight:700}
-.cloud-step textarea {width:100%;min-height:100px;font-size:16px;font-weight:400;padding:12px 14px}
+.cloud-step label {display:grid;gap:8px;font-size:.875rem;font-weight:700}
+.cloud-step textarea {width:100%;min-height:100px;font-size:1rem;font-weight:400;padding:12px 14px}
 @supports (field-sizing:content) {
   .cloud-step textarea {field-sizing:content;max-height:clamp(152px,38dvh,400px);min-width:0}
 }
@@ -534,17 +540,19 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
   .manual-toolbar .manual-tools-toggle,.manual-toolbar .manual-share,.manual-toolbar .sample-edit,.manual-step-nav {display:none}
   .manual-key-hint {display:none}
   .manual-workspace {display:block}
-  .manual-step-center {height:100%;padding:12px 16px 24px}
+  .manual-step-center {height:100%;padding:8px 16px 16px}
   .manual-step-heading {margin-bottom:12px;gap:4px}
-  .manual-step-heading input,.manual-step-heading h2 {font-size:17px}
+  .manual-step-heading input,.manual-step-heading h2 {font-size:1.0625rem}
   .manual-step-paging {gap:6px}
   .manual-step-position {font-size:14px}
   .cloud-step-image {max-height:40dvh}
-  .cloud-step textarea {min-height:112px}
+  .cloud-step-image-card {margin-bottom:8px}
+  .cloud-image-expand.secondary {margin-block:0}
+  .cloud-step textarea {min-height:96px;padding-block:9px}
   @supports (field-sizing:content) {
     .cloud-step textarea {max-height:none;resize:none}
   }
-  .cloud-step-actions {gap:6px}
+  .cloud-step-actions {gap:6px;margin-top:8px}
   .cloud-step-actions button.secondary {padding:8px 10px;gap:6px}
   .cloud-step-actions button.secondary .manual-icon {width:16px;height:16px}
   .manual-step-nav[data-panel-open=true],.manual-context-tools[data-panel-open=true] {
@@ -611,11 +619,11 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
   #share-permissions {padding:6px 9px;line-height:1.45}
 }
 @media(max-width:520px) {
-  .cloud-step-actions {align-items:flex-end}
+  .cloud-step-actions {align-items:center}
   .cloud-step[data-only-step] .manual-step-heading {margin-bottom:4px}
   .cloud-step[data-only-step] .cloud-image-empty {display:none}
-  .cloud-step-order {grid-template-columns:auto auto}
-  .cloud-step-order span {grid-column:1/-1}
+  .cloud-step-order {gap:4px}
+  .cloud-step-order span {margin-right:0}
   .manual-step-heading {display:flex;flex-direction:column-reverse;align-items:stretch;margin-bottom:8px;gap:4px}
   .manual-step-heading input {width:100%}
   .manual-instruction-row {column-gap:4px}
@@ -661,11 +669,19 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
   .manual-step-nav {padding-block:6px}
   .manual-step-nav h2,.manual-step-nav ol,.manual-step-nav .manual-find {margin-bottom:4px}
 }
-@media(max-width:559px) and (max-height:400px) {
+@media(max-width:559px) and (max-height:480px) {
   .manual-toolbar {padding-block:4px;row-gap:0}
   .manual-mobile-actions {padding-block:4px max(4px,env(safe-area-inset-bottom))}
   .cloud-step label {gap:4px}
+  .manual-instruction-row {min-height:34px}
   .cloud-step textarea {min-height:96px;padding:6px 10px;line-height:1.55}
+}
+/* A keyboard or a save warning can leave less than one editable line.
+   In that case allow the toolbar to scroll out of the way. */
+@media screen and (max-width:760px) and (max-height:400px) {
+  .manual-editor {overflow-y:auto}
+  .manual-workspace {min-height:136px}
+  .manual-step-center {overscroll-behavior-y:auto}
 }
 @media(min-height:240px) {
   .manual-share-drawer {--share-top:24px;padding-block-start:0;scroll-padding-block-start:calc(var(--share-top) + 54px)}
@@ -685,6 +701,49 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
   .manual-step-progress>span {background:Highlight}
   :focus-visible {outline:3px solid Highlight}
   button:disabled {opacity:1}
+}
+@media screen and (min-width:761px) and (max-height:820px) {
+  .manual-step-center {padding-block:8px}
+  .manual-step-heading {margin-bottom:6px}
+  .cloud-step-image-card {margin-bottom:4px}
+  .cloud-image-expand.secondary {margin-block:0}
+  .cloud-step-actions {margin-top:8px}
+  .cloud-step textarea {padding-block:8px}
+}
+@media screen {
+  /* Use the pane's content width. Scrollbars and wider glyphs can push
+     Delete onto a second line even when the viewport is 390px wide. */
+  @container (max-width:380px) {
+    .cloud-step-actions button.secondary {min-width:44px;padding-inline:6px;gap:4px}
+  }
+  @container (max-width:360px) {
+    .cloud-step-actions .manual-icon {display:none}
+  }
+  @supports (height:1cqh) {
+    .cloud-step textarea {
+      min-height:min(96px,max(48px,100cqh));
+      /* Reserve the label and actions when the field grows. */
+      max-height:min(clamp(152px,38dvh,400px),max(48px,100cqh - max(96px,4.5rem)));
+    }
+    @media (max-width:760px) {
+      .cloud-step textarea {
+        max-height:clamp(48px,100cqh - max(92px,4.5rem),400px);
+      }
+      .cloud-step textarea[data-fits-pane] {max-height:min(400px,100cqh + 16px)}
+    }
+    @media (max-height:480px), (min-width:761px) and (max-height:820px) {
+      .cloud-step textarea {min-height:min(72px,max(48px,100cqh))}
+    }
+    @media (max-width:559px) and (max-height:480px) {
+      /* A third line in the warning can leave only two lines for typing. */
+      .is-editing:has(> .cloud-message.error:not(:empty)) .cloud-step textarea {min-height:min(72px,max(64px,100cqh - 82px))}
+      .is-editing:has(> .cloud-message.error:not(:empty)) .cloud-step:has(textarea:focus) {padding-block-end:28px}
+    }
+  }
+}
+.manual-instruction:focus-within label {color:var(--manual-teal)}
+@media(prefers-reduced-motion:no-preference) {
+  .manual-instruction label {transition:color 150ms cubic-bezier(.1,.9,.2,1)}
 }
 @media(prefers-reduced-motion:reduce) {
   *,*::before,*::after {animation:none!important;transition:none!important;scroll-behavior:auto!important}
@@ -1724,11 +1783,86 @@ export const CLOUD_MANUAL_JS = `(() => {
     const first = String(text || "").trim().split(/\\r?\\n/u)[0].trim();
     return Array.from(first).slice(0, 128).join("");
   }
+  const readingEarlierLines = new WeakSet();
+  function revealEditingPosition() {
+    const control = document.activeElement;
+    if (!control?.matches(".cloud-step textarea, .manual-heading-editor input, .cloud-step-actions button")) return;
+    revealStepControl(control, true);
+    if (control.matches("textarea") && control.selectionStart === control.value.length && !readingEarlierLines.has(control)) {
+      control.scrollTop = control.scrollHeight;
+    }
+  }
+  // A save warning can shorten the pane without changing the window dimensions.
+  if (typeof ResizeObserver === "function") new ResizeObserver(revealEditingPosition).observe(message);
+
+  function revealStepControl(control, includeActions = false) {
+    const pane = control?.closest(".manual-step-center");
+    if (!pane || !control.getClientRects().length) return;
+    const editor = pane.closest(".manual-editor");
+    if (editor && editor.scrollHeight > editor.clientHeight) {
+      const bounds = editor.getBoundingClientRect(), step = pane.getBoundingClientRect();
+      // Keep the step and as much of its bottom toolbar as fits together.
+      editor.scrollTop += Math.floor(step.top - bounds.top);
+    }
+    const view = pane.getBoundingClientRect();
+    const gap = 6;
+    const space = view.height - 2 * gap;
+    const instruction = control.matches("textarea");
+    if (instruction && innerWidth <= 760) {
+      // Prefer a complete instruction to a second scroll area when it fits.
+      const fullHeight = control.scrollHeight + control.offsetHeight - control.clientHeight;
+      control.toggleAttribute("data-fits-pane", fullHeight <= Math.min(space, 400));
+    }
+    let { top, bottom } = control.getBoundingClientRect();
+    if (instruction) {
+      const fieldTop = top;
+      const label = control.closest(".manual-instruction")?.getBoundingClientRect();
+      if (label && bottom - label.top <= space) top = label.top;
+      const actions = includeActions && control.closest(".cloud-step")?.querySelector(".cloud-step-actions");
+      if (actions) {
+        const edge = actions.getBoundingClientRect().bottom;
+        if (edge - top <= space) bottom = edge;
+        else if (message.classList.contains("error") && edge - fieldTop <= space) {
+          // A multi-line warning can displace the label. Retain the cursor
+          // and actions without leaving half a label above the input.
+          pane.scrollTop += Math.floor(fieldTop - view.top - gap);
+          return;
+        }
+      }
+    }
+    // Keep the cursor, selection and outline position unchanged.
+    if (top < view.top + gap) pane.scrollTop -= Math.ceil(view.top + gap - top);
+    else if (bottom > view.bottom - gap) pane.scrollTop += Math.ceil(bottom - view.bottom + gap);
+  }
+
   function connectStepText(step, index, heading, instruction, updateOutline) {
     const row = make("div", "", "manual-instruction-row");
     const label = make("label", "手順 " + (index + 1) + "の説明");
     instruction.id = "step-instruction-" + index;
     label.htmlFor = instruction.id;
+    // Track upward reading, not the extra space created by a shorter field.
+    let previousTop = 0;
+    instruction.addEventListener("scroll", () => {
+      const top = instruction.scrollTop;
+      const remaining = instruction.scrollHeight - instruction.clientHeight - top;
+      // Ctrl+End may leave some padding below the last visible line.
+      const toEnd = top > previousTop && instruction.selectionStart === instruction.value.length;
+      if (remaining <= 1 || (toEnd && remaining < parseFloat(getComputedStyle(instruction).lineHeight))) {
+        readingEarlierLines.delete(instruction);
+      } else if (top < previousTop) {
+        readingEarlierLines.add(instruction);
+      }
+      previousTop = top;
+    });
+    // A resize may arrive after keyboard navigation but before its scroll
+    // event. Record a deliberate return to the end while the caret is there.
+    instruction.addEventListener("keyup", event => {
+      if (event.isComposing || event.keyCode === 229 || event.shiftKey ||
+          !["End", "ArrowDown", "ArrowRight", "PageDown"].includes(event.key)) return;
+      if (instruction.selectionStart !== instruction.value.length) return;
+      readingEarlierLines.delete(instruction);
+      instruction.scrollTop = instruction.scrollHeight;
+    });
     const sync = make("span", "", "manual-heading-sync");
     const useLine = action("1行目を見出しに", "up", "manual-heading-use");
     useLine.title = "見出しを説明の1行目に置き換えます。取り消すことができます。";
@@ -1755,8 +1889,11 @@ export const CLOUD_MANUAL_JS = `(() => {
       markChanged();
     };
     for (const [field, property] of [[heading, "title"], [instruction, "instruction"]]) {
-      let firstEdit = true, composing = false;
-      field.addEventListener("focus", () => { firstEdit = true; });
+      let firstEdit = true, composing = false, pendingView = false;
+      field.addEventListener("focus", () => {
+        firstEdit = true;
+        if (field === instruction) revealStepControl(field);
+      });
       const commit = () => {
         if (field.value === step[property]) return;
         if (firstEdit) { checkpointEditor(); firstEdit = false; }
@@ -1765,6 +1902,14 @@ export const CLOUD_MANUAL_JS = `(() => {
         if (property === "title") follows = false;
         else if (follows && derived()) heading.value = step.title = derived();
         refresh();
+        // Let content sizing settle before revealing controls below a growing field.
+        if (field === instruction && !pendingView) {
+          pendingView = true;
+          requestAnimationFrame(() => {
+            pendingView = false;
+            if (!composing && document.activeElement === field) revealEditingPosition();
+          });
+        }
       };
       // An outstanding save may finish before the IME commits any text.
       // Invalidate its redraw right away, but keep the draft and undo stack
@@ -2131,12 +2276,7 @@ export const CLOUD_MANUAL_JS = `(() => {
         const field = canvas.querySelector(".cloud-step textarea");
         if (!field || field.disabled) return;
         field.focus({ preventScroll: true });
-        const box = field.getBoundingClientRect(), viewport = canvas.getBoundingClientRect();
-        // Preserve the image and page controls when the field and its focus ring already fit.
-        if (box.top - 5 >= viewport.top && box.bottom + 5 <= viewport.bottom) return;
-        const label = field.closest("label");
-        const target = label && label.offsetHeight + 12 <= canvas.clientHeight ? label : field;
-        target.scrollIntoView({ block: "center", behavior: "instant" });
+        revealEditingPosition();
       });
       return button;
     }
@@ -2729,6 +2869,7 @@ export const CLOUD_MANUAL_JS = `(() => {
     const value = field && active.value;
     const selection = field && [active.selectionStart, active.selectionEnd, active.selectionDirection];
     const scroll = field && [active.scrollLeft, active.scrollTop];
+    const readingBack = field && readingEarlierLines.has(active);
     const showDescription = detail.querySelector(".manual-description")?.open;
     return () => {
       const pane = detail.querySelector(".manual-step-center");
@@ -2746,6 +2887,7 @@ export const CLOUD_MANUAL_JS = `(() => {
         const offset = index => Math.max(0, Math.min(target.value.length, index - removed));
         target.setSelectionRange(offset(selection[0]), offset(selection[1]), selection[2]);
         target.scrollTo(...scroll);
+        if (readingBack) readingEarlierLines.add(target);
       }
       pane.scrollTop = top;
     };
@@ -2851,7 +2993,10 @@ export const CLOUD_MANUAL_JS = `(() => {
       return;
     }
     const panel = detail.querySelector("[data-panel-open=true]");
-    if (!panel) return;
+    if (!panel) {
+      revealEditingPosition();
+      return;
+    }
     if (panel.dataset.outputOnly && innerWidth > 760) {
       panel.querySelector(".manual-panel-close")?.click();
       detail.querySelector(innerWidth <= 1100 ? ".manual-tools-toggle" : "[data-manual-print]")?.focus({ preventScroll: true });
@@ -2983,5 +3128,5 @@ export function renderCloudManualsPage({ workspaceId = "", workspaceName = "", w
   const safeWorkspaceId = String(workspaceId).replace(/[&<>"']/g, "");
   const expected = !sample && /^[a-z0-9-]{1,64}$/iu.test(expectedUserId) ? expectedUserId : "";
   const escaped = (value: string) => sample ? "" : String(value).replace(/[&<>"']/g, char => "&#" + char.charCodeAt(0) + ";");
-  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${sample ? "サンプル | " : ""}手順書 | めっちゃマニュアル</title><link rel="stylesheet" href="/assets/${assetName}.css${version}"></head><body><main id="cloud-manuals" class="cloud-shell" data-workspace-id="${sample ? "" : safeWorkspaceId}" data-editor-mode="${sample ? "sample" : "cloud"}" data-expected-user-id="${expected}" data-workspace-name="${escaped(workspaceName)}" data-workspace-slug="${escaped(workspaceSlug)}"><header class="cloud-header"><div><p aria-hidden="true" class="cloud-brand-name">めっちゃマニュアル</p><h1>${sample ? "サンプルの手順書（保存されません）" : "保存した手順書"}</h1>${sample ? "" : '<p class="library-scope"><strong>個人ワークスペースの原稿</strong><span>保存先のメンバーも閲覧できます。</span><span>参加先の手順書はこの一覧に表示されません。</span><a href="/#workspace-shares">ワークスペースごとに配布リンクを確認・停止</a></p>'}</div></header><p id="cloud-message" class="cloud-message" role="status" aria-live="polite"></p><div class="cloud-grid"><section id="manual-library" class="cloud-panel manual-library" aria-labelledby="cloud-list-heading"><div class="library-heading"><h2 id="cloud-list-heading">手順書一覧</h2><span id="manual-count" role="status"></span><button type="button" class="secondary manual-library-close" aria-label="一覧を閉じる">閉じる</button></div><div class="library-tools">${sample ? "" : '<p data-sample-import-entry></p>'}<label for="manual-search" class="sr-only">手順書を検索</label><input id="manual-search" class="manual-search" type="search" placeholder="タイトルで検索" autocomplete="off"></div><div id="cloud-list" class="cloud-list"></div></section><section class="cloud-panel" aria-labelledby="cloud-detail-heading"><h2 id="cloud-detail-heading" class="sr-only">手順書の内容</h2><div id="cloud-detail"><p class="cloud-note">一覧から手順書を選んでください。</p></div></section></div></main>${sample ? "" : `<script src="/assets/editor-tools.js${version}" defer></script>`}<script src="/assets/${assetName}.js${version}" defer></script></body></html>`;
+  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content"><title>${sample ? "サンプル | " : ""}手順書 | めっちゃマニュアル</title><link rel="stylesheet" href="/assets/${assetName}.css${version}"></head><body><main id="cloud-manuals" class="cloud-shell" data-workspace-id="${sample ? "" : safeWorkspaceId}" data-editor-mode="${sample ? "sample" : "cloud"}" data-expected-user-id="${expected}" data-workspace-name="${escaped(workspaceName)}" data-workspace-slug="${escaped(workspaceSlug)}"><header class="cloud-header"><div><p aria-hidden="true" class="cloud-brand-name">めっちゃマニュアル</p><h1>${sample ? "サンプルの手順書（保存されません）" : "保存した手順書"}</h1>${sample ? "" : '<p class="library-scope"><strong>個人ワークスペースの原稿</strong><span>保存先のメンバーも閲覧できます。</span><span>参加先の手順書はこの一覧に表示されません。</span><a href="/#workspace-shares">ワークスペースごとに配布リンクを確認・停止</a></p>'}</div></header><p id="cloud-message" class="cloud-message" role="status" aria-live="polite"></p><div class="cloud-grid"><section id="manual-library" class="cloud-panel manual-library" aria-labelledby="cloud-list-heading"><div class="library-heading"><h2 id="cloud-list-heading">手順書一覧</h2><span id="manual-count" role="status"></span><button type="button" class="secondary manual-library-close" aria-label="一覧を閉じる">閉じる</button></div><div class="library-tools">${sample ? "" : '<p data-sample-import-entry></p>'}<label for="manual-search" class="sr-only">手順書を検索</label><input id="manual-search" class="manual-search" type="search" placeholder="タイトルで検索" autocomplete="off"></div><div id="cloud-list" class="cloud-list"></div></section><section class="cloud-panel" aria-labelledby="cloud-detail-heading"><h2 id="cloud-detail-heading" class="sr-only">手順書の内容</h2><div id="cloud-detail"><p class="cloud-note">一覧から手順書を選んでください。</p></div></section></div></main>${sample ? "" : `<script src="/assets/editor-tools.js${version}" defer></script>`}<script src="/assets/${assetName}.js${version}" defer></script></body></html>`;
 }

@@ -571,7 +571,10 @@ test("ゲストと両サイドバーから記録方法を確認でき、案内�
     assert.equal(requests.length, beforeShortcut);
     assert.ok(!requests.includes("/manuals/sample"));
     await page.setViewportSize({ width: 320, height: 568 });
-    await page.reload();
+    // Use a fresh navigation to measure initial focus, independent of the
+    // previous page's recorded scroll position at the sample card.
+    await page.goto("about:blank");
+    await page.goto(origin);
     await page.locator("#product-auth-buttons a").waitFor();
     assert.ok(await trigger.evaluate((button) => button.getBoundingClientRect().top >= 0 && button.getBoundingClientRect().bottom <= innerHeight));
     const jump = page.getByRole("link", { name: "ログイン欄に移動", exact: true });
@@ -595,10 +598,22 @@ test("ゲストと両サイドバーから記録方法を確認でき、案内�
     await page.setViewportSize({ width: 320, height: 480 });
     await page.reload();
     await page.locator("#email").waitFor();
+    // Reloading after a deliberate jump can restore the prior scroll offset.
+    // It must not move keyboard focus to the newly available credentials.
+    const entryFocus = () => page.evaluate(() => document.activeElement === document.body);
+    assert.ok(await entryFocus(), "reloading after the login jump leaves focus alone");
+    await page.goto("about:blank");
+    await page.goto(origin);
+    await page.locator("#email").waitFor();
+    assert.ok(await entryFocus(), "a new guest visit starts without field focus");
     await shot("guest-password");
     assert.equal(await page.locator("#login-heading").innerText(), "ログイン方法を選んでください。");
     assert.equal(await page.locator("#product-auth-buttons a + .auth-divider:last-child").count(), 1);
     assert.equal(await page.evaluate(() => scrollY), 0, "a password field must not scroll past the guest entry");
+    await page.reload();
+    await page.locator("#email").waitFor();
+    assert.ok(await entryFocus(), "reloading at the top leaves the login field unfocused");
+    assert.equal(await page.evaluate(() => scrollY), 0, "reloading at the top keeps the guest entry visible");
     await page.keyboard.press("Tab");
     assert.ok(await focused(page.locator(".skip-link")));
     await page.keyboard.press("Tab");

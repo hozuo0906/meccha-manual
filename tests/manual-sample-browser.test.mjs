@@ -76,6 +76,13 @@ test("unauthenticated sample edits only in memory, resets fixture and sends zero
         const before = await scrollPosition();
         await editHere(1);
         assert.equal(await scrollPosition(), before, "stay in place for a fully visible field");
+        assert.ok(await page.locator(".cloud-step-actions button").evaluateAll(buttons => {
+          const view = buttons[0].closest(".manual-step-center").getBoundingClientRect();
+          return buttons.length === 3 && buttons.every(button => {
+            const box = button.getBoundingClientRect();
+            return box.width >= 44 && box.height >= 44 && box.top >= view.top && box.bottom + 5 <= view.bottom;
+          });
+        }), "the first instruction and all three step actions fit above the mobile bar");
         assert.ok(await page.locator(".manual-step-paging button").last().evaluate(button =>
           button.getBoundingClientRect().top >= button.closest(".manual-step-center").getBoundingClientRect().top
         ), "the next button stays fully visible");
@@ -91,6 +98,16 @@ test("unauthenticated sample edits only in memory, resets fixture and sends zero
           const view = field.closest(".manual-step-center").getBoundingClientRect();
           return box.top - 5 >= view.top && box.bottom + 5 <= view.bottom;
         }), "the fixed bars leave room for the entire focused field");
+        await page.keyboard.press("Tab");
+        assert.ok(await reorder.getByRole("button", { name: "下へ" }).evaluate(button => {
+          const box = button.getBoundingClientRect();
+          return button === document.activeElement && button.contains(document.elementFromPoint(box.left + 10, box.bottom - 5));
+        }));
+        await page.keyboard.press("Shift+Tab");
+        assert.ok(await page.locator(".cloud-step textarea").evaluate(field => {
+          const box = field.getBoundingClientRect(), view = field.closest(".manual-step-center").getBoundingClientRect();
+          return field === document.activeElement && box.top - 5 >= view.top && box.bottom + 5 <= view.bottom;
+        }), "returning to a partially visible field reveals the entire focus ring");
         await page.getByRole("button", { name: "操作案内", exact: true }).click();
         await summary.click();
         await page.waitForFunction(() => {
@@ -301,6 +318,91 @@ test("unauthenticated sample edits only in memory, resets fixture and sends zero
       await badge.waitFor();
       assert.equal(new URL(page.url()).pathname, "/manuals/sample");
       if (width === 390) {
+        const field = page.locator(".cloud-step textarea");
+        await page.setViewportSize({ width: 320, height: 568 });
+        await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
+        await editHere(1);
+        assert.ok(await field.evaluate(el => {
+          const pane = el.closest(".manual-step-center").getBoundingClientRect();
+          const label = el.closest(".manual-instruction").getBoundingClientRect();
+          const actions = el.closest(".cloud-step").querySelector(".cloud-step-actions").getBoundingClientRect();
+          return getComputedStyle(el).fontSize === "32px" && el.scrollHeight > el.clientHeight &&
+            el.selectionStart === el.value.length && el.scrollTop + el.clientHeight >= el.scrollHeight - 1 &&
+            label.top >= pane.top + 5 && actions.bottom + 5 <= pane.bottom;
+        }), "at twice the text size show the label, insertion point and controls when editing starts");
+        await page.evaluate(() => { document.documentElement.style.removeProperty("font-size"); });
+        await field.fill(Array.from({length:10}, (_, n) => "照合する項目 " + (n + 1)).join("\n"));
+        await field.press("Control+End");
+        await page.waitForFunction(() => {
+          const el = document.querySelector(".cloud-step textarea");
+          const box = el.getBoundingClientRect(), pane = el.closest(".manual-step-center").getBoundingClientRect();
+          return el.scrollHeight <= el.clientHeight + 1 && box.top >= pane.top + 5 && box.bottom <= pane.bottom - 5;
+        });
+        await page.setViewportSize({ width, height });
+        const long = "備品名と返却日を照合します。".repeat(28);
+        await field.fill(long);
+        await field.press("Control+End");
+        await page.waitForFunction(() => {
+          const controls = document.querySelector(".cloud-step-actions");
+          const pane = controls.closest(".manual-step-center").getBoundingClientRect();
+          const label = document.querySelector(".manual-instruction").getBoundingClientRect();
+          return controls.getBoundingClientRect().bottom + 5 <= pane.bottom && label.top >= pane.top + 5;
+        });
+        await page.setViewportSize({ width, height: 440 });
+        await page.waitForFunction(() => {
+          const target = document.querySelector(".cloud-step textarea");
+          const box = target.getBoundingClientRect();
+          const pane = target.closest(".manual-step-center").getBoundingClientRect();
+          return box.top - 5 >= pane.top && box.bottom + 5 <= pane.bottom &&
+            target.scrollTop > 0 && target.scrollTop + target.clientHeight >= target.scrollHeight - 1;
+        });
+        assert.deepEqual(await field.evaluate(el => [el === document.activeElement, el.selectionStart, el.selectionEnd]),
+          [true, long.length, long.length], "the end of a long instruction stays in view");
+        await field.evaluate(el => new Promise(resolve => {
+          el.addEventListener("scroll", resolve, { once: true });
+          el.scrollTop = 0;
+        }));
+        await page.setViewportSize({ width, height: 410 });
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        assert.deepEqual(await field.evaluate(el => [el.scrollTop, el.selectionStart, el.selectionEnd]),
+          [0, long.length, long.length], "resizing does not interrupt a reader looking back at the first lines");
+        await page.setViewportSize({ width:320, height:568 });
+        // A resize can be delivered between navigation and its first scroll
+        // event. Model that ordering even on browsers with a fast paint.
+        await field.evaluate(el => {
+          const delayScroll = event => event.stopImmediatePropagation();
+          el.addEventListener("scroll", delayScroll, true);
+          el.addEventListener("keyup", function shrink(event) {
+            if (event.key !== "End") return;
+            el.removeEventListener("keyup", shrink);
+            el.style.height = "96px";
+            window.dispatchEvent(new Event("resize"));
+            el.removeEventListener("scroll", delayScroll, true);
+          });
+        });
+        await field.press("Control+Home");
+        await field.press("Control+End");
+        assert.ok(await field.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop <= 1),
+          "the caret follows End even when a resize beats the scroll event");
+        await field.evaluate(el => {
+          el.style.removeProperty("height");
+          return new Promise(resolve => {
+            el.addEventListener("scroll", resolve, {once:true});
+            el.scrollTop = 0;
+          });
+        });
+        await field.press("Control+Home");
+        await field.press("Control+End");
+        await page.waitForFunction(() => document.querySelector(".cloud-step textarea").scrollTop > 0);
+        await page.setViewportSize({ width:320, height:312 });
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        assert.ok(await field.evaluate(el => el.scrollTop + el.clientHeight >= el.scrollHeight - 1),
+          "resizing follows the caret again after returning to the end with the keyboard");
+        await field.evaluate(el => el.setSelectionRange(2, 8, "backward"));
+        await page.setViewportSize({ width, height });
+        assert.deepEqual(await field.evaluate(el => [el === document.activeElement, el.selectionStart, el.selectionEnd, el.selectionDirection]),
+          [true, 2, 8, "backward"]);
+        assert.equal(await field.inputValue(), long);
         const remove = page.getByRole("button", { name: "この手順を削除", exact: true });
         for (let i = 0; i < MANUAL_SAMPLE_DETAIL.steps.length; i++) await remove.click();
         assert.equal(await edit.isDisabled(), true);
