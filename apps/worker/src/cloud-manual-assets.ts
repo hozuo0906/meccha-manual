@@ -1421,14 +1421,22 @@ export const CLOUD_MANUAL_JS = `(() => {
     const inspectionHeading=make("h2",(sampleDetail?"サンプル · ":"")+"手順 "+(index+1)+"の画像");const inspectionTools=make("div","","cloud-inspection-tools");
     const fit=make("button","全体表示","secondary"),actual=make("button","原寸表示","secondary"),close=make("button","閉じる","secondary");
     for(const control of [fit,actual,close])control.type="button";
-    const stage=make("div","","cloud-inspection-stage");stage.tabIndex=0;stage.setAttribute("role","region");stage.setAttribute("aria-label","拡大画像。矢印キーでスクロールできます");const preview=make("img");preview.alt=image.alt;stage.append(preview);
-    const setFit=value=>{stage.dataset.fit=String(value);fit.setAttribute("aria-pressed",String(value));actual.setAttribute("aria-pressed",String(!value));stage.scrollTop=0;stage.scrollLeft=0;};
+    const stage=make("div","","cloud-inspection-stage");
+    stage.setAttribute("role","region");
+    const preview=make("img");preview.alt=image.alt;stage.append(preview);
+    const setFit=value=>{
+      stage.dataset.fit=String(value);
+      stage.tabIndex=value ? -1 : 0;
+      stage.setAttribute("aria-label",value ? "画像全体" : "原寸の画像。画面に収まらない部分は矢印キーでスクロールできます");
+      fit.setAttribute("aria-pressed",String(value));actual.setAttribute("aria-pressed",String(!value));
+      stage.scrollTop=0;stage.scrollLeft=0;
+    };
     fit.addEventListener("click",()=>setFit(true));actual.addEventListener("click",()=>setFit(false));close.addEventListener("click",()=>inspection.close());
-    inspection.addEventListener("close",()=>{preview.removeAttribute("src");const focused=document.activeElement;if(expand.isConnected&&(!focused||focused===document.body||inspection.contains(focused)))expand.focus({preventScroll:true});});
+    inspection.addEventListener("close",()=>{if(inspection.open)return;preview.removeAttribute("src");const focused=document.activeElement;if(expand.isConnected&&(!focused||focused===document.body||inspection.contains(focused)))expand.focus({preventScroll:true});});
     inspectionTools.append(fit,actual,close);inspection.append(inspectionHeading,inspectionTools,stage);
     expand.addEventListener("click",()=>{if(image.hidden||!image.complete||!image.naturalWidth)return;preview.src=image.currentSrc;setFit(true);inspection.showModal();close.focus();});
     image.addEventListener("click", () => expand.click());
-    return { expand, inspection };
+    return { expand, inspection, inspectionHeading, inspectionTools, stage, fit, actual, close };
   }
   function appendCloudImageCard(parent, imageUrl, index, annotations = []) {
     const image = document.createElement("img"); image.className = "cloud-step-image"; image.alt = "手順 " + (index + 1) + "の画像";

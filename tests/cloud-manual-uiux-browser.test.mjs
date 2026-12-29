@@ -289,7 +289,7 @@ test("TSM 原稿の読者表示は編集中の手順を保ち、画像の注釈�
   const steps = ["更新する","最後の確認","再更新しない"].map((title,index) => ({
     id:"s"+index, position:index+1, type:"action", title,
     instruction:index === 1 ? title + "を行います。" : title,
-    annotations:index ? [area(.3),area(.7)] : [area(.1)],
+    annotations:index ? [area(.3),area(.7)] : [area(.1),area(.7),{...area(.44),y:.54,height:.13},{...area(.04),y:.77,width:.91}],
     assetId:index === 2 ? null : "demo", assetUrl:index === 2 ? null : assetUrl
   }));
   const image = '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="340">' +
@@ -380,6 +380,47 @@ test("TSM 原稿の読者表示は編集中の手順を保ち、画像の注釈�
       assert.ok(pixels[2][3] === 255 && pixels[2].every((v,k)=>Math.abs([17,24,39,255][k]-v)<=1), "redaction persists");
     };
     await checkPixels(0);
+    const zoom = modal.locator("dialog.draft-inspection[open]");
+    const detail = zoom.locator(".cloud-inspection-stage > canvas");
+    const target = i => modal.locator('[data-spot-index="' + i + '"]');
+    await target(0).click();
+    await zoom.getByRole("combobox",{name:"拡大する注目箇所"}).selectOption("2");
+    await zoom.locator('[data-detail="3"]').waitFor();
+    const mask = await detail.evaluate(async canvas => {
+      const blob = await new Promise(resolve => canvas.toBlob(resolve));
+      const decoder = new ImageDecoder({type:blob.type,data:await blob.arrayBuffer()});
+      const {image} = await decoder.decode({frameIndex:0});
+      try {
+        const rgba = new Uint8Array(4);
+        // The source rectangle at (370,214) is inside this crop, whose origin is (293,133).
+        await image.copyTo(rgba,{format:"RGBA",rect:{x:77,y:81,width:1,height:1}});
+        return [...rgba];
+      } finally { image.close(); decoder.close(); }
+    });
+    assert.ok(mask.every((n,i)=>Math.abs([17,24,39,255][i]-n)<=1) && mask[3]===255, "the magnified region uses the redacted pixels");
+    assert.deepEqual(reads,["image"],"detail and location never fetch another image");
+    await page.keyboard.press("Escape");
+    await target(2).waitFor();
+    assert.ok(await target(2).evaluate(node=>node===document.activeElement));
+    const stage = zoom.locator(".cloud-inspection-stage");
+    const jump = modal.locator(".draft-line button");
+    const mode = name => zoom.getByRole("button",{name,exact:true});
+    await page.setViewportSize({width:320,height:568});
+    await button("次の箇所 4/4").click();
+    const wideLabel = modal.getByText("注目箇所 4 / 4",{exact:true});
+    await wideLabel.waitFor();
+    await jump.click();
+    await zoom.waitFor();
+    assert.equal(await mode("全体表示").getAttribute("aria-pressed"),"true","do not change a broad marker into the first narrow one");
+    assert.equal(await stage.getAttribute("aria-label"),"画像全体");
+    await mode("閉じる").click();
+    await page.waitForFunction(()=>document.activeElement?.matches(".draft-line button"));
+    await wideLabel.waitFor();
+    await page.setViewportSize({width:1366,height:800});
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    assert.ok(await jump.evaluate(node => document.activeElement === node && node.getClientRects().length > 0));
+    await button("注目箇所1へ").click();
+    await target(0).waitFor();
     delay = {ready:Promise.withResolvers(),release:Promise.withResolvers(),done:Promise.withResolvers()};
     await page.keyboard.press("ArrowRight");
     await delay.ready.promise;
@@ -416,6 +457,37 @@ test("TSM 原稿の読者表示は編集中の手順を保ち、画像の注釈�
     await button("次の箇所 2/2").click();
     await button("注目箇所1へ").waitFor();
     await modal.getByRole("img",{name:"注目箇所 2 / 2の拡大図"}).waitFor();
+    await jump.click();
+    await zoom.locator('[data-detail="2"]').waitFor();
+    assert.equal(await detail.evaluate(node=>getComputedStyle(node).animationName), "none");
+    assert.equal(await stage.getAttribute("aria-label"),"注目箇所 2 / 2 の拡大表示");
+    await mode("注目 1").click();
+    await zoom.locator('[data-detail="1"]').waitFor();
+    await mode("原寸表示").click();
+    assert.equal(await detail.count(),0);
+    assert.equal(await zoom.locator(".cloud-inspection-stage").getAttribute("data-fit"),"false");
+    assert.match(await stage.getAttribute("aria-label"),/原寸.*矢印キー/);
+    await mode("注目 2").click();
+    await page.setViewportSize({width:1366,height:800});
+    await zoom.locator(".draft-overview canvas").waitFor();
+    assert.equal(await mode("注目 2").getAttribute("aria-pressed"),"true");
+    await mode("閉じる").click();
+    await page.waitForFunction(()=>document.activeElement?.dataset.spotIndex==="1");
+    await page.setViewportSize({width:320,height:568});
+    await modal.locator(".draft-spots:not([data-pair])").waitFor();
+    await target(1).click();
+    await zoom.evaluate(dialog => {
+      const next = document.querySelector(".draft-line button");
+      dialog.close();
+      next.click();
+    });
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    assert.equal(await mode("注目 2").getAttribute("aria-pressed"),"true","a previous close does not clear a reopened image");
+    await mode("全体表示").click();
+    await zoom.locator(".cloud-inspection-stage img").waitFor();
+    assert.equal(await stage.getAttribute("aria-label"),"画像全体");
+    await page.keyboard.press("Escape");
+    await zoom.waitFor({state:"hidden"});
     await button("画像を拡大して確認").click();
     await page.keyboard.press("ArrowLeft");
     await page.keyboard.press("Escape");
