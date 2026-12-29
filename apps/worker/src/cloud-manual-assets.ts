@@ -2161,19 +2161,29 @@ export const CLOUD_MANUAL_JS = `(() => {
     };
     // Wrap for display but keep the same single-line value as the original input.
     const withoutBreaks = text => text.replace(/[\\r\\n]/g,"");
+    function insertHeading(event, value) {
+      if (!value || event.defaultPrevented || !event.cancelable ||
+          document.activeElement !== heading || heading.disabled || heading.readOnly ||
+          heading.hasAttribute("data-step-composing")) return;
+      const text = withoutBreaks(value);
+      if (text === value) return;
+      // Keep this insertion in the browser's undo history. If unsupported,
+      // leave normalization to the input handler, including after IME commit.
+      if (!text || document.execCommand?.("insertText",false,text)) event.preventDefault();
+    }
+    // Plain text provided by the paste event can be absent on beforeinput.
+    heading.addEventListener("paste", event => {
+      insertHeading(event, event.clipboardData?.getData("text/plain"));
+    });
     heading.addEventListener("beforeinput", event => {
-      if (event.isComposing || !event.cancelable || event.defaultPrevented) return;
+      if (event.isComposing || heading.hasAttribute("data-step-composing")) return;
       if (["insertLineBreak","insertParagraph"].includes(event.inputType)) {
         event.preventDefault();
         return;
       }
-      if (!["insertText","insertFromPaste","insertReplacementText"].includes(event.inputType) ||
-          document.activeElement !== heading || !event.data) return;
-      const text = withoutBreaks(event.data);
-      if (text === event.data) return;
-      // A plain-text insert keeps the native undo stack. If the browser cannot
-      // perform that edit, let the input handler normalize the resulting value.
-      if (!text || document.execCommand?.("insertText",false,text)) event.preventDefault();
+      if (["insertText","insertFromPaste","insertReplacementText"].includes(event.inputType)) {
+        insertHeading(event, event.data ?? event.dataTransfer?.getData("text/plain"));
+      }
     });
     for (const [field, property] of [[heading, "title"], [instruction, "instruction"]]) {
       let firstEdit = true, composing = false, pendingView = false;

@@ -626,6 +626,31 @@ test("TSM 原稿の説明を修正すると、自動見出しだけが手順一�
     assert.equal(await heading.inputValue(),"予約日程の確認と更新");
     assert.equal(await outline.innerText(),"予約日程の確認と更新");
     assert.deepEqual(await heading.evaluate(el=>[el.selectionStart,el.selectionEnd]),[8,8]);
+    // Simulate a paste whose text is present only on the ClipboardEvent.
+    // Never read from or write to the machine's clipboard in this test.
+    const handled = await heading.evaluate(el => {
+      el.setSelectionRange(2,8);
+      const data = new DataTransfer();
+      data.setData("text/plain","内容を\r\n確認後に");
+      data.setData("text/html","<b>別の書式</b>");
+      const paste = new ClipboardEvent("paste",{bubbles:true,cancelable:true,clipboardData:data});
+      if (!el.dispatchEvent(paste)) return true;
+      const before = new InputEvent("beforeinput",{bubbles:true,cancelable:true,inputType:"insertFromPaste",data:null});
+      return !el.dispatchEvent(before);
+    });
+    assert.ok(handled,"handle multiline paste even if beforeinput.data is null");
+    assert.equal(await heading.inputValue(),"予約内容を確認後に更新");
+    assert.equal(await outline.innerText(),"予約内容を確認後に更新");
+    await heading.press("Control+z");
+    assert.equal(await heading.inputValue(),"予約日程の確認と更新");
+    assert.deepEqual(await heading.evaluate(el=>[el.selectionStart,el.selectionEnd]),[2,8]);
+    await heading.press("Control+z");
+    assert.equal(await heading.inputValue(),"予約更新","an earlier edit remains undoable");
+    await heading.press("Control+y");
+    await heading.press("Control+y");
+    assert.equal(await heading.inputValue(),"予約内容を確認後に更新");
+    assert.equal(await outline.innerText(),"予約内容を確認後に更新");
+    assert.deepEqual(await heading.evaluate(el=>[el.selectionStart,el.selectionEnd]),[9,9]);
     await button("編集").click();
     await button("取り消す").click();
     assert.equal(await heading.inputValue(),first);
