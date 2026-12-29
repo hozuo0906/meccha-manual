@@ -52,6 +52,10 @@ const waitForSidePanelTarget = async (worker, browserCdp, extensionId) => {
 
 async function openNativePanel(worker, browserCdp, extensionId, targetId) {
   await browserCdp.send("Extensions.triggerAction", { id: extensionId, targetId });
+  return connectNativePanel(worker, browserCdp, extensionId);
+}
+
+async function connectNativePanel(worker, browserCdp, extensionId) {
   const panelTarget = await waitForSidePanelTarget(worker, browserCdp, extensionId);
   const { sessionId } = await browserCdp.send("Target.attachToTarget", { targetId: panelTarget.targetId, flatten: false });
   let evaluationId = 0;
@@ -91,6 +95,47 @@ async function openNativePanel(worker, browserCdp, extensionId, targetId) {
   };
   return { evaluateNative, waitForNativeValue, clickNative, sendNativeCommand };
 }
+
+test("a missing local draft can open this tab's draft list and recover an existing manuscript", { timeout: 50_000 }, async () => {
+  let context;
+  try {
+    context = await chromium.launchPersistentContext("", {
+      channel: "chromium", headless: true, viewport: null,
+      args: ["--window-size=1280,850", `--disable-extensions-except=${extensionRoot}`, `--load-extension=${extensionRoot}`]
+    });
+    const worker = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker", { timeout: 15_000 });
+    const extensionId = new URL(worker.url()).hostname;
+    const url = `chrome-extension://${extensionId}/editor/editor.html#`;
+    const page = await context.newPage();
+    const browserCdp = await context.browser().newBrowserCDPSession();
+    await page.goto(url + "no-such-draft");
+    await page.locator("#openDrafts").waitFor({ timeout: 8000 });
+    const before = await page.evaluate(async () => {
+      const { draftStore } = await import("../storage/draft-store.js");
+      const draft = {
+        id: "recovered-draft", title: "受付の手順書", updatedAt: new Date().toISOString(), description: "",
+        steps: [{ id: "one", order: 1, instruction: "予約を確認します" }], screenshots: []
+      };
+      await draftStore.put(draft);
+      return draft;
+    });
+    assert.equal(await worker.evaluate(async () => (await chrome.runtime.getContexts({ contextTypes: ["SIDE_PANEL"] })).length), 0);
+    await page.getByRole("button", { name: "この端末の下書きを開く" }).click();
+    const panel = await connectNativePanel(worker, browserCdp, extensionId);
+    const row = '#drafts button[data-draft-id="recovered-draft"]';
+    assert.equal(await panel.waitForNativeValue(`!!document.querySelector('${row}')`, Boolean), true);
+    const next = context.waitForEvent("page");
+    await panel.clickNative(row);
+    const editor = await next;
+    await editor.locator("#title").waitFor();
+    assert.equal(editor.url(), url + "recovered-draft");
+    assert.equal(await editor.locator("#title").inputValue(), before.title);
+    assert.equal(await page.locator("#save").count(), 0);
+    assert.deepEqual(await editor.evaluate(async () => (await import("../storage/draft-store.js")).draftStore.list()), [before]);
+  } finally {
+    await context?.close();
+  }
+});
 
 test("real MV3 action opens sidepanel and records separate step images", { timeout: 60_000 }, async () => {
   const server = createServer((_request, response) => {

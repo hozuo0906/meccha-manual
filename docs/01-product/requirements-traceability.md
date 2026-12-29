@@ -2,6 +2,12 @@
 
 Status: Accepted
 
+## 2026-12-29 端末の下書きを開く（DEC-142）
+
+| 要件 | 操作と条件 | 検査 |
+|---|---|---|
+| FR-004、005、022、NFR-004、007、AC-082 | [端末の編集](../02-ux/phase2-manual-editor-ui.md)で読み込みが完了するまで入力を受け付けない。読取遅延・失敗・読取中の原稿切替・原稿なしからの復帰・複製後の位置を確認する | extension-editor-browser、extension-sidepanel-browser |
+
 ## 2026-12-29 拡張の Word・PowerPoint 作成中の案内（DEC-141）
 
 | 要件 | 操作と条件 | 検査 |

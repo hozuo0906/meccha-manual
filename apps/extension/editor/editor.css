@@ -534,9 +534,32 @@ dialog::backdrop { background:#172d3666 }
   #outputIssues details[open] .review-list { animation:review-arrival .15s ease-out }
 }
 #gateStatus { font-weight:650;color:var(--teal) }
-.editor-unavailable { height:auto;min-height:100dvh;max-width:600px;margin:auto;padding:clamp(28px,8vw,72px) 28px;justify-content:center;align-items:flex-start;gap:16px }
-.editor-unavailable h1 { font-size:clamp(24px,4vw,32px);line-height:1.4 }
-.editor-unavailable p { color:var(--muted);line-height:1.85 }
+.editor-opening,.editor-unavailable {
+  height:auto;min-height:100dvh;max-width:560px;margin:auto;
+  padding:clamp(24px,6vw,56px) clamp(18px,5vw,32px);justify-content:center
+}
+:is(.editor-opening,.editor-unavailable) section {
+  display:grid;grid-template-columns:minmax(0,1fr);justify-items:start;gap:12px;
+  border:1px solid var(--border);border-radius:18px;padding:clamp(20px,5vw,34px);
+  background:white;box-shadow:var(--shadow);overflow-wrap:anywhere
+}
+.opening-brand { display:flex;gap:12px;align-items:center;margin-bottom:6px }
+.opening-brand img { flex:none }
+.opening-brand p { font-size:14px;font-weight:700;color:var(--teal-dark) }
+:is(.editor-opening,.editor-unavailable) h1 { font-size:clamp(20px,4.8vw,26px);line-height:1.45;text-wrap:balance }
+#openDraftStatus { color:var(--muted);font-size:15px;line-height:1.8;text-wrap:pretty }
+.opening-actions { display:flex;flex-wrap:wrap;align-items:center;gap:10px;max-width:100%;margin-top:6px }
+.opening-actions:has(#retryOpen[hidden]) { display:none }
+.opening-actions button { max-width:100%;text-wrap:balance;overflow-wrap:anywhere }
+@media (prefers-reduced-motion:no-preference) and (forced-colors:none) {
+  .editor-opening .opening-brand::after {
+    content:"";flex:none;margin-inline-end:5px;width:14px;height:14px;border:2px solid var(--border);
+    border-top-color:var(--teal);border-right-color:var(--teal);border-radius:50%;
+    animation:open-draft .9s linear 5
+  }
+  .editor-opening:has(#retryOpen:not([hidden])) .opening-brand::after { display:none }
+  @keyframes open-draft { to { transform:rotate(1turn) } }
+}
 
 /* Read the actual composed images, with editable controls outside the page. */
 /* Wording review uses the existing local draft. Keep the current step on screen. */

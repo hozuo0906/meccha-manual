@@ -1807,6 +1807,8 @@ test("review advances only after a confirmed image is saved and never approves t
     await page.locator("#detail [data-confirm-image]").click();
     await page.waitForFunction(() => document.getElementById("reviewProgress").value === 4);
     await page.reload();
+    // The progress control is mounted only after the saved draft loads.
+    await page.locator("#reviewProgress").waitFor({ state: "attached" });
     await page.waitForFunction(() => document.getElementById("reviewProgress").value === 4);
   });
 });
@@ -3673,6 +3675,155 @@ test("image editor cancels stale decode generation", { timeout: 20_000 }, async 
   }
 });
 
+test("draft startup ignores a delayed read for a different URL and restores the current step after structural edits", { timeout: 45_000 }, async () => {
+  const server = serveExtension();
+  await new Promise(resolveServer => server.listen(0, "127.0.0.1", resolveServer));
+  const base = "http://127.0.0.1:" + server.address().port;
+  let context;
+  try {
+    context = await chromium.launchPersistentContext("", { headless: true, locale: "ja-JP", viewport: {width: 1366, height: 840} });
+    const page = await context.newPage();
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.goto(base + "/seed.html");
+    const other = await page.evaluate(async () => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      const a = { id: "draft-first", title: "旧原稿", description: "変更しない", steps: [], screenshots: [] };
+      await draftStore.put(a);
+      const steps = [1,2,3,4].map(order => ({ id: "row-" + order, order, instruction: "手順" + order, imageState: {status:"none"} }));
+      await draftStore.put({ id: "draft-next", title: "確認用の原稿", description: "", steps, screenshots: [] });
+      return a;
+    });
+    const source = await readFile(resolve(extensionRoot, "storage/draft-store.js"), "utf8");
+    await page.route(base + "/storage/draft-store.js", route => route.fulfill({
+      contentType: "text/javascript",
+      body: source + `
+        const read = draftStore.get;
+        draftStore.get = async id => {
+          const value = await read(id);
+          if (id === "draft-first" && location.hash === "#draft-first") await new Promise(r => { window.finishEarlier = r; });
+          return value;
+        };`
+    }));
+    await page.goto(base + "/editor/editor.html#draft-first");
+    await page.waitForFunction(() => Boolean(window.finishEarlier));
+    await page.evaluate(() => { location.hash = "draft-next"; window.finishEarlier(); });
+    await page.locator("#title").waitFor();
+    assert.equal(await page.locator("#title").inputValue(), "確認用の原稿");
+    const current = () => page.locator(".step-article").getAttribute("data-step-id");
+    async function restore(expected) {
+      await page.locator('#saveState[data-state="saved"]').waitFor();
+      assert.equal(await current(), expected);
+      await page.reload();
+      await page.locator(".step-article").waitFor();
+      assert.equal(await current(), expected);
+      assert.equal(await page.locator('#steps [aria-current="step"]').getAttribute("data-step-id"), expected);
+    }
+    await openStepMenu(page, "row-2");
+    await page.locator(".step-controls").getByRole("button", { name: "複製", exact: true }).click();
+    const copyId = await current();
+    assert.ok(copyId && copyId !== "row-2");
+    await restore(copyId);
+    await openStepMenu(page, copyId);
+    await page.locator(".step-controls").getByRole("button", { name: "削除", exact: true }).click();
+    await restore("row-3");
+    await selectStep(page, "row-2");
+    await page.locator("#addStep").click();
+    const addedId = await current();
+    assert.ok(addedId && addedId !== "row-2");
+    await page.locator("#undo").click();
+    assert.equal(await current(), "row-2");
+    await page.locator("#redo").click();
+    await restore(addedId);
+    assert.deepEqual(await page.evaluate(async () => (await import("/storage/draft-store.js")).draftStore.get("draft-first")), other);
+    await page.locator("#previewManual").click();
+    await page.locator("#manualPreview[open]").waitFor();
+    await page.evaluate(() => { location.hash = "draft-first"; });
+    await page.waitForFunction(() => location.hash === "#draft-next");
+    assert.equal(await current(), addedId);
+    assert.equal(await page.locator("#manualPreview[open]").isVisible(), true);
+    await page.keyboard.press("Escape");
+    await page.locator("#manualPreview").waitFor({ state: "hidden" });
+    await page.evaluate(() => { location.hash = "not-found"; });
+    await page.getByRole("heading", { name: "下書きが見つかりません" }).waitFor();
+    await page.evaluate(() => { location.hash = "draft-next"; });
+    await page.locator(".step-article").waitFor();
+    assert.equal(await current(), addedId);
+    assert.deepEqual(errors, []);
+  } finally {
+    await context?.close();
+    server.closeAllConnections?.();
+    await new Promise(resolveServer => server.close(resolveServer));
+  }
+});
+
+test("draft startup waits for real content, exposes a slow read retry and never saves a blank form", { timeout: 35_000 }, async () => {
+  const server = serveExtension();
+  await new Promise(resolveServer => server.listen(0, "127.0.0.1", resolveServer));
+  const base = "http://127.0.0.1:" + server.address().port;
+  const id = "slow-draft-editor";
+  let context;
+  try {
+    context = await chromium.launchPersistentContext("", { headless: true, locale: "ja-JP", viewport: { width: 320, height: 520 } });
+    const page = await context.newPage();
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.goto(base + "/seed.html");
+    await page.evaluate(async id => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      await draftStore.put({ id, title: "配布前の確認", description: "予約一覧に戻る", steps: [], screenshots: [] });
+    }, id);
+    const saved = () => page.evaluate(async id => (await import("/storage/draft-store.js")).draftStore.get(id), id);
+    const original = await saved();
+    const source = await readFile(resolve(extensionRoot, "storage/draft-store.js"), "utf8");
+    let behavior = "hold";
+    await page.route(base + "/storage/draft-store.js", route => {
+      const wait = `
+        const read = draftStore.get;
+        draftStore.get = async id => {
+          draftStore.get = read;
+          const value = await read(id);
+          await new Promise(resolve => { window.releaseRead = resolve; });
+          return value;
+        };`;
+      const fail = 'draftStore.get = async () => { throw new Error("storage unavailable"); };';
+      return route.fulfill({ contentType: "text/javascript", body: source + "\n" + (behavior === "hold" ? wait : behavior === "fail" ? fail : "") });
+    });
+    await page.clock.install();
+    await page.goto(base + "/editor/editor.html#" + id);
+    await page.waitForFunction(() => !!window.releaseRead);
+    assert.equal(await page.getByRole("heading", { name: "下書きを開いています" }).isVisible(), true);
+    assert.equal(await page.locator("#title, #saveState, #description, #save, #share").count(), 0);
+    assert.equal(await page.locator("#retryOpen").isVisible(), false);
+    assert.deepEqual(await saved(), original);
+    await page.clock.fastForward(6000);
+    await page.locator("#retryOpen").waitFor();
+    assert.equal(await page.locator("#retryOpen").evaluate(button => button.getBoundingClientRect().right <= innerWidth), true);
+    await page.evaluate(() => window.releaseRead());
+    await page.locator("#title").waitFor();
+    assert.equal(await page.locator("#title").inputValue(), original.title);
+    assert.equal(await page.locator("#description").inputValue(), original.description);
+    assert.equal(await page.locator("#retryOpen, #editorLoading").count(), 0);
+    assert.deepEqual(await saved(), original);
+
+    behavior = "fail";
+    await page.reload();
+    await page.getByRole("heading", { name: "下書きを読み込めませんでした" }).waitFor();
+    assert.equal(await page.locator("#title, #save, #saveState").count(), 0);
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "openDraftTitle");
+    behavior = "ready";
+    await page.getByRole("button", { name: "もう一度読み込む" }).click();
+    await page.locator("#title").waitFor();
+    assert.equal(await page.locator("#title").inputValue(), original.title);
+    assert.deepEqual(await saved(), original);
+    assert.deepEqual(errors, []);
+  } finally {
+    await context?.close();
+    server.closeAllConnections?.();
+    await new Promise(resolveServer => server.close(resolveServer));
+  }
+});
+
 test("output gate cancel preserves edits, save failure blocks handoff, and pending config stays local", { timeout: 20_000 }, async () => {
   const server = serveExtension({ onboardingConfig: 'export const STAGING_ONBOARDING_ORIGIN = "https://meccha-manual-staging.meccha-iiyatsu.com"; export function getOnboardingOrigin() { return null; }' });
   await new Promise((resolveServer) => server.listen(0, "127.0.0.1", resolveServer));
@@ -3699,6 +3850,7 @@ test("output gate cancel preserves edits, save failure blocks handoff, and pendi
     await page.locator("#cancelOutput").click();
     assert.equal(await page.locator("#title").inputValue(), "取消後も残るタイトル");
     await page.reload();
+    await page.locator("#title").waitFor();
     assert.equal(await page.locator("#title").inputValue(), "取消後も残るタイトル");
 
     await page.evaluate(async () => {
