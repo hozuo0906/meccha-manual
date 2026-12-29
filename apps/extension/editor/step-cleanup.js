@@ -278,6 +278,10 @@ function copySelection(saved, displayMode, selected, title, textOnly, instructio
 export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, inspectImage, describeWriting, confirmDiscard, isBusy, save, showSource }) {
   const byId = (id) => document.getElementById(id);
   const trigger = byId("copyDraft");
+  const split = byId("officeSplit");
+  let fromExport = false;
+  const rest = byId("copyRest");
+  const copied = new Set();
   const quick = byId("quickCopy");
   const compact = byId("quickCopyCompact");
   const wording = byId("applyWording");
@@ -385,15 +389,41 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
     byId("copyCount").textContent = suggested
       ? draft.steps.length + "件中" + count + "件を残す"
       : count + " / " + draft.steps.length + "手順";
+    if (fromExport) {
+      const middle = Math.ceil(draft.steps.length / 2);
+      const first = count === middle && draft.steps.slice(0, middle).every(step => selected.has(step.id));
+      const last = count === draft.steps.length - middle && draft.steps.slice(middle).every(step => selected.has(step.id));
+      byId("copyFirst").setAttribute("aria-pressed", String(first));
+      byId("copyLast").setAttribute("aria-pressed", String(last));
+      if (count === draft.steps.length) byId("copyCount").textContent = "手順を減らしてください";
+      if (name.value === name.defaultValue && !composing.has(name)) {
+        const original = Array.from(byId("title").value.trim() || "無題の手順書").slice(0, 60).join("");
+        const remaining = copied.size && count === draft.steps.length - copied.size && [...selected].every(id => !copied.has(id));
+        const next = first ? "前半・" + original : last ? "後半・" + original : remaining ? "残り・" + original : original + "のコピー";
+        if (name.value !== next) { name.value = name.defaultValue = next; name.scrollLeft = 0; }
+      }
+    }
     if (dialog.open) updateContinuation();
-    submit.disabled = saving || !count || (missing.length > 0 && !textOnly.checked) || !name.value.trim() || Array.from(name.value.trim()).length > 64;
+    submit.disabled = saving || !count || (fromExport && count === draft.steps.length) || (missing.length > 0 && !textOnly.checked) || !name.value.trim() || Array.from(name.value.trim()).length > 64;
   }
   function select(which) {
-    for (const box of list.querySelectorAll("input[type=checkbox]")) box.checked = which === "all" || (which === "main" && box.dataset.main === "true");
+    const middle = Math.ceil(draft.steps.length / 2);
+    list.querySelectorAll("input[type=checkbox]").forEach((box, index) => {
+      box.checked = which === "all" || (which === "remaining" && !copied.has(box.value)) || (which === "main" && box.dataset.main === "true") ||
+        (which === "first" && index < middle) || (which === "last" && index >= middle);
+    });
     update();
+    if (fromExport) {
+      const row = list.querySelector("input:checked")?.closest("li") || list.firstElementChild;
+      if (!row) return;
+      const top = row.getBoundingClientRect().top - list.getBoundingClientRect().top;
+      list.scrollTop += top - list.clientTop;
+    }
   }
-  function open(summary) {
+  function open(summary, useSplit = false) {
     if (saving || dialog.open || !draft.steps.length) return;
+    fromExport = useSplit;
+    copied.clear();
     sourceId = undefined;
     suggested = summary;
     expanded = false;
@@ -401,8 +431,13 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
     rows.clear();
     composing.clear();
     dialog.dataset.summary = String(summary);
+    dialog.dataset.split = String(fromExport);
+    byId("copyAll").hidden = byId("copyMain").hidden = fromExport;
+    byId("copyFirst").hidden = byId("copyLast").hidden = !fromExport;
     byId("copyTitle").textContent = summary ? "手順をまとめる" : "手順を選んで複製";
-    if (summary) {
+    if (fromExport) {
+      byId("copyHint").textContent = "一部の手順を選んでください。元の原稿は残り、共有設定は引き継ぎません。";
+    } else if (summary) {
       const scrolls = draft.steps.filter((step) => step.kind === "scroll" && omitted.has(step.id)).length;
       const screens = omitted.size - scrolls;
       const skipped = [screens && "途中の画面" + screens + "件", scrolls && "スクロール" + scrolls + "件"].filter(Boolean);
@@ -431,7 +466,7 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
       const box = document.createElement("input");
       box.type = "checkbox";
       box.value = step.id;
-      box.checked = !omitted.has(step.id);
+      box.checked = !fromExport && !omitted.has(step.id);
       box.dataset.main = String(!["scroll", "navigation"].includes(step.kind) || index === draft.steps.length - 1);
       const caption = document.createElement("span");
       caption.textContent = step.order + ". " + (step.instruction?.trim().split(/\r?\n/)[0] || "説明なし");
@@ -513,9 +548,15 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
     dialog.showModal();
     for (const area of scrollAreas) area.scrollTop = 0;
     updateContinuation();
-    name.select();
+    if (fromExport) {
+      byId("copyTitle").tabIndex = -1;
+      byId("copyTitle").focus({ preventScroll: true });
+    } else name.select();
   }
   trigger.addEventListener("click", () => open(false));
+  split.addEventListener("click", () => {
+    if (!isBusy() && !trigger.disabled && !split.hidden) open(false, true);
+  });
   quick.addEventListener("click", () => open(true));
   compact.addEventListener("click", () => open(true));
   wording.addEventListener("change", update);
@@ -535,6 +576,23 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
   byId("copyAll").addEventListener("click", () => select("all"));
   byId("copyNone").addEventListener("click", () => select("none"));
   byId("copyMain").addEventListener("click", () => select("main"));
+  byId("copyFirst").addEventListener("click", () => select("first"));
+  byId("copyLast").addEventListener("click", () => select("last"));
+  rest.addEventListener("click", () => {
+    if (!fromExport || !dialog.open || done.hidden || rest.hidden || saving) return;
+    // Start a new selection in the same dialog. Saving the next part requires a separate submit.
+    done.hidden = rest.hidden = true;
+    link.removeAttribute("href");
+    form.hidden = false;
+    name.value = name.defaultValue = "";
+    textOnly.checked = false;
+    fields.scrollTop = 0;
+    dialog.scrollTop = 0;
+    dialog.setAttribute("aria-labelledby", "copyTitle");
+    dialog.setAttribute("aria-describedby", "copyHint");
+    select("remaining");
+    byId("copyTitle").focus({ preventScroll: true });
+  });
   list.addEventListener("change", (event) => { if (event.target.type === "checkbox") update(); });
   list.addEventListener("keydown", (event) => {
     if (event.target.type === "text" && event.key === "Enter" && !event.isComposing) event.preventDefault();
@@ -576,8 +634,8 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
       return;
     }
     // A resize may have moved the shortcut into or out of the steps drawer.
-    const restore = suggested && [quick, compact].find((button) => !button.disabled && button.getClientRects().length);
-    (restore || document.querySelector(".description-details summary"))?.focus();
+    const restore = fromExport ? split : suggested && [quick, compact].find((button) => !button.disabled && button.getClientRects().length);
+    (restore && !restore.disabled && restore.getClientRects().length ? restore : document.querySelector(".description-details summary"))?.focus();
   });
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -588,6 +646,7 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
       return;
     }
     const ids = choices();
+    if (fromExport && (!ids.size || ids.size >= draft.steps.length)) { update(); return; }
     const missing = missingSteps(ids);
     if (missing.length && (!textOnly.checked || missingKey !== JSON.stringify(missing.map((step) => step.id)))) {
       update();
@@ -601,6 +660,13 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
     try {
       const copy = copySelection(snapshot(), draft.displayMode, ids, name.value.trim(), new Set(missing.map((step) => step.id)), instructionsFor(ids));
       await save(copy);
+      rest.hidden = true;
+      if (fromExport) {
+        for (const id of ids) copied.add(id);
+        const left = draft.steps.length - copied.size;
+        rest.hidden = left <= 0;
+        rest.textContent = "残り" + left + "手順を選ぶ";
+      }
       byId("copyDoneTitle").textContent = suggested ? "この端末に下書きを作りました" : "この端末に複製しました";
       byId("copySummary").textContent = copy.title + "（" + copy.steps.length + "手順）";
       const next = byId("copyNext");
@@ -611,7 +677,7 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
       const suggestions = [
         subject && "「操作文を整える」で" + subject + "を補う（任意）。狭い画面では「操作文」か手順右上の「…」から開けます",
         pending.size && "画像" + pending.size + "枚を確認し、必要な箇所を隠す",
-        "プレビューで手順を読み返す"
+        fromExport ? "複製を開き、内容を確認してから書き出す" : "プレビューで手順を読み返す"
       ];
       for (const text of suggestions.filter(Boolean)) {
         const line = document.createElement("li");
@@ -643,6 +709,7 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
   return {
     hasUnsavedText,
     refresh() {
+      split.disabled = isBusy() || trigger.disabled;
       const skip = proposedSteps(draft.steps, screenshotFor, imageStatus);
       const count = skip.size;
       // Linked steps share one image review. Exclude missing and ready images.
