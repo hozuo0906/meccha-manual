@@ -54,13 +54,22 @@ async function harness({ screenshotFails = false, draftPutFails = false, initial
   const documentIdentity = { href: "https://synthetic.invalid/target", timeOrigin: 1, readyState: "complete", visibilityState: "visible" };
   const injections = [];
   let context;
+  let storageDeadline;
   const createContext = () => ({
-    crypto, Date: CaptureDate, Promise, setTimeout: (callback, ms) => { if (virtualTime) clock += ms; return setTimeout(callback, virtualTime ? 0 : ms); }, clearTimeout, VIEWPORTS, CLOUD_CLAIM_MAX_ASSETS: 100, mergeCaptureEvents, nextRecoveryJournal, normalizeCaptureEvent,
-    applyResponsiveViewport: async () => { viewportApplied = true; },
-    draftStore: { get: async (id) => (draft?.id === id ? draft : undefined), put: async (value) => { if (draftPutFailure) throw new Error("draft unavailable"); draft = value; } },
+    crypto, AbortController, Date: CaptureDate, Promise, originalWindowSnapshot: () => ({}),
+    setTimeout: (callback, ms) => {
+      if (ms === 4000) { storageDeadline = callback; return callback; }
+      if (virtualTime) clock += ms;
+      return setTimeout(callback, virtualTime ? 0 : ms);
+    },
+    clearTimeout: (timer) => { if (storageDeadline === timer) storageDeadline = null; else clearTimeout(timer); },
+    VIEWPORTS, CLOUD_CLAIM_MAX_ASSETS: 100, mergeCaptureEvents, nextRecoveryJournal, normalizeCaptureEvent,
+    applyResponsiveViewport: async () => { viewportApplied = true; return { actual: { innerWidth: 390, innerHeight: 844 } }; },
+    draftStore: { probe: async () => {}, get: async (id) => (draft?.id === id ? draft : undefined), put: async (value) => { if (draftPutFailure) throw new Error("draft unavailable"); draft = value; } },
     recoverWindowSession: async () => { restoreCalls++; return { restored: restoreSuccess }; },
     importedCaptureLiveStore: {
       available: true,
+      probe: async () => {},
       put: async (entry) => { if (livePutFails) throw new Error("storage unavailable"); liveEntries = [...liveEntries.filter((current) => current.eventId !== entry.eventId || current.sessionId !== entry.sessionId), entry]; if (failSessionAfterLivePut) sessionStorageFailure = true; },
       list: async (sessionId) => { if (liveStoreReadFailure) throw new Error("capture live read unavailable"); return liveEntries.filter((entry) => entry.sessionId === sessionId); },
       count: async (sessionId) => { if (liveStoreCountFailure) throw new Error("capture live count unavailable"); return liveEntries.filter((entry) => entry.sessionId === sessionId && ["ready", "protected"].includes(entry.status) && entry.dataUrl).length; },
@@ -99,6 +108,9 @@ async function harness({ screenshotFails = false, draftPutFails = false, initial
   await restart();
   return { start: () => context.start(1, "pc"), recorderReleaseCalls: () => recorderReleaseCalls, finish: (coverSessionId) => context.finish(coverSessionId), pause: () => context.pause(), resume: () => context.resume(1), cancel: () => context.cancel(), session: () => session, draft: () => draft, restoreCalls: () => restoreCalls, recorderStopCalls: () => recorderStopCalls,
     journal: () => journal,
+    probes: (draft, images) => { context.draftStore.probe = draft; context.importedCaptureLiveStore.probe = images; },
+    deadline: () => storageDeadline,
+    startQueued: (mode = "pc") => new Promise((resolve) => onMessage({ type: "capture:start", tabId: 1, mode }, {}, resolve)),
     timing: () => lastCaptureAt,
     seedTiming: (value) => { lastCaptureAt = value; },
     prepare: () => new Promise((resolve) => onMessage({ type: "capture:prepare-click", token: crypto.randomUUID() },
@@ -125,8 +137,67 @@ async function harness({ screenshotFails = false, draftPutFails = false, initial
     event: async (event) => new Promise((resolve) => onMessage({ type: "capture:event", event }, { tab: { id: 1 } }, async (response) => { await context.settle(); resolve(response); })),
     close: async (isWindowClosing = true) => { session.mode = "tabletPortrait"; onRemoved(1, { isWindowClosing }); await context.settle(); },
     setTargetActive: (value) => { targetActive = value; }, seedCaptureTargetWindow: () => context.seedCaptureTargetWindow(),
+    activate: (tabId, windowId) => onActivated({ tabId, windowId }),
+    loading: () => onUpdated(1, { status: "loading" }),
     activateOtherTab: async () => { targetActive = false; onActivated?.({ tabId: 2, windowId: 2 }); await context.settle(); } };
 }
+
+test("a stalled recording store times out before resize, and late resolution cannot start a second recording", async () => {
+  const original = { id: "existing", localRevision: "initial" };
+  const capture = await harness({ initialDraft: original, windowExists: true, localFails: false });
+  capture.dropSession();
+  const calls = [];
+  let release;
+  let signal;
+  capture.probes(async (id) => { calls.push(id); }, (id, token) => {
+    calls.push(id);
+    signal = token;
+    return new Promise(resolve => { release = resolve; });
+  });
+  const pending = capture.startQueued("smartphonePortrait");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0], calls[1]);
+  assert.equal(signal.aborted, false);
+  capture.deadline()();
+  assert.deepEqual({ ...await pending }, { ok: false, error: "CAPTURE_STORAGE_UNAVAILABLE" });
+  assert.equal(signal.aborted, true);
+  assert.equal(capture.deadline(), null);
+  assert.equal(capture.session(), null);
+  assert.equal(capture.journal(), undefined);
+  assert.equal(capture.viewportApplied(), false);
+  assert.deepEqual(capture.injections, []);
+  capture.probes(async () => {}, async () => {});
+  const retry = await capture.startQueued();
+  assert.equal(retry.ok, true);
+  assert.notEqual(retry.value.sessionId, calls[0]);
+  release();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(capture.session().id, retry.value.sessionId);
+  assert.equal(capture.session().phase, "recording");
+  assert.equal(capture.viewportApplied(), false);
+  assert.deepEqual(capture.injections.filter(file => file === "content/recorder.js"), ["content/recorder.js"]);
+  assert.deepEqual(capture.draft(), original);
+});
+
+test("a target change during the write check requires a fresh start, even after a round trip", async () => {
+  for (const change of [
+    view => view.setTargetActive(false),
+    view => { view.activate(2, 2); view.activate(1, 2); },
+    view => view.moveTarget(3),
+    view => view.loading()
+  ]) {
+    const capture = await harness({ windowExists: true });
+    capture.dropSession();
+    capture.probes(async () => change(capture), async () => {});
+    assert.deepEqual({ ...await capture.startQueued() }, { ok: false, error: "CAPTURE_TARGET_CHANGED" });
+    assert.equal(capture.session(), null);
+    assert.deepEqual(capture.injections, []);
+    capture.setTargetActive(true);
+    capture.probes(async () => capture.activate(99, 9), async () => {});
+    assert.equal((await capture.startQueued()).ok, true, "another window does not invalidate the retry");
+  }
+});
 
 test("an old discard confirmation cannot stop or clear a different capture", async () => {
   const capture = await harness({ localFails: false });

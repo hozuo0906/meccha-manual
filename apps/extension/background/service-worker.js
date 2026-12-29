@@ -27,6 +27,7 @@ const PREPARED_CLICK_TTL_MS = 8_000;
 let preparedClick = null;
 let preparedExpiry;
 let recorderDocument = null;
+let pendingStartTarget = null;
 
 function dropPreparedClick() {
   clearTimeout(preparedExpiry);
@@ -320,14 +321,46 @@ async function recoverInterruptedStartingSession() {
   }
 }
 
+// Only the two local probes can time out. Racing the entire start could
+// inject a recorder after the user had already seen a failure.
+async function checkRecordingStorage(id) {
+  const controller = new AbortController();
+  let timer;
+  try {
+    await Promise.race([
+      Promise.all([draftStore.probe(id, controller.signal), captureLiveStore.probe(id, controller.signal)]),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("STORAGE_TIMEOUT")), 4000); })
+    ]);
+  } catch {
+    throw new Error("CAPTURE_STORAGE_UNAVAILABLE");
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
+  }
+}
+
 async function startCapture(tabId, mode) {
   if (await getSession()) throw new Error("既に操作を記録しています");
   const viewport = VIEWPORTS[mode];
   if (!viewport) throw new TypeError("表示モードが不正です");
-  const tab = await chrome.tabs.get(tabId);
-  const window = await chrome.windows.get(tab.windowId);
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab?.active) throw new Error("TARGET_TAB_UNAVAILABLE");
+  const id = crypto.randomUUID();
+  let window;
+  // A round trip to another tab must also invalidate this particular start.
+  // New starts are serialized with all other session actions.
+  pendingStartTarget = { tabId, windowId: tab.windowId, changed: false };
+  try {
+    await checkRecordingStorage(id);
+    window = await chrome.windows.get(tab.windowId).catch(() => null);
+    if (!window) throw new Error("TARGET_TAB_UNAVAILABLE");
+    await visibleCaptureTab(pendingStartTarget);
+    if (pendingStartTarget.changed) throw new Error("TARGET_TAB_NOT_VISIBLE");
+  } finally {
+    pendingStartTarget = null;
+  }
   const session = {
-    id: crypto.randomUUID(),
+    id,
     tabId,
     windowId: tab.windowId,
     mode,
@@ -1462,6 +1495,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
     throw new TypeError("不正なメッセージです");
   })().then((value) => sendResponse({ ok: true, value }), (error) => {
+    if (message?.type === "capture:start" && error?.message === "CAPTURE_STORAGE_UNAVAILABLE") {
+      return sendResponse({ ok: false, error: "CAPTURE_STORAGE_UNAVAILABLE" });
+    }
+    if (message?.type === "capture:start" && ["TARGET_TAB_NOT_VISIBLE", "TARGET_TAB_UNAVAILABLE"].includes(error?.message)) {
+      return sendResponse({ ok: false, error: "CAPTURE_TARGET_CHANGED" });
+    }
     if (message?.type === "capture:start" && error?.message === "RESPONSIVE_VIEWPORT_UNAVAILABLE") {
       return sendResponse({ ok: false, error: "RESPONSIVE_VIEWPORT_UNAVAILABLE" });
     }
@@ -1477,6 +1516,9 @@ chrome.runtime.onMessageExternal?.addListener((message, sender, sendResponse) =>
 });
 
 chrome.tabs.onActivated?.addListener((activeInfo) => {
+  if (pendingStartTarget && pendingStartTarget.windowId === activeInfo.windowId && pendingStartTarget.tabId !== activeInfo.tabId) {
+    pendingStartTarget.changed = true;
+  }
   if (preparedClick?.windowId === activeInfo.windowId && preparedClick.tabId !== activeInfo.tabId) dropPreparedClick();
   // A same-window tab switch changes the scene. Activations in another window
   // do not affect captureVisibleTab for the persisted target window.
@@ -1494,7 +1536,12 @@ chrome.tabs.onActivated?.addListener((activeInfo) => {
   }
 });
 
+chrome.tabs.onDetached?.addListener(tabId => {
+  if (pendingStartTarget?.tabId === tabId) pendingStartTarget.changed = true;
+});
+
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  if (pendingStartTarget?.tabId === tabId && (changeInfo.status === "loading" || changeInfo.url)) pendingStartTarget.changed = true;
   if (captureTargetWindows.size && !captureTargetWindows.has(tabId)) return;
   if (changeInfo.status !== "complete" && !captureTargetWindows.has(tabId) && !captureEventGenerations.has(tabId)) return;
   if (preparedClick?.tabId === tabId && (changeInfo.status === "loading" || changeInfo.url)) dropPreparedClick();
