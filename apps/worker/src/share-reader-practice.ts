@@ -10,7 +10,12 @@ export const SHARE_PRACTICE_JS = `
     const launch = button('操作を練習', 'reader-practice');
     launch.disabled = true; launch.setAttribute('aria-haspopup', 'dialog'); navigation.prepend(launch);
     launch.setAttribute('aria-label', launch.textContent);
-    launch.setAttribute('aria-description', '手順1から、画像の中で押す位置を練習します。');
+    const progressHint = document.createElement('span');
+    progressHint.id = 'reader-practice-position'; progressHint.hidden = true;
+    const firstHint = '手順1から、画像の中で押す位置を練習します。';
+    progressHint.textContent = firstHint;
+    launch.setAttribute('aria-describedby', progressHint.id);
+    navigation.append(progressHint);
 
     const element = (tag, name, text) => {
       const node = document.createElement(tag); node.className = name;
@@ -38,7 +43,7 @@ export const SHARE_PRACTICE_JS = `
     const views = element('div', 'practice-views');
     const viewSwitch = button('', 'practice-view-switch');
     const crop = document.createElement('canvas'); crop.setAttribute('aria-hidden', 'true');
-    detail.append(crop, 'この箇所を押す');
+    detail.append(crop, '練習でここを押す');
     copy.append(caption, note, prompt, detail);
     const picture = element('div', 'practice-picture');
     const sheet = document.createElement('canvas'); sheet.setAttribute('role', 'img');
@@ -60,10 +65,11 @@ export const SHARE_PRACTICE_JS = `
     message.id = 'practice-message'; pending.id = 'practice-pending';
     heading.setAttribute('aria-describedby', 'practice-message practice-pending');
     const read = button('最初から読む', 'practice-read');
+    const review = button('最後の手順を見直す', 'practice-review');
     const choices = element('div', 'practice-options');
     const resume = button('残りの枠を練習', 'practice-resume'), replay = button('もう一度練習', 'practice-replay');
     const badge = element('span', 'practice-success', '✓'); badge.setAttribute('aria-hidden', 'true');
-    choices.append(resume, read, replay);
+    choices.append(resume, review, read, replay);
     result.append(badge, heading, message, pending, choices);
     dialog.append(header, body, result, footer);
 
@@ -146,7 +152,7 @@ export const SHARE_PRACTICE_JS = `
         const context = crop.getContext('2d');
         if (!context) return false;
         context.drawImage(image, view?.x ?? bounds.x, y, w, h, 0, 0, crop.width, crop.height);
-        const action = view ? view.name + 'の拡大図で進む' : 'この箇所を押す';
+        const action = view ? view.name + 'の拡大図で進む' : '練習でここを押す';
         detail.lastChild.textContent = action;
         detail.setAttribute('aria-label', action + '、' + label);
         if (view) {
@@ -190,6 +196,7 @@ export const SHARE_PRACTICE_JS = `
       pendingTitle.textContent = pending.hidden ? '' : '次は手順' + (nextStep + 1) + 'から';
       pendingText.textContent = pending.hidden ? '' : items[nextStep].querySelector('h3 span:last-child').textContent;
       read.hidden = !complete;
+      review.hidden = !complete || steps.length < 2;
       resume.hidden = complete; badge.hidden = !complete;
       dialog.toggleAttribute('data-complete', complete);
       result.scrollTop = 0;
@@ -268,7 +275,7 @@ export const SHARE_PRACTICE_JS = `
       const bounds = readerDetailBounds(width, height, target, { practice: true });
       const wide = !!bounds?.views;
       const describedBy = caption.id + (wide ? ' ' + prompt.id : '');
-      prompt.textContent = wide ? '枠の位置を押す' : '二重枠を押す';
+      prompt.textContent = wide ? '練習で枠の位置を押す' : '二重枠を押す';
       if (!wide) prompt.append(element('span', 'practice-next-hint', 'と進みます'));
       if (suffix) prompt.append(element('span', 'practice-order', suffix));
       if (wide) {
@@ -280,7 +287,10 @@ export const SHARE_PRACTICE_JS = `
         if (wide) {
           views.replaceChildren(detail, viewSwitch);
           body.insertBefore(views, picture);
-        } else prompt.prepend(element('span', 'practice-caption-detail', '拡大図か'));
+        } else {
+          prompt.prepend(element('span', 'practice-caption-detail', '拡大図か'));
+          prompt.prepend(element('span', 'practice-for-training', '練習用の'));
+        }
         detail.setAttribute('aria-describedby', describedBy);
         detail.hidden = false;
       }
@@ -387,9 +397,9 @@ export const SHARE_PRACTICE_JS = `
       launch.setAttribute('aria-label', launch.textContent);
       if (paused) launch.dataset.paused = result.hidden ? '手順' + (index + 1) : '練習結果';
       else delete launch.dataset.paused;
-      launch.setAttribute('aria-description', paused
+      progressHint.textContent = paused
         ? launch.dataset.paused + 'に戻ります。残り' + (total - pressed.size) + 'か所です。'
-        : '手順1から、画像の中で押す位置を練習します。');
+        : firstHint;
       launch.title = paused ? (result.hidden ? '手順' + (index + 1) + 'から再開' : '結果に戻る') +
         '（' + pressed.size + ' / ' + total + ' か所）' : '手順1から操作を練習';
       if (reading && paused) go(index);
@@ -403,11 +413,13 @@ export const SHARE_PRACTICE_JS = `
       afterClose();
     }
     close.addEventListener('click', returnToReader);
-    read.addEventListener('click', () => {
+    function reviewStep(to) {
       if (!active() || result.hidden || pressed.size !== total) return;
       returnToReader();
-      if (launch.isConnected && canUse()) go(0, true);
-    });
+      if (launch.isConnected && canUse()) go(to, true);
+    }
+    read.addEventListener('click', () => reviewStep(0));
+    review.addEventListener('click', () => reviewStep(steps.length - 1));
     dialog.addEventListener('cancel', event => { event.preventDefault(); returnToReader(); });
     dialog.addEventListener('close', afterClose);
     return () => {
@@ -516,8 +528,11 @@ export const SHARE_PRACTICE_CSS = `
 .practice-footer button {min-width:44px;min-height:46px}
 .practice-notice {font-size:14px;color:var(--muted);flex:1}
 .practice-result {grid-row:2;overflow:auto;display:flex;align-items:center;justify-content:safe center;flex-direction:column;gap:16px;padding:24px;text-align:center}
-.practice-resume,.practice-read {background:var(--teal);color:white;border-color:var(--teal)}
-.practice-options {display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+.shared-practice .practice-options :is(.practice-resume,.practice-review),.practice-review[hidden] + .practice-read {
+  background:var(--teal);color:white;border-color:var(--teal)
+}
+.practice-options {display:flex;gap:10px;justify-content:center;flex-wrap:wrap;flex:none;max-width:100%}
+.shared-practice .practice-options button {min-height:44px}
 .practice-result :is(h3,.practice-message) {text-wrap:balance}
 .practice-pending {
   flex:none;width:min(100%,440px);text-align:left;padding:12px 16px;border-radius:10px;
@@ -537,7 +552,8 @@ export const SHARE_PRACTICE_CSS = `
   .practice-pending {padding:6px 10px}
   .shared-practice .practice-pending p {margin:0;font-size:13px}
 }
-.reader-navigation .reader-practice {order:-2;min-width:44px;background:#eff9f6;color:var(--teal)}
+.reader-navigation .reader-practice {order:-2;min-width:44px;background:#086963;color:white;border-color:#086963}
+.reader-navigation .reader-practice:disabled {background:#eef2f2;color:#455557;border-color:#889b9b}
 .reader-navigation .reader-practice[data-paused] {
   background:var(--teal);color:white;padding-block:2px;line-height:1.35;font-variant-numeric:tabular-nums
 }
@@ -597,6 +613,7 @@ export const SHARE_PRACTICE_CSS = `
   .practice-body {padding:14px 16px;gap:12px}
   .practice-copy {gap:6px}
   .practice-caption-detail {display:inline}
+  .practice-for-training {display:none}
   .practice-note {font-size:15px;line-height:1.6}
   .practice-picture {flex-basis:142px;min-height:130px}
   .practice-detail,.practice-views {display:grid}

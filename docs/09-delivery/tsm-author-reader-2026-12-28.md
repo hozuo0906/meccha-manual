@@ -4,6 +4,13 @@ Status: Accepted
 
 2026-12-28。比較元は PR #305 を含む `6586b47`。対象は [DEC-126](decision-log.md) に記載した拡張 0.2.3 と共有の表示。TSM は架空の練習店で、実際の予約や個人情報は使わない。
 
+## 改訂を依頼し、差し替えた版で練習する（DEC-132）
+
+1. 作成者はリンクを発行した後、手順7の注意書きを直し、同じ題名で保存する。短い画面で説明末尾へ移動しても、下部で現在の番号と総数を確認できる。説明や見出しの一部を選択して保存し、同じ文字が選択されたままか確かめる。
+2. 共有設定で発行時と保存後の日時を照合する。同じ題名でも、発行後の保存に気付ける。原稿の題名に次の版を入れて保存しても、受講者はすでに発行した版を読む。修正版の原稿を保存し、必要に応じて管理者に旧版の控え番号で停止を依頼する。
+3. 管理者は保存先・発行時の題名・控え番号を確認して停止する。停止の確認ができてから、作成者に改訂版の発行を依頼する。作成者は原稿を開き直して共有設定を確認し、前の版と異なるパスコードを設定する。新しいリンクとパスコードを別々に伝える。前のリンクやパスコードで改訂版を開けないことも確かめる。
+4. 受講者は改訂後の題名を確認して練習する。8手順の9か所を押したら「最後の手順を見直す」で手順8に戻る。拡大図で更新通知を見てから「次の箇所 2/2」で予約名の横の「確定」を確かめる。短い画面では切り替えた拡大図が見え、同じボタンで前の図に戻れる。実務では両方とも表示を目で確かめる。どちらかが見つからなければ再更新を避け、下の手順8の案内に従って照合する。
+
 ## 初めて作る人と、引き継ぐ人が確認すること（DEC-131）
 
 1. 研修の準備がまだなら「操作を記録するには」を開く。社内の管理者から拡張機能を入手する前でも「サンプルで試す」を使える。導入済みなら手順2に移動し、架空の業務画面だけを記録する。
@@ -81,7 +88,7 @@ Status: Accepted
 
 ## 参考にした公開実装
 
-- [Fluent UIの時間設定](https://github.com/microsoft/fluentui/blob/2a7b620d972da33efc97f8f19030cb7d6e41910b/packages/tokens/src/global/durations.ts)と[減速の曲線](https://github.com/microsoft/fluentui/blob/2a7b620d972da33efc97f8f19030cb7d6e41910b/packages/tokens/src/global/curves.ts)（[MIT](https://github.com/microsoft/fluentui/blob/2a7b620d972da33efc97f8f19030cb7d6e41910b/LICENSE)）を参考に、Webで手順の切替は150ms、共有設定や保存の表示は200msにした。本文の濃さは変えず、位置だけ3〜6px動かす。幅320pxの共有設定では動き始めにも「閉じる」の枠が見えるようにする。動きを減らす設定ではその場で表示する。
+- [Fluent UIの時間設定](https://github.com/microsoft/fluentui/blob/2a7b620d972da33efc97f8f19030cb7d6e41910b/packages/tokens/src/global/durations.ts)と[減速の曲線](https://github.com/microsoft/fluentui/blob/2a7b620d972da33efc97f8f19030cb7d6e41910b/packages/tokens/src/global/curves.ts)（[MIT](https://github.com/microsoft/fluentui/blob/2a7b620d972da33efc97f8f19030cb7d6e41910b/LICENSE)）を参考に、Webで手順の切替は150ms、共有設定の表示は200ms、保存を確認できたときのチェック印は180msにした。本文の濃さは変えず、位置だけ3〜6px動かす。幅320pxの共有設定では動き始めにも「閉じる」の枠が見えるようにする。動きを減らす設定ではその場で表示する。
 - [PhotoSwipe の画像位置計算](https://github.com/dimsemenov/PhotoSwipe/blob/v5.4.4/src/js/slide/slide.js) と [タップ操作](https://github.com/dimsemenov/PhotoSwipe/blob/v5.4.4/src/js/gestures/tap-handler.js)（[MIT](https://github.com/dimsemenov/PhotoSwipe/blob/v5.4.4/LICENSE)）を参考に、加工済みの画像内で押した位置を比率で扱った。枠の移動、拡大、練習の判定は分けている。
 - [p-limit の並行実行制御](https://github.com/sindresorhus/p-limit/blob/v6.2.0/index.js)（[MIT](https://github.com/sindresorhus/p-limit/blob/v6.2.0/license)）を参考に、読み込みが終わるたびに次の処理を開始する。閲覧許可と表示の世代を照合し、選択先・再試行・先頭側を考慮して次の画像を決める。
 - [axe-core 4.10.3](https://github.com/dequelabs/axe-core/tree/v4.10.3) は隔離した手元の検査で使用。自動判定で保留になる背景色、画面外にある操作、読み上げ用の参照先は別に調べる。キーボード・強制配色・動きの軽減はブラウザー上でも操作する。
