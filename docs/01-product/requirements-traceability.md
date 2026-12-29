@@ -2,6 +2,12 @@
 
 Status: Accepted
 
+## 2026-12-29 共有設定と控え番号の受け渡し（DEC-137）
+
+| 要件 | 操作と条件 | 検査 |
+|---|---|---|
+| FR-005、012、NFR-001、004、007、AC-077 | [原稿の共有](../02-ux/phase2-manual-editor-ui.md)で控えとリンクを区別する。番号への移動、回転、期限切れ、遅いクリップボード応答で表示と選択先を保つ | cloud-manual-sharing-ui、cloud-manual-sharing-failure-browser |
+
 ## 2026-12-29 編集位置と説明の見直し（DEC-136）
 
 | 要件 | 操作と条件 | 検査 |
