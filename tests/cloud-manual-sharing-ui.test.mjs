@@ -72,7 +72,7 @@ test("cloud manual sharing requires confirmation, keeps token in memory, and sto
       await page.setViewportSize({ width, height });
       assert.match(await audience.innerText(), /メンバーも閲覧可.*配布版は変わりません/u);
       assert.equal(await page.locator(".manual-step-paging:visible, .cloud-step-order:visible").count(), 0);
-      assert.ok(await page.locator(".cloud-step textarea").evaluate(input => {
+      assert.ok(await page.locator(".manual-instruction textarea").evaluate(input => {
         const box = input.getBoundingClientRect();
         const tools = document.querySelector(".manual-mobile-actions").getBoundingClientRect();
         return box.top + 44 <= tools.top && document.documentElement.scrollWidth <= innerWidth;

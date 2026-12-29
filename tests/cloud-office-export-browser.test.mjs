@@ -234,7 +234,7 @@ test("cloud Office actions download both formats and refuse a failed image", { t
       assert.ok((await logoNotice.boundingBox()).y < (await button.boundingBox()).y);
     }
     await page.locator("[data-step-add]").click();
-    await page.locator(".manual-step-center textarea").fill("画像がない手順も本文を出力します。");
+    await page.locator(".manual-instruction textarea").fill("画像がない手順も本文を出力します。");
     const wordDownload = await Promise.all([page.waitForEvent("download"), word.click()]);
     const wordBytes = await readFile(await wordDownload[0].path());
     assert.equal(wordBytes.subarray(0, 2).toString(), "PK");

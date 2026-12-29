@@ -93,7 +93,7 @@ test("unauthenticated sample edits only in memory, resets fixture and sends zero
         }
         await page.setViewportSize({ width: 320, height: 320 });
         await editHere(1);
-        assert.ok(await page.locator(".cloud-step textarea").evaluate(field => {
+        assert.ok(await page.locator(".manual-instruction textarea").evaluate(field => {
           const box = field.getBoundingClientRect();
           const view = field.closest(".manual-step-center").getBoundingClientRect();
           return box.top - 5 >= view.top && box.bottom + 5 <= view.bottom;
@@ -104,7 +104,7 @@ test("unauthenticated sample edits only in memory, resets fixture and sends zero
           return button === document.activeElement && button.contains(document.elementFromPoint(box.left + 10, box.bottom - 5));
         }));
         await page.keyboard.press("Shift+Tab");
-        assert.ok(await page.locator(".cloud-step textarea").evaluate(field => {
+        assert.ok(await page.locator(".manual-instruction textarea").evaluate(field => {
           const box = field.getBoundingClientRect(), view = field.closest(".manual-step-center").getBoundingClientRect();
           return field === document.activeElement && box.top - 5 >= view.top && box.bottom + 5 <= view.bottom;
         }), "returning to a partially visible field reveals the entire focus ring");
@@ -329,7 +329,7 @@ test("unauthenticated sample edits only in memory, resets fixture and sends zero
       await badge.waitFor();
       assert.equal(new URL(page.url()).pathname, "/manuals/sample");
       if (width === 390) {
-        const field = page.locator(".cloud-step textarea");
+        const field = page.locator(".manual-instruction textarea");
         await page.setViewportSize({ width: 320, height: 568 });
         await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
         await editHere(1);
@@ -345,7 +345,7 @@ test("unauthenticated sample edits only in memory, resets fixture and sends zero
         await field.fill(Array.from({length:10}, (_, n) => "照合する項目 " + (n + 1)).join("\n"));
         await field.press("Control+End");
         await page.waitForFunction(() => {
-          const el = document.querySelector(".cloud-step textarea");
+          const el = document.querySelector(".manual-instruction textarea");
           const box = el.getBoundingClientRect(), pane = el.closest(".manual-step-center").getBoundingClientRect();
           return el.scrollHeight <= el.clientHeight + 1 && box.top >= pane.top + 5 && box.bottom <= pane.bottom - 5;
         });
@@ -361,7 +361,7 @@ test("unauthenticated sample edits only in memory, resets fixture and sends zero
         });
         await page.setViewportSize({ width, height: 440 });
         await page.waitForFunction(() => {
-          const target = document.querySelector(".cloud-step textarea");
+          const target = document.querySelector(".manual-instruction textarea");
           const box = target.getBoundingClientRect();
           const pane = target.closest(".manual-step-center").getBoundingClientRect();
           return box.top - 5 >= pane.top && box.bottom + 5 <= pane.bottom &&
@@ -404,7 +404,7 @@ test("unauthenticated sample edits only in memory, resets fixture and sends zero
         });
         await field.press("Control+Home");
         await field.press("Control+End");
-        await page.waitForFunction(() => document.querySelector(".cloud-step textarea").scrollTop > 0);
+        await page.waitForFunction(() => document.querySelector(".manual-instruction textarea").scrollTop > 0);
         await page.setViewportSize({ width:320, height:312 });
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         assert.ok(await field.evaluate(el => el.scrollTop + el.clientHeight >= el.scrollHeight - 1),

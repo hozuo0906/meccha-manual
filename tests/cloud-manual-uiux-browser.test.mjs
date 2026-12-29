@@ -58,7 +58,23 @@ test("20-step cloud editing preserves step 17 through reorder, undo, save and ke
       await page.screenshot({path:`.artifacts/uiux-20261001/screens/cloud-${width}-step17.png`,fullPage:true});
       await page.getByRole("button",{name:"画像を拡大して確認",exact:true}).click();
       await page.locator(".cloud-image-inspection img").waitFor();
+      const dialog = page.locator(".cloud-image-inspection[open]");
+      const onControl = label => dialog.getByRole("button",{name:label,exact:true}).evaluate(el=>el===document.activeElement);
+      assert.ok(await onControl("閉じる"));
+      await page.keyboard.press("Tab");
+      assert.ok(await onControl("全体表示"),"Tab wraps within the fit view");
+      await page.keyboard.press("Shift+Tab");
+      assert.ok(await onControl("閉じる"));
       await page.getByRole("button",{name:"原寸表示",exact:true}).click();
+      await page.keyboard.press("Tab");
+      assert.ok(await onControl("閉じる"));
+      await page.keyboard.press("Tab");
+      const stageFocused = () => dialog.locator(".cloud-inspection-stage").evaluate(el=>el===document.activeElement);
+      assert.ok(await stageFocused(),"the original image remains keyboard scrollable");
+      await page.keyboard.press("Tab");
+      assert.ok(await onControl("全体表示"));
+      await page.keyboard.press("Shift+Tab");
+      assert.ok(await stageFocused());
       assert.equal(await page.locator(".cloud-inspection-stage").getAttribute("data-fit"),"false");
       await page.waitForFunction(()=>document.querySelector(".cloud-image-inspection img")?.naturalWidth===1200);
       assert.ok(await page.locator(".cloud-image-inspection img").evaluate(image=>Math.abs(image.getBoundingClientRect().width-image.naturalWidth)<1),"narrow views retain actual readable image pixels");
@@ -213,11 +229,17 @@ test("cloud library, step navigation, edit history, delayed save and complete pr
     assert.deepEqual(await selection(), [true, 4, 7, "backward"], "確認直前の選択範囲と向きを残す");
     assert.deepEqual(await position(), placed, "画像を再取得する間も本文の位置を保つ");
     const heading = page.getByLabel("手順 2のタイトル", {exact:true});
-    await heading.fill("　日付を選ぶ  ");
+    await heading.focus();
     await heading.evaluate(el => {
+      // Move to a different selection and scroll before the next frame.
+      // An earlier request to reveal the caret must not undo that action.
+      el.value = "　日付を選ぶ  ";
+      el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: el.value }));
       el.setSelectionRange(1, 3, "backward");
       el.closest(".manual-step-center").scrollTop = 180;
     });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.deepEqual(await position(), placed, "入力直後に別の範囲を選びスクロールした位置を保つ");
     const again = page.waitForRequest(origin + "/image-2.svg?revision=3");
     await heading.press("Control+s");
     await again;
@@ -289,7 +311,7 @@ test("TSM 原稿の読者表示は編集中の手順を保ち、画像の注釈�
   const steps = ["更新する","最後の確認","再更新しない"].map((title,index) => ({
     id:"s"+index, position:index+1, type:"action", title,
     instruction:index === 1 ? title + "を行います。" : title,
-    annotations:index ? [area(.3),area(.7)] : [area(.1)],
+    annotations:index ? [area(.3),area(.7)] : [area(.1),area(.7),{...area(.44),y:.54,height:.13},{...area(.04),y:.77,width:.91}],
     assetId:index === 2 ? null : "demo", assetUrl:index === 2 ? null : assetUrl
   }));
   const image = '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="340">' +
@@ -339,7 +361,7 @@ test("TSM 原稿の読者表示は編集中の手順を保ち、画像の注釈�
     await page.locator(".cloud-step-image:visible").waitFor();
     const launch = page.locator(".manual-step-center .draft-open");
     const modal = page.getByRole("dialog",{name:"原稿の読者表示"});
-    const field = page.locator(".cloud-step textarea");
+    const field = page.locator(".manual-instruction textarea");
     const photo = modal.locator(".draft-reader-media > img");
     const button = name => modal.getByRole("button",{name,exact:true});
     const values = () => field.evaluate(e => [e.value,e.selectionStart,e.selectionEnd,e.selectionDirection,e.scrollTop]);
@@ -380,6 +402,51 @@ test("TSM 原稿の読者表示は編集中の手順を保ち、画像の注釈�
       assert.ok(pixels[2][3] === 255 && pixels[2].every((v,k)=>Math.abs([17,24,39,255][k]-v)<=1), "redaction persists");
     };
     await checkPixels(0);
+    const zoom = modal.locator("dialog.draft-inspection[open]");
+    const detail = zoom.locator(".cloud-inspection-stage > canvas");
+    const target = i => modal.locator('[data-spot-index="' + i + '"]');
+    await target(0).click();
+    await zoom.getByRole("combobox",{name:"拡大する注目箇所"}).selectOption("2");
+    await zoom.locator('[data-detail="3"]').waitFor();
+    const mask = await detail.evaluate(async canvas => {
+      const blob = await new Promise(resolve => canvas.toBlob(resolve));
+      const decoder = new ImageDecoder({type:blob.type,data:await blob.arrayBuffer()});
+      const {image} = await decoder.decode({frameIndex:0});
+      try {
+        const rgba = new Uint8Array(4);
+        // The source rectangle at (370,214) is inside this crop, whose origin is (293,133).
+        await image.copyTo(rgba,{format:"RGBA",rect:{x:77,y:81,width:1,height:1}});
+        return [...rgba];
+      } finally { image.close(); decoder.close(); }
+    });
+    assert.ok(mask.every((n,i)=>Math.abs([17,24,39,255][i]-n)<=1) && mask[3]===255, "the magnified region uses the redacted pixels");
+    assert.deepEqual(reads,["image"],"detail and location never fetch another image");
+    await page.keyboard.press("Escape");
+    await target(2).waitFor();
+    assert.ok(await target(2).evaluate(node=>node===document.activeElement));
+    const stage = zoom.locator(".cloud-inspection-stage");
+    const jump = modal.locator(".draft-line button");
+    const mode = name => zoom.getByRole("button",{name,exact:true});
+    await page.setViewportSize({width:320,height:568});
+    await button("次の箇所 4/4").click();
+    const wideLabel = modal.getByText("注目箇所 4 / 4",{exact:true});
+    await wideLabel.waitFor();
+    await jump.click();
+    await zoom.waitFor();
+    assert.equal(await mode("全体表示").getAttribute("aria-pressed"),"true","do not change a broad marker into the first narrow one");
+    assert.equal(await stage.getAttribute("aria-label"),"画像全体");
+    await mode("閉じる").press("Shift+Tab");
+    assert.ok(await zoom.locator("select").evaluate(el=>el===document.activeElement),"Tab order includes the mark list");
+    await page.keyboard.press("Tab");
+    assert.ok(await mode("閉じる").evaluate(el=>el===document.activeElement));
+    await mode("閉じる").click();
+    await page.waitForFunction(()=>document.activeElement?.matches(".draft-line button"));
+    await wideLabel.waitFor();
+    await page.setViewportSize({width:1366,height:800});
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    assert.ok(await jump.evaluate(node => document.activeElement === node && node.getClientRects().length > 0));
+    await button("注目箇所1へ").click();
+    await target(0).waitFor();
     delay = {ready:Promise.withResolvers(),release:Promise.withResolvers(),done:Promise.withResolvers()};
     await page.keyboard.press("ArrowRight");
     await delay.ready.promise;
@@ -416,6 +483,39 @@ test("TSM 原稿の読者表示は編集中の手順を保ち、画像の注釈�
     await button("次の箇所 2/2").click();
     await button("注目箇所1へ").waitFor();
     await modal.getByRole("img",{name:"注目箇所 2 / 2の拡大図"}).waitFor();
+    await jump.click();
+    await zoom.locator('[data-detail="2"]').waitFor();
+    assert.equal(await detail.evaluate(node=>getComputedStyle(node).animationName), "none");
+    assert.equal(await stage.getAttribute("aria-label"),"注目箇所 2 / 2 の拡大表示");
+    await mode("注目 1").click();
+    await zoom.locator('[data-detail="1"]').waitFor();
+    await mode("原寸表示").click();
+    assert.equal(await detail.count(),0);
+    assert.equal(await zoom.locator(".cloud-inspection-stage").getAttribute("data-fit"),"false");
+    assert.match(await stage.getAttribute("aria-label"),/原寸.*矢印キー/);
+    await mode("注目 2").click();
+    await page.setViewportSize({width:1366,height:800});
+    await zoom.locator(".draft-overview canvas").waitFor();
+    assert.equal(await mode("注目 2").getAttribute("aria-pressed"),"true");
+    await mode("注目 2").press("Tab");
+    assert.ok(await mode("閉じる").evaluate(el=>el===document.activeElement),"the last mark wraps to the reader's close button");
+    await mode("閉じる").click();
+    await page.waitForFunction(()=>document.activeElement?.dataset.spotIndex==="1");
+    await page.setViewportSize({width:320,height:568});
+    await modal.locator(".draft-spots:not([data-pair])").waitFor();
+    await target(1).click();
+    await zoom.evaluate(dialog => {
+      const next = document.querySelector(".draft-line button");
+      dialog.close();
+      next.click();
+    });
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    assert.equal(await mode("注目 2").getAttribute("aria-pressed"),"true","a previous close does not clear a reopened image");
+    await mode("全体表示").click();
+    await zoom.locator(".cloud-inspection-stage img").waitFor();
+    assert.equal(await stage.getAttribute("aria-label"),"画像全体");
+    await page.keyboard.press("Escape");
+    await zoom.waitFor({state:"hidden"});
     await button("画像を拡大して確認").click();
     await page.keyboard.press("ArrowLeft");
     await page.keyboard.press("Escape");
@@ -527,6 +627,62 @@ test("TSM 原稿の説明を修正すると、自動見出しだけが手順一�
     assert.match(await instruction.inputValue(), /^予約を更新します。/u);
     await button("やり直す").click();
     assert.equal(await heading.inputValue(), first);
+    const priorViewport = page.viewportSize();
+    await page.setViewportSize({width:320,height:568});
+    await heading.focus();
+    const titleFits = await heading.evaluate(field => {
+      const lineHeight = parseFloat(getComputedStyle(field).lineHeight);
+      return field.clientHeight > 1.8 * lineHeight && field.scrollWidth <= field.clientWidth + 1 &&
+        field.scrollHeight <= field.clientHeight + 1 && !/[\r\n]/.test(field.value);
+    });
+    assert.ok(titleFits,"the full single-line title wraps in a narrow editor");
+    const beforeEnter = await heading.inputValue();
+    await heading.press("Enter");
+    assert.equal(await heading.inputValue(),beforeEnter);
+    assert.ok(await heading.evaluate(el => el === document.activeElement));
+    await heading.fill("予約更新");
+    await heading.evaluate(el=>el.setSelectionRange(2,2));
+    await page.keyboard.insertText("日程\nの確認と");
+    assert.equal(await heading.inputValue(),"予約日程の確認と更新");
+    assert.equal(await heading.evaluate(el=>el.selectionStart),"予約日程の確認と".length);
+    assert.equal(await outline.innerText(),"予約日程の確認と更新");
+    await heading.press("Control+z");
+    assert.equal(await heading.inputValue(),"予約更新","the browser can undo a multiline insertion");
+    assert.equal(await outline.innerText(),"予約更新");
+    assert.deepEqual(await heading.evaluate(el=>[el.selectionStart,el.selectionEnd]),[2,2]);
+    await heading.press("Control+y");
+    assert.equal(await heading.inputValue(),"予約日程の確認と更新");
+    assert.equal(await outline.innerText(),"予約日程の確認と更新");
+    assert.deepEqual(await heading.evaluate(el=>[el.selectionStart,el.selectionEnd]),[8,8]);
+    // Simulate a paste whose text is present only on the ClipboardEvent.
+    // Never read from or write to the machine's clipboard in this test.
+    const handled = await heading.evaluate(el => {
+      el.setSelectionRange(2,8);
+      const data = new DataTransfer();
+      data.setData("text/plain","内容を\r\n確認後に");
+      data.setData("text/html","<b>別の書式</b>");
+      const paste = new ClipboardEvent("paste",{bubbles:true,cancelable:true,clipboardData:data});
+      if (!el.dispatchEvent(paste)) return true;
+      const before = new InputEvent("beforeinput",{bubbles:true,cancelable:true,inputType:"insertFromPaste",data:null});
+      return !el.dispatchEvent(before);
+    });
+    assert.ok(handled,"handle multiline paste even if beforeinput.data is null");
+    assert.equal(await heading.inputValue(),"予約内容を確認後に更新");
+    assert.equal(await outline.innerText(),"予約内容を確認後に更新");
+    await heading.press("Control+z");
+    assert.equal(await heading.inputValue(),"予約日程の確認と更新");
+    assert.deepEqual(await heading.evaluate(el=>[el.selectionStart,el.selectionEnd]),[2,8]);
+    await heading.press("Control+z");
+    assert.equal(await heading.inputValue(),"予約更新","an earlier edit remains undoable");
+    await heading.press("Control+y");
+    await heading.press("Control+y");
+    assert.equal(await heading.inputValue(),"予約内容を確認後に更新");
+    assert.equal(await outline.innerText(),"予約内容を確認後に更新");
+    assert.deepEqual(await heading.evaluate(el=>[el.selectionStart,el.selectionEnd]),[9,9]);
+    await button("編集").click();
+    await button("取り消す").click();
+    assert.equal(await heading.inputValue(),first);
+    await page.setViewportSize(priorViewport);
     await heading.fill("原稿ごとの注意");
     await instruction.fill("確認後に一回だけ押します。\n担当者を確認します。");
     assert.equal(await outline.innerText(), "原稿ごとの注意");
@@ -556,6 +712,20 @@ test("TSM 原稿の説明を修正すると、自動見出しだけが手順一�
       text, selectionStart:text.length, selectionEnd:text.length
     });
     try {
+      await lastTitle.focus();
+      await lastTitle.press("Control+End");
+      await compose("がめん");
+      assert.equal(await outline.innerText(),"最後の確認","変換中の見出しを目次に出さない");
+      await compose("");
+      assert.equal(await lastTitle.inputValue(),"最後の確認");
+      await compose("がめん");
+      await inputSession.send("Input.insertText",{text:"画面"});
+      assert.equal(await outline.innerText(),"最後の確認画面");
+      assert.equal(await lastText.inputValue(),"","独自の見出しの確定で説明は変えない");
+      await lastTitle.press("Backspace");
+      await lastTitle.press("Backspace");
+      assert.equal(await outline.innerText(),"最後の確認");
+      await lastText.focus();
       await compose("さいごのかくにん");
       await compose("最後の確認");
       await inputSession.send("Input.insertText", {text:"最後の確認"});
@@ -572,7 +742,7 @@ test("TSM 原稿の説明を修正すると、自動見出しだけが手順一�
       await page.setViewportSize({ width: 390, height: 420 });
       await page.waitForFunction(() => {
         const el = document.activeElement;
-        if (!el.matches(".cloud-step textarea")) return false;
+        if (!el.matches(".manual-instruction textarea")) return false;
         const box = el.getBoundingClientRect(), pane = el.closest(".manual-step-center").getBoundingClientRect();
         return box.top >= pane.top + 5 && box.bottom <= pane.bottom - 5;
       });
@@ -707,7 +877,7 @@ test("TSM 原稿の説明を修正すると、自動見出しだけが手順一�
     await original.fill("見直し中。" + remaining);
     await original.press("Control+End");
     await page.waitForFunction(() => {
-      const field = document.querySelector(".cloud-step textarea");
+      const field = document.querySelector(".manual-instruction textarea");
       return field.scrollHeight > field.clientHeight && field.scrollTop > 0 &&
         field.scrollTop + field.clientHeight >= field.scrollHeight - 1 && field.selectionStart === field.value.length;
     });
@@ -759,7 +929,7 @@ test("TSM 原稿の説明を修正すると、自動見出しだけが手順一�
         const buttons = [...row.querySelectorAll("button")];
         return {
           width:bar.width, height:bar.height, below:pane.bottom - bar.bottom,
-          above:row.closest(".cloud-step").querySelector("textarea").getBoundingClientRect().top - pane.top,
+          above:row.closest(".cloud-step").querySelector(".manual-instruction textarea").getBoundingClientRect().top - pane.top,
           buttons:buttons.map(button => {
             const { left, top, width, height } = button.getBoundingClientRect();
             return { width, height, top, visible:button.contains(document.elementFromPoint(left + width / 2, top + height - 3)) };
@@ -1181,7 +1351,7 @@ test("manual library order, local step search and narrow panels retain unsaved w
       await field.press("Tab");
       assert.ok(await field.isHidden(), "説明から次の操作に移ったら本文を覆わない");
       await page.keyboard.press("Tab");
-      assert.ok(await page.locator(".manual-heading-editor input").evaluate(el => {
+      assert.ok(await page.locator(".manual-heading-editor textarea").evaluate(el => {
         const r = el.getBoundingClientRect();
         return document.activeElement === el && el === document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
       }), "手順の見出しがキーボード操作中に隠れない");
@@ -1242,7 +1412,7 @@ test("manual library order, local step search and narrow panels retain unsaved w
           assert.ok(await caption.evaluate(el => {
             const root = el.closest(".manual-step-center");
             const view = root.getBoundingClientRect(), rect = el.getBoundingClientRect();
-            const heading = root.querySelector(".manual-heading-editor input").value;
+            const heading = root.querySelector(".manual-heading-editor textarea").value;
             return rect.height >= 36 && rect.top >= view.top && rect.bottom <= view.bottom &&
               rect.left >= 0 && rect.right <= innerWidth && el.querySelector("span").textContent === "手順 17" &&
               !!heading && el.querySelector("bdi").textContent === heading &&
@@ -1447,7 +1617,7 @@ test("saving for PDF is explicit, returns to the confirmed manual and never star
         assert.equal(writes.length, count + 1, "a conflict cannot trigger a second write through the PDF action");
         assert.equal(writes.at(-1).expectedUpdatedAt, version, "keep the original concurrency check");
         assert.equal(await status.getAttribute("data-state"), "dirty");
-        assert.equal(await page.locator(".cloud-step textarea").inputValue(), "変更した内容 390");
+        assert.equal(await page.locator(".manual-instruction textarea").inputValue(), "変更した内容 390");
         assert.equal(await save.isEnabled(), true);
         assert.equal(await page.locator(".manual-print-preview").count(), 0);
         failure = 0;
@@ -1524,7 +1694,7 @@ test("saving for PDF is explicit, returns to the confirmed manual and never star
     assert.equal(writes.length, attempts, "PDF does not retry an unconfirmed save");
     assert.equal(await status.getAttribute("data-state"), "dirty");
     assert.equal(await page.locator(".manual-print-confirmed").isVisible(), false);
-    assert.equal(await page.locator(".cloud-step textarea").inputValue(), "保存した版が確認できない場合も残す");
+    assert.equal(await page.locator(".manual-instruction textarea").inputValue(), "保存した版が確認できない場合も残す");
     assert.equal(await page.locator(".manual-print-preview").count(), 0);
     wrongVersion = false;
     failure = 403;
