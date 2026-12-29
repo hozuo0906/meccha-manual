@@ -407,6 +407,8 @@ test("TSM 原稿の説明を修正すると、自動見出しだけが手順一�
     assert.equal(await outline.innerText(), "最後の確認", "保存済みの独自見出しは上書きしない");
     await button("変更を保存").click();
     await page.locator('.cloud-save-state[data-state="saved"]').waitFor();
+    assert.ok(await button("変更を保存").evaluate(el => el === document.activeElement && !el.disabled && !el.hasAttribute("aria-disabled")),
+      "ボタンで保存して再表示されたら、同じ操作からキーで続きを選べる");
     assert.equal(writes.length, 1);
     assert.equal(writes[0].steps[6].title, first);
     assert.equal(writes[0].steps[6].instruction, corrected);
@@ -449,6 +451,10 @@ test("TSM 原稿の説明を修正すると、自動見出しだけが手順一�
         hold = { stage, reached:Promise.withResolvers(), release:Promise.withResolvers() };
         await button("変更を保存").click();
         await hold.reached.promise;
+        const saving = button("変更を保存");
+        assert.ok(await saving.evaluate(el => el === document.activeElement && el.getAttribute("aria-disabled") === "true"),
+          "書き込み中と確認中はフォーカスを残して再送を防ぐ");
+        await page.keyboard.press("Enter");
         await field.focus();
         await field.evaluate(el => el.setSelectionRange(0, 0));
         await convert("へんかん");
@@ -469,8 +475,11 @@ test("TSM 原稿の説明を修正すると、自動見出しだけが手順一�
         }
         hold = null;
       }
-      await button("変更を保存").click();
+      await button("変更を保存").press("Enter");
       await page.locator('.cloud-save-state[data-state="saved"]').waitFor();
+      assert.ok(await button("変更を保存").evaluate(el => el === document.activeElement));
+      await page.keyboard.press("Tab");
+      assert.ok(await button("共有").evaluate(el => el === document.activeElement));
       assert.equal(writes.at(-1).steps[6].title, "変換" + first + "追記");
       assert.equal(writes.at(-1).steps[6].instruction, "変換" + corrected + "追記");
       // New steps receive an id while this form is still mounted.
@@ -511,11 +520,16 @@ test("TSM 原稿の説明を修正すると、自動見出しだけが手順一�
       await composition.detach();
     }
     const original = page.getByLabel("手順 10の説明", {exact:true});
-    const remaining = "翌日の仮予約が確定になったことを確認します。".repeat(15);
+    // Keep enough text to scroll even when the compact layout fits the original 15 lines.
+    const remaining = "翌日の仮予約が確定になったことを確認します。".repeat(32);
     await page.setViewportSize({width:390,height:680});
     await original.fill("見直し中。" + remaining);
     await original.press("Control+End");
-    await page.waitForFunction(() => document.querySelector(".cloud-step textarea").scrollTop > 0);
+    await page.waitForFunction(() => {
+      const field = document.querySelector(".cloud-step textarea");
+      return field.scrollHeight > field.clientHeight && field.scrollTop > 0 &&
+        field.scrollTop + field.clientHeight >= field.scrollHeight - 1 && field.selectionStart === field.value.length;
+    });
     await original.evaluate(el => new Promise(resolve => {
       el.addEventListener("scroll", resolve, {once:true});
       el.scrollTop = 0;
@@ -978,6 +992,10 @@ test("manual library order, local step search and narrow panels retain unsaved w
       const note = page.locator(".manual-description");
       await note.locator("summary").click();
       const field = note.locator("textarea");
+      const closeNote = note.getByRole("button", { name:"手順書全体の説明を閉じる" });
+      assert.equal(await note.getByLabel("手順書全体の説明", {exact:true}).count(), 1);
+      assert.ok(await closeNote.isVisible());
+      assert.ok(await note.locator("label").evaluate(el => el.control === el.closest("details").querySelector("textarea")));
       await field.fill("現場での注意書き");
       await field.press("Tab");
       assert.ok(await field.isHidden(), "説明から次の操作に移ったら本文を覆わない");
@@ -989,11 +1007,108 @@ test("manual library order, local step search and narrow panels retain unsaved w
       await note.locator("summary").click();
       assert.equal(await field.inputValue(), "現場での注意書き");
       await field.press("Escape");
+      assert.ok(await note.locator("summary").evaluate(el => el === document.activeElement));
+      await note.locator("summary").press("Enter");
+      await field.focus();
+      await field.evaluate(el => {
+        el.setSelectionRange(2, 5, "backward");
+        el.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape",isComposing:true,bubbles:true}));
+      });
+      assert.ok(await field.isVisible(), "日本語入力の変換取消で全体の説明を閉じない");
+      if (width === 320) {
+        for (const [w, h] of [[568,320],[320,240],[320,568]]) {
+          await page.setViewportSize({width:w, height:h});
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          assert.ok(await note.evaluate(el => {
+            const control = el.querySelector("textarea"), close = el.querySelector("button");
+            const areas = [control,close,el.querySelector("label")];
+            return document.activeElement === control && control.selectionStart === 2 && control.selectionEnd === 5 &&
+              control.selectionDirection === "backward" && close.offsetWidth >= 44 && close.offsetHeight >= 44 &&
+              areas.every(node => {
+                const rect = node.getBoundingClientRect();
+                return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight &&
+                  node.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+              });
+          }), "全体の説明で向きを変えても選択、見出し、入力欄、閉じるボタンが見える " + w + "×" + h);
+        }
+      }
+      await closeNote.click();
+      assert.ok(await field.isHidden());
+      assert.ok(await note.locator("summary").evaluate(el => el === document.activeElement));
+      assert.equal(await instruction.inputValue(), "修正後の備品名を確認");
+      assert.equal(await field.inputValue(), "現場での注意書き");
+      if (width === 320) {
+        const orderJump = button("並べ替え");
+        for (const [w,h] of [[568,320],[320,480],[320,240]]) {
+          await page.setViewportSize({width:w,height:h});
+          await instruction.focus();
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          assert.ok(await orderJump.isVisible(), "低い画面では下部から並べ替えへ移動できる");
+          assert.ok(await page.locator(".manual-mobile-actions button:visible").evaluateAll(nodes => nodes.length === 5 &&
+            nodes.every(node => {
+              const r = node.getBoundingClientRect();
+              return r.width >= 44 && r.height >= 44 && r.left >= 0 && r.right <= innerWidth &&
+                r.top >= 0 && r.bottom <= innerHeight && node.clientWidth >= node.scrollWidth - 1 &&
+                node.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+            })));
+          if (w === 568) await instruction.evaluate(el => el.setSelectionRange(2, 5, "backward"));
+          await orderJump.click();
+          assert.ok(await button("上へ").evaluate(node => {
+            const box = node.getBoundingClientRect();
+            return node === document.activeElement && node.contains(document.elementFromPoint(box.x + 5, box.bottom - 4));
+          }));
+          const caption = page.locator(".manual-order-caption");
+          assert.ok(await caption.evaluate(el => {
+            const root = el.closest(".manual-step-center");
+            const view = root.getBoundingClientRect(), rect = el.getBoundingClientRect();
+            const heading = root.querySelector(".manual-heading-editor input").value;
+            return rect.height >= 36 && rect.top >= view.top && rect.bottom <= view.bottom &&
+              rect.left >= 0 && rect.right <= innerWidth && el.querySelector("span").textContent === "手順 17" &&
+              !!heading && el.querySelector("bdi").textContent === heading &&
+              document.activeElement.getAttribute("aria-describedby") === el.id;
+          }), "画面の高さにかかわらず並べ替えの対象が分かる");
+          if (w === 568) {
+            const before = await button("上へ").boundingBox();
+            const heading = await caption.locator("bdi").textContent();
+            for (const [label, number] of [["上へ", 16], ["下へ", 17]]) {
+              await button(label).click();
+              assert.equal(await active(), "step-17");
+              assert.equal(await caption.locator("span").textContent(), "手順 " + number);
+              assert.equal(await caption.locator("bdi").textContent(), heading);
+              assert.equal(await button("手順").locator(".mobile-step-count").innerText(), number + " / 20");
+              const after = await button("上へ").boundingBox();
+              assert.ok(Math.abs(after.y - before.y) <= 1 && Math.abs(after.x - before.x) <= 1,
+                "同じ手順を続けて移動してもボタンの位置を保つ");
+              assert.deepEqual(await page.getByLabel("手順 " + number + "の説明", { exact:true }).evaluate(el => [el.selectionStart, el.selectionEnd, el.selectionDirection]),
+                [2, 5, "backward"], "同じ説明に戻ったときに編集を続けられる");
+            }
+            await button("上へ").focus();
+          }
+          await page.keyboard.press("Shift+Tab");
+          assert.ok(await caption.isHidden());
+          assert.ok(await instruction.evaluate(el => el === document.activeElement));
+          assert.equal(await instruction.inputValue(), "修正後の備品名を確認");
+          assert.equal(await active(), "step-17", "案内で移動しても手順は入れ替えない");
+          if (w === 568) assert.deepEqual(await instruction.evaluate(el => [el.selectionStart, el.selectionEnd, el.selectionDirection]),
+            [2, 5, "backward"]);
+          await page.keyboard.press("Tab");
+          assert.ok(await button("上へ").evaluate(el => el === document.activeElement));
+          assert.ok(await caption.isVisible(), "Tabで直接移動した場合も対象を表示する");
+          await page.keyboard.press("Shift+Tab");
+        }
+        await orderJump.focus();
+        await page.setViewportSize({width,height:568});
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        assert.equal(await orderJump.isVisible(), false);
+        assert.ok(await button("上へ").evaluate(el => el === document.activeElement));
+      }
       const output = button("出力");
-      assert.ok(await page.locator(".manual-mobile-actions button:visible").evaluateAll(nodes => nodes.length === 4 && nodes.every(node => {
+      const expectedTools = width === 683 ? 5 : 4;
+      assert.equal(await button("並べ替え").isVisible(), expectedTools === 5);
+      assert.ok(await page.locator(".manual-mobile-actions button:visible").evaluateAll((nodes, total) => nodes.length === total && nodes.every(node => {
         const box = node.getBoundingClientRect();
         return box.width >= 44 && box.height >= 44 && box.right <= innerWidth && node.scrollWidth <= node.clientWidth + 1;
-      })));
+      }), expectedTools));
       await output.click();
       for (const name of ["PDF・印刷プレビュー","Wordで書き出す","PowerPointで書き出す"]) assert.equal(await button(name).isVisible(), true);
       assert.equal(await button("黒塗り").isVisible(), false);
