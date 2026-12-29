@@ -2,6 +2,12 @@
 
 Status: Accepted
 
+## 2026-12-29 手順の見出しを編集する（DEC-144）
+
+| 要件 | 操作と条件 | 検査 |
+|---|---|---|
+| FR-004、005、NFR-004、007、AC-084 | [原稿の編集](../02-ux/phase2-manual-editor-ui.md)で見出しをソフトラップする。見出しと本文の識別、IME、編集履歴、印刷、保存、サンプルでの復帰を照合する | cloud-manual-uiux-browser、cloud-manual-sharing-ui、cloud-office-export-browser、manual-sample-browser |
+
 ## 2026-12-29 原稿の中の注目箇所を読み比べる（DEC-143）
 
 | 要件 | 操作と条件 | 検査 |

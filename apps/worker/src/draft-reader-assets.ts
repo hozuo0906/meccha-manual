@@ -51,7 +51,7 @@ export const DRAFT_READER_CSS = `
 .draft-reader article:has(.draft-reader-media) {max-width:none}
 .draft-reader-copy h2 {
   margin:8px 0 16px;font-size:clamp(1.25rem,1.7vw,1.6rem);line-height:1.5;
-  text-wrap:pretty;line-break:strict;white-space:pre-wrap
+  text-wrap:balance;line-break:strict;white-space:pre-wrap
 }
 .draft-reader .draft-counter {
   display:inline-block;padding:3px 10px;border-radius:6px;font-size:14px;font-weight:700;
@@ -281,7 +281,7 @@ export const DRAFT_READER_JS = `
     const version = editVersion;
     const editorPane = detail.querySelector(".manual-step-center");
     const sourceStep = editorPane.querySelector(".cloud-step");
-    const field = sourceStep.querySelector("textarea");
+    const field = sourceStep.querySelector(".manual-instruction textarea");
     const selection = field && [field.selectionStart,field.selectionEnd,field.selectionDirection];
     const top = field?.scrollTop;
     const dialog = make("dialog", "", "draft-reader");

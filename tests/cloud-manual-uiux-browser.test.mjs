@@ -339,7 +339,7 @@ test("TSM 原稿の読者表示は編集中の手順を保ち、画像の注釈�
     await page.locator(".cloud-step-image:visible").waitFor();
     const launch = page.locator(".manual-step-center .draft-open");
     const modal = page.getByRole("dialog",{name:"原稿の読者表示"});
-    const field = page.locator(".cloud-step textarea");
+    const field = page.locator(".manual-instruction textarea");
     const photo = modal.locator(".draft-reader-media > img");
     const button = name => modal.getByRole("button",{name,exact:true});
     const values = () => field.evaluate(e => [e.value,e.selectionStart,e.selectionEnd,e.selectionDirection,e.scrollTop]);
@@ -599,6 +599,37 @@ test("TSM 原稿の説明を修正すると、自動見出しだけが手順一�
     assert.match(await instruction.inputValue(), /^予約を更新します。/u);
     await button("やり直す").click();
     assert.equal(await heading.inputValue(), first);
+    const priorViewport = page.viewportSize();
+    await page.setViewportSize({width:320,height:568});
+    await heading.focus();
+    const titleFits = await heading.evaluate(field => {
+      const lineHeight = parseFloat(getComputedStyle(field).lineHeight);
+      return field.clientHeight > 1.8 * lineHeight && field.scrollWidth <= field.clientWidth + 1 &&
+        field.scrollHeight <= field.clientHeight + 1 && !/[\r\n]/.test(field.value);
+    });
+    assert.ok(titleFits,"the full single-line title wraps in a narrow editor");
+    const beforeEnter = await heading.inputValue();
+    await heading.press("Enter");
+    assert.equal(await heading.inputValue(),beforeEnter);
+    assert.ok(await heading.evaluate(el => el === document.activeElement));
+    await heading.fill("予約更新");
+    await heading.evaluate(el=>el.setSelectionRange(2,2));
+    await page.keyboard.insertText("日程\nの確認と");
+    assert.equal(await heading.inputValue(),"予約日程の確認と更新");
+    assert.equal(await heading.evaluate(el=>el.selectionStart),"予約日程の確認と".length);
+    assert.equal(await outline.innerText(),"予約日程の確認と更新");
+    await heading.press("Control+z");
+    assert.equal(await heading.inputValue(),"予約更新","the browser can undo a multiline insertion");
+    assert.equal(await outline.innerText(),"予約更新");
+    assert.deepEqual(await heading.evaluate(el=>[el.selectionStart,el.selectionEnd]),[2,2]);
+    await heading.press("Control+y");
+    assert.equal(await heading.inputValue(),"予約日程の確認と更新");
+    assert.equal(await outline.innerText(),"予約日程の確認と更新");
+    assert.deepEqual(await heading.evaluate(el=>[el.selectionStart,el.selectionEnd]),[8,8]);
+    await button("編集").click();
+    await button("取り消す").click();
+    assert.equal(await heading.inputValue(),first);
+    await page.setViewportSize(priorViewport);
     await heading.fill("原稿ごとの注意");
     await instruction.fill("確認後に一回だけ押します。\n担当者を確認します。");
     assert.equal(await outline.innerText(), "原稿ごとの注意");
@@ -628,6 +659,20 @@ test("TSM 原稿の説明を修正すると、自動見出しだけが手順一�
       text, selectionStart:text.length, selectionEnd:text.length
     });
     try {
+      await lastTitle.focus();
+      await lastTitle.press("Control+End");
+      await compose("がめん");
+      assert.equal(await outline.innerText(),"最後の確認","変換中の見出しを目次に出さない");
+      await compose("");
+      assert.equal(await lastTitle.inputValue(),"最後の確認");
+      await compose("がめん");
+      await inputSession.send("Input.insertText",{text:"画面"});
+      assert.equal(await outline.innerText(),"最後の確認画面");
+      assert.equal(await lastText.inputValue(),"","独自の見出しの確定で説明は変えない");
+      await lastTitle.press("Backspace");
+      await lastTitle.press("Backspace");
+      assert.equal(await outline.innerText(),"最後の確認");
+      await lastText.focus();
       await compose("さいごのかくにん");
       await compose("最後の確認");
       await inputSession.send("Input.insertText", {text:"最後の確認"});
@@ -644,7 +689,7 @@ test("TSM 原稿の説明を修正すると、自動見出しだけが手順一�
       await page.setViewportSize({ width: 390, height: 420 });
       await page.waitForFunction(() => {
         const el = document.activeElement;
-        if (!el.matches(".cloud-step textarea")) return false;
+        if (!el.matches(".manual-instruction textarea")) return false;
         const box = el.getBoundingClientRect(), pane = el.closest(".manual-step-center").getBoundingClientRect();
         return box.top >= pane.top + 5 && box.bottom <= pane.bottom - 5;
       });
@@ -779,7 +824,7 @@ test("TSM 原稿の説明を修正すると、自動見出しだけが手順一�
     await original.fill("見直し中。" + remaining);
     await original.press("Control+End");
     await page.waitForFunction(() => {
-      const field = document.querySelector(".cloud-step textarea");
+      const field = document.querySelector(".manual-instruction textarea");
       return field.scrollHeight > field.clientHeight && field.scrollTop > 0 &&
         field.scrollTop + field.clientHeight >= field.scrollHeight - 1 && field.selectionStart === field.value.length;
     });
@@ -831,7 +876,7 @@ test("TSM 原稿の説明を修正すると、自動見出しだけが手順一�
         const buttons = [...row.querySelectorAll("button")];
         return {
           width:bar.width, height:bar.height, below:pane.bottom - bar.bottom,
-          above:row.closest(".cloud-step").querySelector("textarea").getBoundingClientRect().top - pane.top,
+          above:row.closest(".cloud-step").querySelector(".manual-instruction textarea").getBoundingClientRect().top - pane.top,
           buttons:buttons.map(button => {
             const { left, top, width, height } = button.getBoundingClientRect();
             return { width, height, top, visible:button.contains(document.elementFromPoint(left + width / 2, top + height - 3)) };
@@ -1253,7 +1298,7 @@ test("manual library order, local step search and narrow panels retain unsaved w
       await field.press("Tab");
       assert.ok(await field.isHidden(), "説明から次の操作に移ったら本文を覆わない");
       await page.keyboard.press("Tab");
-      assert.ok(await page.locator(".manual-heading-editor input").evaluate(el => {
+      assert.ok(await page.locator(".manual-heading-editor textarea").evaluate(el => {
         const r = el.getBoundingClientRect();
         return document.activeElement === el && el === document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
       }), "手順の見出しがキーボード操作中に隠れない");
@@ -1314,7 +1359,7 @@ test("manual library order, local step search and narrow panels retain unsaved w
           assert.ok(await caption.evaluate(el => {
             const root = el.closest(".manual-step-center");
             const view = root.getBoundingClientRect(), rect = el.getBoundingClientRect();
-            const heading = root.querySelector(".manual-heading-editor input").value;
+            const heading = root.querySelector(".manual-heading-editor textarea").value;
             return rect.height >= 36 && rect.top >= view.top && rect.bottom <= view.bottom &&
               rect.left >= 0 && rect.right <= innerWidth && el.querySelector("span").textContent === "手順 17" &&
               !!heading && el.querySelector("bdi").textContent === heading &&
@@ -1519,7 +1564,7 @@ test("saving for PDF is explicit, returns to the confirmed manual and never star
         assert.equal(writes.length, count + 1, "a conflict cannot trigger a second write through the PDF action");
         assert.equal(writes.at(-1).expectedUpdatedAt, version, "keep the original concurrency check");
         assert.equal(await status.getAttribute("data-state"), "dirty");
-        assert.equal(await page.locator(".cloud-step textarea").inputValue(), "変更した内容 390");
+        assert.equal(await page.locator(".manual-instruction textarea").inputValue(), "変更した内容 390");
         assert.equal(await save.isEnabled(), true);
         assert.equal(await page.locator(".manual-print-preview").count(), 0);
         failure = 0;
@@ -1596,7 +1641,7 @@ test("saving for PDF is explicit, returns to the confirmed manual and never star
     assert.equal(writes.length, attempts, "PDF does not retry an unconfirmed save");
     assert.equal(await status.getAttribute("data-state"), "dirty");
     assert.equal(await page.locator(".manual-print-confirmed").isVisible(), false);
-    assert.equal(await page.locator(".cloud-step textarea").inputValue(), "保存した版が確認できない場合も残す");
+    assert.equal(await page.locator(".manual-instruction textarea").inputValue(), "保存した版が確認できない場合も残す");
     assert.equal(await page.locator(".manual-print-preview").count(), 0);
     wrongVersion = false;
     failure = 403;
