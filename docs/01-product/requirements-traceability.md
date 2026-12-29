@@ -139,7 +139,7 @@ Chrome拡張first、guest-first onboarding、PC/スマホ/タブレットrespons
 | FR-009 | Chrome Extension + Manual | 認証後asset upload / Worker proxy read | local guest assets, private R2 after claim | ADR-0006, ADR-0011, ADR-0031, ADR-0032 | MVP-AC-005, 010, 011 | Extension MVP / EPIC-05 |
 | FR-010 | Chrome Extension | local normalization / claim validation | - | ADR-0031 | MVP-AC-004 | Extension MVP / EPIC-05 |
 | FR-011 | Chrome Extension editor | local draft generator / claim | guest local draft, manual_revisions after claim | ADR-0009, ADR-0031, ADR-0032, ADR-0035, ADR-0036, ADR-0038 | MVP-AC-005, 006, 010、`tests/extension-editor-browser.test.mjs`、`tests/extension-image-annotations.test.mjs`、`tests/extension-release-blockers.test.mjs`の終了結果不明・復元優先案内、保存成功後の編集画面／下書き一覧二重障害からの再表示案内、ブランド／保存状態／reduced-motion確認 | Extension MVP / EPIC-05/06 |
-| FR-012 | Output gate / Share | `POST/GET/DELETE /api/workspaces/{workspaceId}/manuals/{manualId}/share-links` after auth+claim; explicit expiry/passcode and immutable snapshot CAS | `share_links`, `share_grants`, published `manual_revisions` | ADR-0005, ADR-0008, ADR-0028, ADR-0034 | MVP-AC-012, AC-030, AC-031, `tests/share-link-backend.test.mjs` | MVP / EPIC-08 |
+| FR-012 | Output gate / Share / 担当交代 | `POST/GET/DELETE /api/workspaces/{workspaceId}/manuals/{manualId}/share-links` after auth+claim; explicit expiry/passcode and immutable snapshot CAS、`POST /api/workspaces/{workspaceId}/share-links/search` | `share_links`, `share_grants`, published `manual_revisions` | ADR-0005, ADR-0008, ADR-0028, ADR-0034, DEC-129 | MVP-AC-012, AC-030, AC-031, AC-066, `tests/share-link-backend.test.mjs`, `tests/product-auth-browser.test.mjs`, `tests/cloud-manual-sharing-ui.test.mjs`, `tests/cloud-manual-sharing-failure-browser.test.mjs` | MVP / EPIC-08 |
 | FR-013 | Public share viewer / 20手順の位置復帰・前後移動・囲み枠の拡大と切り替え・共有画面の操作練習 | `POST /s/api/resolve`, `POST /s/api/content`, `GET /s/api/assets/{assetId}` under narrow `/s/` prefix; visibility/pageshowで再検証、再読込は元リンクから再認証 | `share_links`, `share_grants`, private R2 proxy; opaque published step UUIDと手順indexのみ端末へ保持 | ADR-0005, ADR-0006, ADR-0008, ADR-0034, DEC-123 | AC-030, AC-031, `tests/share-link-backend.test.mjs`, `tests/share-viewer-browser.test.mjs`（mock API、実認可とは別） | MVP / EPIC-08 |
 | FR-014 | Output gate / PDF | PDF export API after auth+claim | 確定した手順書と画像を再取得、PDF 保存先は利用者が印刷画面で選ぶ | ADR-0032, ADR-0033, DEC-120 | MVP-AC-007, 013, 019、office-auth-runtime-browser、onboarding-share-browser | MVP / EPIC-08 |
 | FR-015 | Guide Me | replay APIs | - | - | AC-040 | DEFERRED / EPIC-08 |
@@ -157,7 +157,7 @@ Chrome拡張first、guest-first onboarding、PC/スマホ/タブレットrespons
 
 ## 共有停止時の結果不明回復
 
-共有停止の4xxはAPIが返した案内を表示し、5xx・通信失敗は結果不明として画面に同じ共有リンクを保持する。利用者は画面を閉じず、同じ`shareLinkId`で停止を再試行できる。
+原稿で共有の停止が拒否されたらAPIの案内を表示し、認証切れ・本人変更なら編集画面を閉じる。停止結果が不明ならURLを消して控え番号だけを保持する。同じ本人・保存先の編集画面では別原稿へ移動しても、元の原稿で照会を再開できる。管理一覧も原稿も `X-Share-Check-Id` で対象を照合し、別番号や閲覧期限切れを停止完了と混同しない。
 
 FR-004／FR-005／FR-012のクラウド編集では、共有作成・停止の応答待ち中は画像編集開始を抑止し、成功応答の全体再描画による編集中dialogの破棄と保存・手順切替の停止を防ぐ。`tests/cloud-manual-sharing-failure-browser.test.mjs`の遅延POST／DELETE回帰で、パネルを閉じた後の編集開始拒否と、応答後の画像適用・保存・手順切替・再編集を確認する。画像編集中の共有開始抑止も同じ回帰で確認する（PR #285、2026-11-08追補）。
 

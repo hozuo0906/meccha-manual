@@ -208,9 +208,20 @@ flagをtrueからfalseへ戻した場合は新規処理の拒否だけで終え�
 
 Status: Accepted
 
-管理APIはAccess認証済みのowner/admin/editorだけに公開する。POSTは同一originのJSON bodyで明示確認・期限・passcode・期待draft revision・content version・operation IDを受け取り、DELETEはbodyの`shareLinkId`を受け取る。POSTの期限は必須で、UIが7日後などの明示ISO値を送る。`POST /api/workspaces/{workspaceId}/manuals/{manualId}/share-links` は、現在のdraftをCAS照合してimmutable published snapshotとread-only linkを同一D1 batchで作成する。active linkがある場合は拒否し、`DELETE /api/workspaces/{workspaceId}/manuals/{manualId}/share-links` は指定linkを停止する。Access認証済みのGETは再読み込み後の停止操作に必要なlink metadataだけを返す。
+管理APIは製品セッションまたはAccessで認証済みのowner/admin/editorだけに公開する。POSTは同一originのJSON bodyで明示確認・期限・passcode・期待draft revision・content version・operation IDを受け取り、DELETEはbodyの`shareLinkId`を受け取る。POSTの期限は必須で、UIが7日後などの明示ISO値を送る。`POST /api/workspaces/{workspaceId}/manuals/{manualId}/share-links` は、現在のdraftをCAS照合してimmutable published snapshotとread-only linkを同一D1 batchで作成する。active linkがある場合は拒否し、`DELETE /api/workspaces/{workspaceId}/manuals/{manualId}/share-links` は指定linkを停止する。認証済みのGETは停止操作に必要な情報に発行時の題名 `issuedTitle` と発行日時 `createdAt` を含め、閲覧用の秘密値を返さない。
 
-共有停止の4xxはAPIが返した案内を利用者へ表示し、5xx・通信切断は停止結果不明として扱う。結果不明時に同じlinkを画面に保持し、利用者が同じ`shareLinkId`で停止を再試行できることをUI契約とする。
+原稿の共有設定で停止が4xxならAPIの案内を表示し、認証切れや本人変更なら画面を閉じる。成功応答、5xxまたは通信切断で閲覧URLを消す。停止の確認中は原稿の切替を待つ。結果不明なら、同一の編集画面に限り原稿ごとの控え番号で照会を再開できる。「停止状況を確認」は停止を再送しない。権限喪失時や保護された画面を閉じるときは控えを破棄する。
+
+### 配布リンクの管理（DEC-129）
+
+- `POST /api/workspaces/{workspaceId}/share-links/search` は読取り専用。同一オリジン、認証、JSON、表示中の本人を示す `X-Expected-User-Id` が必要。ヘッダーに権限はなく、認証済みの本人との不一致・欠落は403。既存の発行・照会・停止でもWebから同じヘッダーを送り、指定時は照合する。
+- 本文は `query` と `after` のみ。どちらも省略可。検索語は制御文字を含まない200文字以内。空欄は全件、UUID形式は控え番号の全桁一致、それ以外は発行時または現在の題名の部分一致。英字の大小はASCII範囲で区別せず、記号をワイルドカードとして扱わない。次のページは直前の `next` の `createdAt`（UTCのISO日時、ミリ秒付き）と `shareLinkId` を `after` で渡す。検索語や番号をURLに入れない。
+- 有効な本人・所属・保存先を同じ読取りで照合。owner/adminは全員の分、editorは本人発行分、他は403。停止していないリンクだけを発行日時と控え番号の降順で最大20件ずつ返す。期限切れや発行者が利用停止中のものを含む。アーカイブ済み原稿は除外し、アーカイブ前に必要なリンクを停止するよう案内する。
+- 応答は `workspaceId`、`scope`（`workspace` または `mine`）、`items`、`next`（次がなければnull）。各行の項目は `manualId`、`shareLinkId`、`issuedTitle`、`currentTitle`、`createdAt`、`expiresAt`。本文・発行者・認証情報・閲覧URLは含めず、キャッシュを禁止する。
+- `GET /api/workspaces/{workspaceId}/manuals/{manualId}/share-links` に照会対象のUUIDを `X-Share-Check-Id` として付ける場合は `X-Expected-User-Id` が必須。形式違反は400。既存の管理権限と原稿の範囲内で、未停止のリンクを優先し、未停止のものがなければ指定番号だけを返す。両方なければ `share: null`。照会番号の指定がない場合は従来どおり未停止を優先し発行日時が新しい順。
+- 一覧から停止する場合は選んだ原稿と番号を既存のDELETEに渡す。通信断やタブ復帰で停止を再送しない。停止応答待ち・結果不明のときに管理画面を閉じた場合、同じタブの同一セッション・保存先で開き直すと元の要求の完了を待ってから再照会する。対象の識別子だけをメモリで照合し、結果を確認するか、確認を終えて一覧に戻ると破棄する。原稿の共有設定と一覧のどちらも、同じ原稿のGETで同一番号の失効日時を確認した場合だけ停止完了と表示する。別番号が未停止の場合は再発行として扱い、新しい番号を自動停止しない。権限不足、対象不明、閲覧期限切れを停止完了と表示しない。
+
+### 匿名閲覧
 
 匿名viewerは `/s/` と次のAPIだけを使う。生tokenはURL query/pathへ置かず、viewer fragmentから `X-Share-Token` headerへ移す。未知の `/s/*` は404、認証失敗・期限切れ・誤passcode・失効済みは同じ拒否結果にする。
 

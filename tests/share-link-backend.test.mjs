@@ -242,6 +242,127 @@ test("share grant expiry guardを除去したmutationは期限延長を通して
   mutated.close();
 });
 
+// An inventory covers issued snapshots in a selected workspace, including
+// manuals that cannot be reached from the personal library's first 200 rows.
+function addIssuedManual(raw, index, workspace = HTTP_WORKSPACE, by = HTTP_OWNER) {
+  const key = kind => `c000000${kind}-0000-4000-8000-${String(index).padStart(12, "0")}`;
+  const [manual, draft, published, link] = [1, 2, 3, 4].map(key);
+  raw.prepare(`INSERT INTO manuals(id, workspace_id, title, status, current_draft_revision_id, created_by, created_at, updated_at)
+    VALUES (?, ?, '新版 TSM_100%', 'draft', ?, ?, ?, ?)`).run(manual, workspace, draft, by, NOW, NOW);
+  const revision = raw.prepare(`INSERT INTO manual_revisions(id, workspace_id, manual_id, revision_no, state, title, description, content_version, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?)`);
+  revision.run(draft, workspace, manual, 1, "draft", "新版 TSM_100%", "a".repeat(32), NOW, NOW);
+  revision.run(published, workspace, manual, 2, "superseded", "旧版の予約", "b".repeat(32), NOW, NOW);
+  raw.prepare("UPDATE manual_revisions SET state = 'published' WHERE id = ?").run(published);
+  raw.prepare("UPDATE manuals SET status = 'published', current_published_revision_id = ? WHERE id = ?").run(published, manual);
+  raw.prepare(`INSERT INTO share_links(id, workspace_id, manual_id, published_revision_id, source_draft_revision_id, source_content_version, token_hash,
+    passcode_salt, passcode_hash, permission, expires_at, created_by, operation_id, created_at, updated_at)
+    SELECT ?, ?, ?, ?, ?, source_content_version, ?, passcode_salt, passcode_hash, permission, ?, ?, ?, ?, ? FROM share_links WHERE id = ?`)
+    .run(link, workspace, manual, published, draft, index.toString(16).padStart(64, "0"), "2026-09-27T00:00:00.000Z", by, "tsm-issue-intent-" + index, NOW, NOW, HTTP_LINK);
+  return { manual, link };
+}
+
+test("配布リンクを発行時・現在の題名か控え番号で探し、同時刻・改題・異動・201冊超でも選択先だけを停止できる", async () => {
+  const { raw } = await httpFixture();
+  const previous = globalThis.fetch;
+  globalThis.fetch = async url => { assert.equal(String(url), HTTP_JWKS_URL); return Response.json({ keys: [httpPublicJwk] }); };
+  const env = { APP_ENV: "staging", APP_BASE_URL: HTTP_BASE_URL, ACCESS_ISSUER: HTTP_ISSUER, ACCESS_AUDIENCE: HTTP_AUDIENCE,
+    ACCESS_JWKS_URL: HTTP_JWKS_URL, DB: new HttpD1(raw) };
+  const base = "/api/workspaces/" + HTTP_WORKSPACE;
+  const path = base + "/share-links/search";
+  const management = base + "/manuals/" + HTTP_MANUAL + "/share-links";
+  const other = "d0000000-0000-4000-8000-000000000008";
+  const as = async (route, { method = "POST", body = {}, subject = "http-admin", expected = HTTP_ADMIN, origin = HTTP_BASE_URL } = {}) => {
+    const headers = new Headers({ origin, "content-type": "application/json" });
+    if (subject) headers.set("Cf-Access-Jwt-Assertion", await accessToken(subject));
+    if (expected) headers.set("X-Expected-User-Id", expected);
+    return handleShareLinkRoute(new Request(HTTP_BASE_URL + route, { method, headers, body: method === "GET" ? undefined : JSON.stringify(body) }), env);
+  };
+  const list = async body => {
+    const res = await as(path, { body });
+    assert.equal(res.status, 200, await res.clone().text());
+    assert.match(res.headers.get("cache-control"), /no-store/u);
+    return res.json();
+  };
+  try {
+    raw.prepare(`INSERT INTO workspaces(id,name,slug,workspace_kind,status,created_by,created_at,updated_at)
+      VALUES (?, '別の所属先', 'tsmother', 'standard','active',?,?,?)`).run(other, HTTP_OTHER_OWNER, NOW, NOW);
+    raw.prepare(`INSERT INTO workspace_members(workspace_id,application_id,role,status,joined_at,updated_at)
+      VALUES (?,?,'owner','active',?,?)`).run(other, HTTP_OTHER_OWNER, NOW, NOW);
+    const foreign = addIssuedManual(raw, 301, other, HTTP_OTHER_OWNER);
+    const own = addIssuedManual(raw, 201, HTTP_WORKSPACE, HTTP_ADMIN);
+    const entries = Array.from({ length: 200 }, (_, i) => addIssuedManual(raw, i + 1));
+    const links = [HTTP_LINK, own.link, ...entries.map(e => e.link).reverse()];
+    const found = [];
+    let after;
+    do {
+      const page = await list({ after });
+      assert.equal(page.workspaceId, HTTP_WORKSPACE);
+      assert.equal(page.scope, "workspace");
+      assert.ok(page.items.length > 0 && page.items.length <= 20);
+      for (const item of page.items) {
+        assert.deepEqual(Object.keys(item).sort(), ["createdAt","currentTitle","expiresAt","issuedTitle","manualId","shareLinkId"]);
+        found.push(item.shareLinkId);
+      }
+      assert.ok(found.length <= links.length);
+      after = page.next;
+    } while (after);
+    assert.deepEqual(found, links);
+    assert.ok(!found.includes(foreign.link));
+    const original = (await list({ query: " 旧版 " })).items[0];
+    assert.equal(original.shareLinkId, own.link);
+    assert.equal(original.issuedTitle, "旧版の予約");
+    assert.equal(original.currentTitle, "新版 TSM_100%");
+    for (const query of ["tsm_100%", "%", "新", "_"]) assert.deepEqual((await list({ query })).items[0], original);
+    // The full control number always takes precedence over a coincidental
+    // copy of that number in another title.
+    raw.prepare("UPDATE manual_revisions SET title = ? WHERE manual_id = ? AND state = 'draft'")
+      .run("予約の控え " + own.link, entries[0].manual);
+    assert.deepEqual((await list({ query: own.link.toUpperCase() })).items, [original]);
+    raw.prepare("UPDATE manuals SET status = 'archived', archived_at = ? WHERE id = ?").run(NOW, entries[0].manual);
+    assert.deepEqual((await list({ query: entries[0].link })).items, []);
+    const archivedPath = base + "/manuals/" + entries[0].manual + "/share-links";
+    assert.equal((await as(archivedPath, { method: "GET" })).status, 403);
+    assert.equal((await as(archivedPath, { method: "DELETE", body: { shareLinkId: entries[0].link } })).status, 403);
+    assert.equal(raw.prepare("SELECT revoked_at FROM share_links WHERE id = ?").get(entries[0].link).revoked_at, null);
+    assert.deepEqual((await list({ query: "不一致" })).items, []);
+    assert.equal((await as(path.replace(HTTP_WORKSPACE, other))).status, 403);
+    assert.equal((await as(path, { method: "GET" })).status, 405);
+    assert.equal((await as(path, { origin: "https://other.invalid" })).status, 403);
+    assert.equal((await as(path, { subject: "" })).status, 401);
+    for (const body of [{ token: "x" }, { query: 1 }, { query: "a".repeat(201) }, { query: "\n" }, { after: null },
+      { after: { createdAt: NOW, shareLinkId: "wrong" } }, { after: { createdAt: "wrong", shareLinkId: HTTP_LINK } }]) {
+      assert.equal((await as(path, { body })).status, 400);
+    }
+    for (const expected of ["", HTTP_OWNER]) assert.equal((await as(path, { expected })).status, 403);
+    for (const method of ["GET","POST","DELETE"]) {
+      assert.equal((await as(management, { method, body: { shareLinkId: HTTP_LINK }, expected: HTTP_OWNER })).status, 403);
+    }
+    const meta = (await (await as(management, { method: "GET" })).json()).share;
+    assert.equal(meta.issuedTitle, "公開snapshot");
+    assert.equal(meta.createdAt, NOW);
+    const change = raw.prepare("UPDATE workspace_members SET role = ? WHERE workspace_id = ? AND application_id = ?");
+    change.run("viewer", HTTP_WORKSPACE, HTTP_OWNER);
+    assert.deepEqual((await list({ query: HTTP_LINK })).items.map(s => s.shareLinkId), [HTTP_LINK]);
+    change.run("editor", HTTP_WORKSPACE, HTTP_ADMIN);
+    const mine = await list({});
+    assert.equal(mine.scope, "mine");
+    assert.deepEqual(mine.items, [original]);
+    assert.equal((await (await as(management, { method: "GET" })).json()).share, null);
+    assert.equal((await as(management, { method: "DELETE", body: { shareLinkId: HTTP_LINK } })).status, 409);
+    const ownPath = base + "/manuals/" + own.manual + "/share-links";
+    const stopped = await as(ownPath, { method: "DELETE", body: { shareLinkId: own.link } });
+    assert.deepEqual(await stopped.json(), { revoked: true, shareLinkId: own.link });
+    assert.deepEqual((await list({})).items, []);
+    change.run("viewer", HTTP_WORKSPACE, HTTP_ADMIN);
+    assert.equal((await as(path)).status, 403);
+    change.run("admin", HTTP_WORKSPACE, HTTP_ADMIN);
+    assert.deepEqual((await list({ query: own.link })).items, []);
+    raw.prepare("UPDATE workspace_members SET status = 'removed' WHERE workspace_id = ? AND application_id = ?").run(HTTP_WORKSPACE, HTTP_ADMIN);
+    assert.equal((await as(path)).status, 403);
+  } finally { globalThis.fetch = previous; raw.close(); }
+});
+
 test("HTTP共有viewerはresolve→contentを通し、draft編集後もsnapshotを維持し、停止後はgrantを拒否する", async () => {
   const fixture = await httpFixture();
   const originalFetch = globalThis.fetch;
@@ -258,8 +379,10 @@ test("HTTP共有viewerはresolve→contentを通し、draft編集後もsnapshot�
     if (body !== undefined) { requestHeaders.set("content-type", "application/json"); body = JSON.stringify(body); }
     return worker.fetch(new Request(`${HTTP_BASE_URL}${path}`, { method, headers: requestHeaders, body }), appEnv, {});
   };
-  const request = async (path, { method = "GET", body, token, grant, authenticated = false, subject = "http-owner" } = {}) => {
+  const request = async (path, { method = "GET", body, token, grant, authenticated = false, subject = "http-owner", receipt, expected } = {}) => {
     const headers = new Headers({ origin: HTTP_BASE_URL });
+    if (receipt) headers.set("X-Share-Check-Id", receipt);
+    if (expected) headers.set("X-Expected-User-Id", expected);
     if (token) headers.set("x-share-token", token);
     if (grant) headers.set("x-share-grant", grant);
     if (authenticated) headers.set("Cf-Access-Jwt-Assertion", await accessToken(subject));
@@ -390,6 +513,14 @@ test("HTTP共有viewerはresolve→contentを通し、draft編集後もsnapshot�
       return (await response.json()).share;
     };
     assert.equal((await activeMetadata()).shareLinkId, currentId);
+    const verify = (receipt, expected = HTTP_ADMIN, subject = "http-admin") =>
+      request(`/api/workspaces/${HTTP_WORKSPACE}/manuals/${HTTP_MANUAL}/share-links`,
+        { authenticated: true, subject, receipt, expected });
+    assert.equal((await verify(HTTP_LINK, null)).status, 403);
+    assert.equal((await verify(HTTP_LINK, HTTP_MANUAL)).status, 403);
+    assert.equal((await verify("invalid")).status, 400);
+    assert.equal((await (await verify(HTTP_LINK)).json()).share.shareLinkId, currentId,
+      "同じ原稿に新しい未停止の番号があればそれを優先する");
     const retry = await request(`/api/workspaces/${HTTP_WORKSPACE}/manuals/${HTTP_MANUAL}/share-links`, { method: "POST", authenticated: true, subject: "http-admin", body: { confirmed: true, operationId: "http-share-operation-0002", token: reissueToken, passcode: "reissue-passcode", expiresAt: reissueExpiry, expectedDraftRevisionId: HTTP_DRAFT, expectedContentVersion: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } });
     assert.equal(retry?.status, 200);
     assert.equal((await retry.json()).reused, true);
@@ -413,6 +544,15 @@ test("HTTP共有viewerはresolve→contentを通し、draft編集後もsnapshot�
     assert.equal(failed?.status, 409);
     assert.equal(Number(fixture.raw.prepare("SELECT count(*) AS n FROM manual_revisions").get().n), 3);
     assert.equal(Number(fixture.raw.prepare("SELECT count(*) AS n FROM share_links").get().n), 2);
+    fixture.raw.prepare("UPDATE share_links SET revoked_at = ? WHERE id = ?").run(new Date().toISOString(), currentId);
+    for (const receipt of [HTTP_LINK, currentId]) {
+      const checked = (await (await verify(receipt)).json()).share;
+      assert.equal(checked.shareLinkId, receipt, "同時に別の番号が停止されても指定した控えを確認できる");
+      assert.ok(checked.revokedAt);
+    }
+    assert.deepEqual(await (await verify(HTTP_MANUAL)).json(), { share: null });
+    fixture.raw.prepare("UPDATE workspace_members SET role = 'viewer' WHERE application_id = ?").run(HTTP_ADMIN);
+    assert.equal((await verify(HTTP_LINK)).status, 403);
   } finally { globalThis.fetch = originalFetch; fixture.raw.close(); }
 });
 

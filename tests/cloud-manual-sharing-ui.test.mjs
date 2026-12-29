@@ -14,23 +14,34 @@ test("cloud manual sharing requires confirmation, keeps token in memory, and sto
   let failPostOnce = false;
   let draftWrites = 0;
   let revokeBody = null;
+  const actors = [], stops = [];
+  let replaceOnStop = false;
   const issueReply = Promise.withResolvers();
   const server = createServer(async (request, response) => {
     const url = new URL(request.url || "/", "http://127.0.0.1");
     if (request.method === "PATCH") draftWrites += 1;
     response.setHeader("content-security-policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
     const json = (status, body) => { response.writeHead(status, { "content-type": "application/json; charset=utf-8" }); response.end(JSON.stringify(body)); };
-    if (url.pathname === "/manuals") { response.setHeader("content-type", "text/html; charset=utf-8"); response.end(renderCloudManualsPage({ workspaceId })); return; }
+    if (url.pathname === "/manuals") { response.setHeader("content-type", "text/html; charset=utf-8"); response.end(renderCloudManualsPage({ workspaceId, expectedUserId: "editor-a" })); return; }
     if (url.pathname === "/assets/cloud-manual.css") { response.setHeader("content-type", "text/css; charset=utf-8"); response.end(CLOUD_MANUAL_CSS); return; }
     if (url.pathname === "/assets/editor-tools.js") { response.writeHead(200,{"content-type":"application/javascript"});response.end(EDITOR_TOOLS_JS);return; }
     if (url.pathname === "/assets/cloud-manual.js") { response.setHeader("content-type", "application/javascript; charset=utf-8"); response.end(CLOUD_MANUAL_JS); return; }
     if (url.pathname === `/api/workspaces/${workspaceId}/manuals` && request.method === "GET") { json(200, { manuals: [{ id: manualId, title: "共有テスト" }] }); return; }
     if (url.pathname === `/api/workspaces/${workspaceId}/manuals/${manualId}` && request.method === "GET") { json(200, { manual: { id: manualId, title: "共有テスト" }, draft: { id: "draft-1", contentVersion: "0123456789abcdef0123456789abcdef", title: "共有テスト", description: "説明", updatedAt: "v1" }, steps: [{ id: "step-1", position: 1, title: "手順", instruction: "操作" }], permissions: { canEdit: true } }); return; }
     if (url.pathname === `/api/workspaces/${workspaceId}/manuals/${manualId}/share-links`) {
+      actors.push(request.headers["x-expected-user-id"]);
       if (request.method === "GET") { json(200, { share }); return; }
       let body = ""; for await (const chunk of request) body += chunk;
       if (request.method === "POST") { createBody = JSON.parse(body); createBodies.push(createBody); await issueReply.promise; if (failPostOnce) { failPostOnce = false; json(503, { message: "作成結果を確認できません" }); return; } share = { shareLinkId: "share-1", expiresAt: createBody.expiresAt, revokedAt: null, permission: "read_only", viewerPath: "/s/" }; json(200, { ...share, reused: false }); return; }
-      if (request.method === "DELETE") { revokeBody = JSON.parse(body); share = null; json(200, { revoked: true, shareLinkId: revokeBody.shareLinkId }); return; }
+      if (request.method === "DELETE") {
+        revokeBody = JSON.parse(body);
+        stops.push(revokeBody);
+        share = replaceOnStop
+          ? { ...share, revokedAt: null, shareLinkId: "share-2", issuedTitle: "別の配布版", expiresAt: new Date(Date.now() + 3 * 86400000).toISOString() }
+          : { ...share, revokedAt: new Date().toISOString() };
+        json(200, { revoked: !replaceOnStop, shareLinkId: revokeBody.shareLinkId });
+        return;
+      }
     }
     response.writeHead(404).end();
   });
@@ -45,8 +56,9 @@ test("cloud manual sharing requires confirmation, keeps token in memory, and sto
     await page.addInitScript(() => {
       globalThis.__copies = 0;
       Object.defineProperty(navigator, "clipboard", {
-        configurable: true, value: { writeText: async () => {
+        configurable: true, value: { writeText: async value => {
           globalThis.__copies += 1;
+          if (globalThis.__collectReceipt) globalThis.__testReceipt = value;
           if (globalThis.__denyCopy) throw new DOMException("permission denied", "NotAllowedError");
         } }
       });
@@ -190,7 +202,7 @@ test("cloud manual sharing requires confirmation, keeps token in memory, and sto
     const assertExpired = async () => {
       assert.match(await summary.innerText(), /期限が切れて/);
       assert.equal(await drawer.locator(".share-link-value").count(), 0);
-      assert.doesNotMatch(await drawer.innerText(), /コピー|別々に伝え/);
+      assert.doesNotMatch(await drawer.innerText(), /リンクをコピー|別々に伝え/);
       assert.doesNotMatch(await page.locator("#cloud-message").innerText(), /コピー|別々に伝え/);
       assert.ok(await drawer.getByRole("button", { name: "共有を停止" }).isEnabled());
     };
@@ -206,6 +218,16 @@ test("cloud manual sharing requires confirmation, keeps token in memory, and sto
     assert.doesNotMatch(await drawer.innerText(), /共有中です/u);
     assert.match(await drawer.locator(".edition-note").innerText(), /リンク作成時点の内容.*反映されません/u);
     assert.equal(await drawer.locator(".saved-source").textContent(), "保存済みの原稿共有テスト");
+    const referenceCopy = drawer.getByRole("button", { name: "控え番号をコピー", exact: true });
+    await page.evaluate(() => { globalThis.__collectReceipt = true; });
+    await referenceCopy.click();
+    assert.equal(await page.evaluate(() => globalThis.__testReceipt === "share-1"), true, "入力欄やURLを含めず番号だけを渡す");
+    await drawer.getByText(/配布リンクの管理.*検索/).waitFor();
+    await page.evaluate(() => { globalThis.__denyCopy = true; });
+    await referenceCopy.click();
+    await drawer.getByText(/控え番号を選択しました/).waitFor();
+    assert.equal(await page.evaluate(() => String(window.getSelection())), "share-1");
+    await page.evaluate(() => { globalThis.__collectReceipt = false; globalThis.__denyCopy = false; globalThis.__copies = 0; });
     const deadline = await drawer.locator(".share-deadline").innerText();
     assert.match(deadline, /\d{1,2}:\d{2}.*まで/u);
     let confirmation;
@@ -281,6 +303,18 @@ test("cloud manual sharing requires confirmation, keeps token in memory, and sto
     await copy.click();
     await assertExpired();
     assert.equal(await page.evaluate(() => globalThis.__copies), 2, "開いたままでも期限後はコピーしない");
+    await page.clock.setFixedTime(new Date());
+    replaceOnStop = true;
+    page.once("dialog", dialog => dialog.accept());
+    await drawer.getByRole("button", { name: "共有を停止", exact: true }).click();
+    await page.locator("#cloud-message.warning").filter({ hasText: "新しいリンクは停止していません" }).waitFor();
+    assert.deepEqual(stops, [{ shareLinkId: "share-1" }, { shareLinkId: "share-1" }]);
+    assert.equal(await drawer.locator(".share-reference span").innerText(), "share-2");
+    assert.equal(await drawer.locator(".share-link-value").count(), 0);
+    assert.match(await drawer.innerText(), /別の配布版/);
+    assert.equal(await title.inputValue(), "保存したくない変更");
+    assert.ok(actors.length && actors.every(value => value === "editor-a"));
+    assert.equal(draftWrites, 0);
   } finally {
     issueReply.resolve();
     await context?.close();

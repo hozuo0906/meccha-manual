@@ -112,6 +112,200 @@ function browserRequest(route) {
   });
 }
 
+test("配布リンクの管理は選択先だけを明示検索し、停止後の再発行・通信断・本人変更を見分ける", { timeout: 45_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const origin = "https://handover.example.invalid";
+    const page = await browser.newPage({ viewport: { width: 320, height: 568 }, hasTouch: true, reducedMotion: "reduce" });
+    page.setDefaultTimeout(6000);
+    const actor = "00000000-0000-4000-8000-000000000201";
+    const personal = { id: "00000000-0000-4000-8000-000000000101", name: "練習用", slug: "my-space", status: "active", created_at: "2026-08-10T00:00:00Z" };
+    const team = { ...personal, id: "00000000-0000-4000-8000-000000000102", slug: "tsm-team" };
+    const issue = n => ({
+      manualId: "00000000-0000-4000-8000-000000000301",
+      shareLinkId: "00000000-0000-4000-8000-00000000040" + n,
+      issuedTitle: "【第2版】TSMで明日の仮予約を確定する",
+      currentTitle: "改訂中の手順書 <em>予約</em>",
+      createdAt: "2026-12-01T00:00:00.000Z", expiresAt: "2026-12-08T00:00:00.000Z"
+    });
+    const old = issue(1), replacement = issue(2);
+    let active = old, searches = [], stops = [], checks = 0, errors = [];
+    let deny = false, hold = null, lost = false;
+    let emptyLast = false, scope = "workspace", holdCheck = null, holdStop = null;
+    const path = "/api/workspaces/" + team.id;
+    const stopPath = path + "/manuals/" + old.manualId + "/share-links";
+    page.on("pageerror", error => errors.push(error.name));
+    await page.route("**/*", async route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      const method = request.method();
+      if (url.origin !== origin) { errors.push("unexpected origin"); return route.abort(); }
+      if (url.pathname === "/api/session") return route.fulfill({ json: { authMode: "product", user: { id: actor },
+        workspaces: [personal, team], members: { status: "ready" }, manuals: { status: "ready" } } });
+      if (url.pathname.startsWith("/api/workspaces/")) {
+        const headers = await request.allHeaders();
+        if (url.search || headers["x-expected-user-id"] !== actor) errors.push("invalid management request");
+        if (url.pathname === path + "/share-links/search" && method === "POST") {
+          const { query, after } = request.postDataJSON();
+          searches.push({ query, after });
+          if (hold && query === "遅い検索") await hold.promise;
+          if (deny) return route.fulfill({ status: 403, json: { code: "SHARE_SESSION_CHANGED" } });
+          const second = after?.shareLinkId === old.shareLinkId;
+          const items = second && emptyLast ? [] : query === "遅い検索" ? [{ ...old, issuedTitle: "古い結果" }]
+            : query === old.shareLinkId && active !== old ? [] : second ? [replacement] : active ? [active] : [];
+          const next = active === old && !second ? { createdAt: old.createdAt, shareLinkId: old.shareLinkId } : null;
+          return route.fulfill({ json: { workspaceId: team.id, scope, items, next } });
+        }
+        if (url.pathname === stopPath && method === "DELETE") {
+          const body = request.postDataJSON();
+          stops.push(body);
+          if (holdStop) await holdStop.promise;
+          if (lost) {
+            active = null;
+            return route.abort();
+          }
+          active = replacement;
+          return route.fulfill({ json: { revoked: false, shareLinkId: old.shareLinkId } });
+        }
+        if (url.pathname === stopPath && method === "GET") {
+          checks++;
+          if (headers["x-share-check-id"] !== stops.at(-1)?.shareLinkId) errors.push("wrong receipt");
+          if (holdCheck) await holdCheck.promise;
+          if (deny) return route.fulfill({ status: 403, json: { code: "SHARE_SESSION_CHANGED" } });
+          return route.fulfill({ json: { share: active || { ...replacement, revokedAt: "2026-12-07T00:00:00.000Z" } } });
+        }
+        errors.push("unexpected workspace operation");
+        return route.abort();
+      }
+      const response = await worker.fetch(browserRequest(route), {}, {});
+      return route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: Buffer.from(await response.arrayBuffer()) });
+    });
+    await page.goto(origin + "/#workspace-shares");
+    const open = page.locator("#workspace-shares");
+    await open.waitFor();
+    await page.locator("#current-workspace").selectOption(team.id);
+    assert.equal(searches.length, 0, "choosing a workspace does not list links");
+    await open.tap();
+    const dialog = page.locator("#share-inventory");
+    const item = dialog.locator(".inventory-item");
+    const query = dialog.locator("#inventory-query");
+    const state = dialog.locator(".inventory-status");
+    await item.waitFor();
+    assert.match(await dialog.innerText(), /tsm-team/);
+    assert.match(await item.innerText(), /期限切れ・未停止/);
+    assert.ok((await item.innerText()).includes(old.currentTitle));
+    const number = item.locator(".inventory-id span");
+    await number.selectText();
+    assert.equal(await page.evaluate(() => getSelection().toString()), old.shareLinkId);
+    await query.fill(await number.innerText());
+    assert.equal(await item.count(), 0, "typing cannot leave a stop button for the old query");
+    await query.press("Enter");
+    await item.filter({ hasText: old.shareLinkId }).waitFor();
+    assert.equal(await item.locator("em").count(), 0);
+    assert.ok(await dialog.evaluate(d => d.scrollWidth <= d.clientWidth && d.querySelector(".inventory-body").scrollWidth <= d.clientWidth));
+    await dialog.getByText("次の20件").tap();
+    await item.filter({hasText: replacement.shareLinkId}).waitFor();
+    await dialog.getByText("前の20件").tap();
+    await item.filter({hasText: old.shareLinkId}).waitFor();
+    emptyLast = true;
+    await dialog.getByText("次の20件").tap();
+    await item.filter({ hasText: old.shareLinkId }).waitFor();
+    assert.deepEqual(searches.slice(-2).map(e => e.after?.shareLinkId), [old.shareLinkId, undefined]);
+    emptyLast = false;
+    scope = "mine";
+    await dialog.getByText("次の20件").tap();
+    await dialog.getByText(/自分が発行した未停止/).waitFor();
+    await item.filter({ hasText: old.shareLinkId }).waitFor();
+    assert.equal(searches.at(-1).after, undefined);
+    scope = "workspace";
+    await item.getByRole("button").tap();
+    const confirmation = dialog.locator(".inventory-verify");
+    assert.ok((await confirmation.innerText()).includes(old.shareLinkId));
+    await dialog.getByText("一覧に戻る").tap();
+    assert.equal(await item.locator("button:focus").count(), 1);
+    assert.equal(stops.length, 0);
+    await page.setViewportSize({ width: 1060, height: 780 });
+    hold = Promise.withResolvers();
+    const sent = page.waitForRequest(r => r.url().endsWith("/share-links/search") && r.postDataJSON().query === "遅い検索");
+    await query.fill("遅い検索");
+    await query.press("Enter");
+    const delayed = await sent;
+    await query.fill("予約");
+    await query.press("Enter");
+    await item.waitFor();
+    hold.resolve();
+    await (await delayed.response()).finished();
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    assert.equal(await dialog.getByText("古い結果").count(), 0);
+    assert.equal(searches.at(-1).query, "予約");
+    await query.fill(old.shareLinkId);
+    await query.press("Enter");
+    await item.waitFor();
+    await item.getByRole("button").click();
+    holdStop = Promise.withResolvers();
+    const launched = page.waitForRequest(r => r.url().endsWith(stopPath) && r.method() === "DELETE");
+    await dialog.getByText("このリンクを停止").click();
+    await launched;
+    await dialog.getByRole("button", { name: "閉じる" }).click();
+    await dialog.waitFor({ state: "detached" });
+    assert.match(await open.innerText(), /停止状況を確認/);
+    const beforeReopen = searches.length;
+    await open.click();
+    await state.filter({ hasText: "状況を確認しています" }).waitFor();
+    assert.equal(await item.count(), 0);
+    assert.equal(checks, 0);
+    assert.equal(searches.length, beforeReopen);
+    holdStop.resolve();
+    await state.filter({ hasText: "新しいリンクは停止していません" }).waitFor();
+    assert.deepEqual(stops, [{ shareLinkId: old.shareLinkId }]);
+    assert.equal(checks, 1);
+    await dialog.getByText("別のリンクを確認").click();
+    await item.filter({ hasText: replacement.shareLinkId }).waitFor();
+    assert.equal(searches.at(-1).query, replacement.shareLinkId);
+    assert.equal(stops.length, 1);
+    lost = true;
+    await item.getByRole("button").click();
+    await dialog.getByText("このリンクを停止").click();
+    await state.filter({ hasText: "停止状況を確認できません" }).waitFor();
+    const hide = async hidden => page.evaluate(value => {
+      Object.defineProperty(document, "hidden", { configurable: true, value });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, hidden);
+    holdCheck = Promise.withResolvers();
+    const waiting = page.waitForRequest(r => r.url().endsWith(stopPath) && r.method() === "GET");
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+    assert.match(await open.innerText(), /停止状況を確認/);
+    await open.click();
+    await waiting;
+    await hide(true);
+    assert.equal(await dialog.locator(".inventory-id").count(), 0);
+    assert.ok(!(await dialog.textContent()).includes(team.slug));
+    await hide(false);
+    holdCheck.resolve();
+    await state.filter({ hasText: "停止を確認しました" }).waitFor();
+    assert.equal(checks, 3, "復帰時は古い照会結果を使わず、同じ原稿で再確認");
+    assert.deepEqual(stops, [old, replacement].map(e => ({ shareLinkId: e.shareLinkId })));
+    assert.doesNotMatch(await open.textContent(), /停止状況を確認/);
+    assert.ok((await dialog.innerText()).includes(replacement.shareLinkId));
+    await hide(true);
+    deny = true;
+    await hide(false);
+    await state.filter({hasText: "アカウント"}).waitFor();
+    assert.equal(checks, 4);
+    assert.equal(stops.length, 2, "復帰時に停止を再送しない");
+    assert.ok(!(await dialog.textContent()).includes(replacement.shareLinkId));
+    assert.equal(await item.count(), 0);
+    assert.equal(await query.inputValue(), "");
+    assert.ok(!(await dialog.innerText()).includes(old.issuedTitle));
+    assert.ok(!(await dialog.innerText()).includes(team.slug));
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+    assert.ok(await open.evaluate(b => b === document.activeElement));
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});
+
 test("ゲストと両サイドバーから記録方法を確認でき、案内だけでは通信や記録を開始しない", { timeout: 35_000 }, async () => {
   const browser = await chromium.launch({ headless: true });
   try {

@@ -70,7 +70,7 @@ test("cloud sharing keeps explicit failures, dirty edits, and stale delayed resp
         const share = { shareLinkId: `share-${manualId}`, expiresAt: parsed.expiresAt, revokedAt: null, permission: "read_only", viewerPath: "/s/" };
         shares.set(manualId, share); json(200, { ...share, reused: false }); return;
       }
-      if (request.method === "DELETE") { const parsed = JSON.parse(body); revokeBodies.push({ manualId, body: parsed }); if (revokeFailureStatus) { const status = revokeFailureStatus; revokeFailureStatus = null; json(status, { message: `停止拒否 ${status}` }); return; } shares.delete(manualId); json(200, { revoked: true, shareLinkId: parsed.shareLinkId }); return; }
+      if (request.method === "DELETE") { const parsed = JSON.parse(body); revokeBodies.push({ manualId, body: parsed }); if (revokeFailureStatus) { const status = revokeFailureStatus; revokeFailureStatus = null; json(status, { message: `停止拒否 ${status}` }); return; } shares.set(manualId, { ...shares.get(manualId), revokedAt: new Date().toISOString() }); json(200, { revoked: true, shareLinkId: parsed.shareLinkId }); return; }
     }
     response.writeHead(404).end();
   });
@@ -167,6 +167,20 @@ test("cloud sharing keeps explicit failures, dirty edits, and stale delayed resp
       assert.equal(await page.locator("input.share-link-value").inputValue(), shareLink);
     }
     const shareEndpoint = `${baseUrl}/api/workspaces/${workspaceId}/manuals/manual-2/share-links`;
+    const secret = await page.locator("input.share-link-value").elementHandle();
+    const retryCheck = page.getByRole("button", { name: "停止状況を確認", exact: true });
+    const message = page.locator("#cloud-message");
+    const checkStillOpen = async () => {
+      const before = revokeBodies.length;
+      const [check] = await Promise.all([
+        page.waitForRequest(request => request.url() === shareEndpoint && request.method() === "GET"),
+        retryCheck.click()
+      ]);
+      assert.equal((await check.allHeaders())["x-share-check-id"], transportFailedShareLinkId);
+      await message.filter({ hasText: "選択したリンクは未停止です" }).waitFor();
+      assert.equal(revokeBodies.length, before);
+      assert.equal(await page.locator(".share-link-value").count(), 0);
+    };
     let abortRevoke = true;
     await page.route(shareEndpoint, async (route) => {
       if (abortRevoke && route.request().method() === "DELETE") {
@@ -180,29 +194,76 @@ test("cloud sharing keeps explicit failures, dirty edits, and stale delayed resp
     await page.once("dialog", (dialog) => dialog.accept());
     await page.getByRole("button", { name: "共有を停止" }).click();
     const actualTransportRequest = await transportRequest;
-    await page.locator("#cloud-message").filter({hasText:"共有リンクを停止できたか確認できません。画面を閉じずに、共有設定の停止ボタンから同じリンクの停止を再試行してください。"}).waitFor();
-    assert.equal(await page.locator("input.share-link-value").inputValue(), shareLink);
+    await message.filter({ hasText: "停止の結果を受け取れませんでした" }).waitFor();
+    assert.equal(await secret.evaluate(link => link.value === ""), true);
+    assert.equal(await page.locator("input.share-link-value").count(), 0);
+    assert.equal(await page.getByRole("button", { name: "リンクをコピー", exact: true }).count(), 0);
     const transportFailedShareLinkId = actualTransportRequest.postDataJSON()?.shareLinkId;
     assert.equal(transportFailedShareLinkId, shares.get("manual-2")?.shareLinkId);
-    await captureSharingEvidence(page, "share-revoke-transport-result-unknown", { operation: "revoke-transport-interrupted", linkStillAvailable: (await page.locator("input.share-link-value").inputValue()) === shareLink, retryTargetsSameLink: transportFailedShareLinkId === shares.get("manual-2")?.shareLinkId });
+    await captureSharingEvidence(page, "share-revoke-transport-result-unknown", { operation: "revoke-transport-interrupted", exposedLinkCount: await page.locator("input.share-link-value").count(), retryTargetsSameLink: transportFailedShareLinkId === shares.get("manual-2")?.shareLinkId });
     await page.unroute(shareEndpoint);
+    await checkStillOpen();
 
     revokeFailureStatus = 503;
     const unknownResponse = page.waitForResponse((response) => response.url() === `${baseUrl}/api/workspaces/${workspaceId}/manuals/manual-2/share-links` && response.request().method() === "DELETE" && response.status() === 503);
     await page.once("dialog", (dialog) => dialog.accept());
     await page.getByRole("button", { name: "共有を停止" }).click();
     assert.equal((await unknownResponse).status(), 503);
-    await page.locator("#cloud-message").filter({hasText:"共有リンクを停止できたか確認できません。画面を閉じずに、共有設定の停止ボタンから同じリンクの停止を再試行してください。"}).waitFor();
-    assert.equal(await page.locator("input.share-link-value").inputValue(), shareLink);
+    await message.filter({ hasText: "停止の結果を受け取れませんでした" }).waitFor();
+    assert.equal(await page.locator("input.share-link-value").count(), 0);
     const failedShareLinkId = revokeBodies.at(-1)?.body.shareLinkId;
     assert.equal(failedShareLinkId, transportFailedShareLinkId);
     await captureSharingEvidence(page, "share-revoke-server-result-unknown", { operation: "revoke-503", responseStatus: 503, retryTargetsSameLink: failedShareLinkId === transportFailedShareLinkId });
+    await checkStillOpen();
+    const verification = Promise.withResolvers();
+    const requested = page.waitForRequest(r => r.method() === "GET" && r.url() === shareEndpoint);
+    await page.route(shareEndpoint, async route => {
+      if (route.request().method() !== "GET") return route.continue();
+      await verification.promise;
+      await route.fulfill({ status: 503, json: { message: "照会の一時中断" } });
+    });
     const retryResponse = page.waitForResponse((response) => response.url() === `${baseUrl}/api/workspaces/${workspaceId}/manuals/manual-2/share-links` && response.request().method() === "DELETE" && response.status() === 200);
     await page.once("dialog", (dialog) => dialog.accept());
     await page.getByRole("button", { name: "共有を停止" }).click();
     assert.equal((await retryResponse).status(), 200);
+    await requested;
+    try {
+      assert.equal(await secret.evaluate(link => link.value === ""), true);
+      assert.equal(await page.locator("input.share-link-value").count(), 0);
+      await page.getByRole("button", { name: "閉じる", exact: true }).click();
+      await page.getByRole("button", { name: "手順書一覧", exact: true }).click();
+      await list.first().click();
+      await page.locator("#cloud-message").filter({ hasText: "停止状況の確認が終わってから" }).waitFor();
+      assert.equal(await page.locator(".manual-title").inputValue(), "Manual Two");
+      await page.keyboard.press("Escape");
+    } finally {
+      verification.resolve();
+    }
+    await page.locator("#cloud-message").filter({ hasText: "停止は再送されません" }).waitFor();
+    await page.unroute(shareEndpoint);
+    const changeManual = async index => {
+      await page.getByRole("button", { name: "手順書一覧", exact: true }).click();
+      assert.equal(await list.nth(1).locator(".manual-list-handover").count(), 1);
+      assert.equal(await list.nth(0).locator(".manual-list-handover").count(), 0);
+      await list.nth(index).click();
+      await page.waitForFunction(title => document.querySelector('input[aria-label="タイトル"]')?.value === title, manuals[index].title);
+      await page.getByRole("button", { name: "共有", exact: true }).click();
+    };
+    await changeManual(0);
+    assert.equal(await retryCheck.count(), 0);
+    assert.equal(await page.locator(".share-reference span").innerText(), shares.get("manual-1").shareLinkId);
+    await page.getByRole("button", { name: "閉じる", exact: true }).click();
+    await changeManual(1);
+    await page.getByRole("button", { name: "閉じる", exact: true }).click();
+    await page.getByRole("button", { name: "共有", exact: true }).click();
+    assert.equal(await page.locator(".share-reference span").innerText(), failedShareLinkId);
+    assert.equal(await page.locator("input.share-link-value").count(), 0);
+    const attempts = revokeBodies.length;
+    await page.getByRole("button", { name: "停止状況を確認", exact: true }).click();
     await page.locator("#cloud-message").filter({hasText:"共有リンクを停止しました。必要なら新しいリンクを作成してください。"}).waitFor();
     assert.equal(await page.locator("input.share-link-value").count(), 0);
+    assert.equal(revokeBodies.length, attempts, "再確認は同じ原稿の GET だけ");
+    assert.equal(await page.locator(".manual-list-handover").count(), 0);
     assert.equal(failedShareLinkId, transportFailedShareLinkId);
     assert.equal(revokeBodies.at(-1)?.body.shareLinkId, failedShareLinkId);
     await captureSharingEvidence(page, "share-revoke-retry-completed", { operation: "retry-revoke-same-link", retryTargetsSameLink: revokeBodies.at(-1)?.body.shareLinkId === failedShareLinkId, exposedLinkCount: await page.locator("input.share-link-value").count(), serverSharePresent: shares.has("manual-2") });
@@ -338,8 +399,8 @@ for (const [method, status] of [["POST", 200], ["DELETE", 200], ["POST", 401], [
           share = { shareLinkId: "synthetic-share", expiresAt: JSON.parse(body).expiresAt, permission: "read_only", viewerPath: "/s/" };
           return send(share);
         }
-        share = null;
-        return send({ revoked: true });
+        share = { ...share, revokedAt: new Date().toISOString() };
+        return send({ revoked: true, shareLinkId: share.shareLinkId });
       }
       if (request.method === "PUT") {
         for await (const _chunk of request) { /* Drain the synthetic image. */ }
