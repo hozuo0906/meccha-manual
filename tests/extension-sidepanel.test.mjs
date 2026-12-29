@@ -9,8 +9,8 @@ test("sidepanel is the action surface and keeps recording controls explicit", as
   const source = await readFile(new URL("../apps/extension/sidepanel/sidepanel.js", import.meta.url), "utf8");
   const css = await readFile(new URL("../apps/extension/sidepanel/sidepanel.css", import.meta.url), "utf8");
   const popupHtml = await readFile(new URL("../apps/extension/popup/popup.html", import.meta.url), "utf8");
-  const privacyNote = "画像は未加工のまま端末に保存します。入力内容は手順文に含めません。記録後に画像を確認し、必要な箇所を置換・黒塗りしてください。";
-  assert.equal(manifest.version, "0.2.6");
+  const privacyNote = "入力内容は手順文に含めませんが、画像に写ることがあります。記録後に画像を確認し、必要な箇所を置換・黒塗りしてください。";
+  assert.equal(manifest.version, "0.2.7");
   assert.equal(manifest.permissions.includes("sidePanel"), true);
   assert.equal(manifest.action.default_popup, undefined);
   assert.equal(manifest.action.default_icon["128"], "assets/meccha-manual-logo-mark.png");
@@ -55,8 +55,12 @@ test("sidepanel is the action surface and keeps recording controls explicit", as
   assert.match(html, /id="draftSection"/);
   assert.match(html, /id="finish"/);
   assert.match(html, /id="pause"/);
-  assert.ok(html.includes(`<p class="privacy-note">${privacyNote}</p>`));
-  assert.ok(popupHtml.includes(privacyNote));
+  for (const page of [html, popupHtml]) {
+    assert.ok(page.includes(privacyNote));
+    assert.ok(page.includes('aria-describedby="privacy privacyNote"'));
+    const warning = page.indexOf("画像は未加工で端末に残ります");
+    assert.ok(warning >= 0 && warning < page.indexOf('id="start"'));
+  }
   assert.doesNotMatch(html + popupHtml, /架空値へ置換します|自動で隠す|画像でも隠します/);
   assert.match(css, /prefers-reduced-motion/);
   assert.match(css, /\.live-progress \{[^}]*position: sticky/);

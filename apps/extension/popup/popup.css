@@ -3,7 +3,7 @@
 .popup .brand-header { min-height: 50px; }
 .popup .intro { margin-top: 16px; }
 .popup .intro-copy { margin-bottom: 14px; }
-.popup .privacy { margin-top: 14px; }
+.popup #backToRecord { margin-left: auto; }
 .popup .draft-section { margin-top: 14px; padding-top: 12px; }
 .popup .draft-section[data-recovery="true"] { padding-top: 0; }
 .popup .controls { border-top: 0; padding: 16px 0 0; }

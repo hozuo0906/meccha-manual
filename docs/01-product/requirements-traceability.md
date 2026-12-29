@@ -2,6 +2,12 @@
 
 Status: Accepted
 
+## 2026-12-29 記録前の注意と下書きの識別（DEC-134）
+
+| 要件 | 操作と条件 | 検査 |
+|---|---|---|
+| FR-004、007、011、022、NFR-003、004、005、007、AC-074 | [拡張の記録と確認](../05-api/extension-recording-and-review.md)で画像の扱いを事前に伝える。完了した記録の題名と手順数をIDに従って表示する。再訪時は更新日時などで同名の下書きを区別 | extension-recording-quality-browser、extension-sidepanel-browser、extension-sidepanel、[TSM 演習](../09-delivery/tsm-author-reader-2026-12-28.md) |
+
 ## 2026-12-29 記録を開始する前の端末内の保存確認（DEC-133）
 
 | 要件 | 操作と条件 | 検査 |
