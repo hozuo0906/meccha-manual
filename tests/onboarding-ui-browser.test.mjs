@@ -485,6 +485,13 @@ test("onboarding migrates a valid legacy record and fails closed on uncertain st
   }
 });
 
+// Replaying the fragment can initially navigate within the same document.
+// Its retry button still has the same id until the new document has loaded.
+async function reopenPendingSave(page, url) {
+  await Promise.all([page.waitForEvent("load"), page.goto(url)]);
+  await page.getByRole("button", { name: "保存先を準備する", exact: true }).click();
+}
+
 test("onboarding reconciles a completed finalize after the response is lost", { timeout: 20_000 }, async () => {
   let intentCalls = 0;
   const bootstrapOperations = [];
@@ -529,8 +536,7 @@ test("onboarding reconciles a completed finalize after the response is lost", { 
     await page.getByRole("button", { name: "この内容で保存する" }).click();
     await page.getByRole("button", { name: "同じ操作で再試行" }).waitFor();
     assert.deepEqual(await page.evaluate(() => JSON.parse(sessionStorage.getItem("meccha-manual:onboarding-operation")).entries[0].claimStatus), "finalize-pending");
-    await page.goto(`${baseUrl}/onboarding/continue#handoff=${handoff}&extensionId=${extensionId}`);
-    await page.locator("#bootstrap").click();
+    await reopenPendingSave(page, `${baseUrl}/onboarding/continue#handoff=${handoff}&extensionId=${extensionId}`);
     await page.getByText("保存した手順書を開いて、続きから編集できます。").waitFor();
     assert.equal(intentCalls, 1);
     assert.deepEqual(bootstrapOperations, ["B".repeat(43)]);
@@ -544,11 +550,10 @@ test("onboarding reconciles a completed finalize after the response is lost", { 
   }
 });
 
-test("onboarding retries a pending finalize without re-uploading or creating a new intent", { timeout: 20_000 }, async () => {
+test("onboarding retries a pending finalize on the same intent only after an explicit resume", { timeout: 20_000 }, async () => {
   let intentCalls = 0;
   let finalizeCalls = 0;
   let statusCalls = 0;
-  let finalizeSeen = false;
   const server = createServer(async (request, response) => {
     const url = new URL(request.url || "/", "http://127.0.0.1");
     if (serveOnboardingBrand(url.pathname, response)) return;
@@ -559,7 +564,7 @@ test("onboarding retries a pending finalize without re-uploading or creating a n
     if (url.pathname === "/api/onboarding/bootstrap" && request.method === "POST") { response.setHeader("content-type", "application/json; charset=utf-8"); response.end(JSON.stringify({ status: "ready", workspaceId: "11111111-1111-4111-8111-111111111111" })); return; }
     if (url.pathname === "/api/onboarding/claim-intents" && request.method === "POST") { intentCalls += 1; response.setHeader("content-type", "application/json; charset=utf-8"); response.end(JSON.stringify({ claimIntentId: "intent-1" })); return; }
     if (url.pathname === "/api/onboarding/claims/intent-1" && request.method === "GET") { statusCalls += 1; response.setHeader("content-type", "application/json; charset=utf-8"); response.end(JSON.stringify(statusCalls === 1 ? { status: "pending" } : { status: "claimed", manualId: "manual-1" })); return; }
-    if (url.pathname === "/api/onboarding/claims/intent-1" && request.method === "POST") { finalizeCalls += 1; finalizeSeen = true; if (finalizeCalls === 1) { response.writeHead(503, { "content-type": "application/json; charset=utf-8" }); response.end(JSON.stringify({ status: "pending" })); return; } response.setHeader("content-type", "application/json; charset=utf-8"); response.end(JSON.stringify({ status: "claimed", manualId: "manual-1" })); return; }
+    if (url.pathname === "/api/onboarding/claims/intent-1" && request.method === "POST") { finalizeCalls += 1; if (finalizeCalls === 1) { response.writeHead(503, { "content-type": "application/json; charset=utf-8" }); response.end(JSON.stringify({ status: "pending" })); return; } response.setHeader("content-type", "application/json; charset=utf-8"); response.end(JSON.stringify({ status: "claimed", manualId: "manual-1" })); return; }
     response.writeHead(404).end();
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -586,12 +591,15 @@ test("onboarding retries a pending finalize without re-uploading or creating a n
     await page.getByRole("button", { name: "この内容で保存する" }).click();
     await page.getByRole("button", { name: "同じ操作で再試行" }).waitFor();
     assert.deepEqual(await page.evaluate(() => JSON.parse(sessionStorage.getItem("meccha-manual:onboarding-operation")).entries[0].claimStatus), "finalize-pending");
-    await page.goto(`${baseUrl}/onboarding/continue#handoff=${handoff}&extensionId=${extensionId}`);
-    await page.locator("#bootstrap").click();
-    await page.getByRole("button", { name: "同じ保存を再開する" }).click();
+    await reopenPendingSave(page, `${baseUrl}/onboarding/continue#handoff=${handoff}&extensionId=${extensionId}`);
+    const resume = page.getByRole("button", { name: "同じ保存を再開する" });
+    await resume.waitFor();
+    assert.equal(statusCalls, 1);
+    assert.equal(finalizeCalls, 1, "checking the pending save must not resend it");
+    await resume.click();
     await page.getByText("保存した手順書を開いて、続きから編集できます。").waitFor();
     assert.equal(intentCalls, 1, `intent=${intentCalls} finalize=${finalizeCalls} status=${statusCalls}`);
-    assert.ok(finalizeCalls >= 1, `intent=${intentCalls} finalize=${finalizeCalls} status=${statusCalls}`);
+    assert.equal(finalizeCalls, 2, `intent=${intentCalls} finalize=${finalizeCalls} status=${statusCalls}`);
     assert.equal(statusCalls, 1, `intent=${intentCalls} finalize=${finalizeCalls} status=${statusCalls}`);
   } finally {
     await context?.close();
