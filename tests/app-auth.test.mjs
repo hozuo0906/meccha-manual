@@ -1021,12 +1021,13 @@ test("D1の参加先を選んでも一覧は自分の保存先を示し、管理
       assert.match(html, /閲覧者も、ここに保存した原稿を読めます/u);
       assert.match(html, /共有を停止.*停止の完了を確認.*権限を戻すと、停止していないリンクが再び使える/u);
       assert.match(html, /リンクを発行した人か管理できる人に停止を依頼/u);
+      assert.match(html, /id="member-shares">この保存先の配布リンクを確認/u);
       assert.equal(html.includes("退任時は新しい管理責任者に利用停止を依頼"), role === "owner");
       for (const action of role === "owner" ? ["save", "stop", "transfer"] : ["save", "stop"]) {
         assert.match(html, new RegExp(`id="member-${action}-${editor.userId}"[^>]*aria-describedby="member-handoff-note"`));
       }
     } else {
-      assert.doesNotMatch(html, /member-add-form|member-handoff-note|担当者を変更する前に/u);
+      assert.doesNotMatch(html, /member-add-form|member-handoff-note|member-shares|担当者を変更する前に/u);
     }
   }
 });

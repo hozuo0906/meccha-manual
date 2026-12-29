@@ -1,4 +1,5 @@
-export const APP_ASSET_VERSION = "sha256-40c7350c280cd302";
+export const APP_ASSET_VERSION = "sha256-07f5faa58fc411e1";
+import { WORKSPACE_SHARES_CSS, WORKSPACE_SHARES_JS } from "./workspace-share-assets.ts";
 
 export const APP_HTML = `<!doctype html>
 <html lang="ja">
@@ -1196,9 +1197,12 @@ a.nav-item:hover {
 
 @media(max-width:900px){.sidebar{gap:12px;padding:16px}.sidebar .brand .logo-mark{width:32px;height:32px}.sidebar .brand{font-size:14px;gap:10px}.sidebar .brand .logo-mark span{font-size:19px}.sidebar .nav{grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}.sidebar .nav-item{font-size:13px;min-height:44px;padding:0 8px}.sidebar .user-box{display:flex;align-items:center;gap:12px;font-size:12px}.sidebar .user-box>span{flex:1;min-width:0}.sidebar .user-box>button{flex:none;min-height:44px;padding:8px 12px;font-size:12px}}
 
+${WORKSPACE_SHARES_CSS}
 `;
 
 export const APP_JS = `
+${WORKSPACE_SHARES_JS}
+let inventoryAnchorHandled = false;
 const app = document.getElementById("app");
 const recordingGuide = document.getElementById("recording-guide");
 
@@ -2308,8 +2312,9 @@ function renderWorkspaceMembers(currentWorkspace) {
   const roleHelp = '<p id="member-role-help" class="muted permission-note">管理者：メンバー管理と設定ができます。編集者：手順書を作成・編集できます。閲覧者：手順書の閲覧だけができます。</p>';
   const handoff = canManage && usesD1ManualSurface() && !manualMigrationInProgress()
     ? '<div class="member-handoff"><strong>担当者を変更する前に</strong>' +
-      '<p id="member-handoff-note">手順書の「共有設定」で不要なリンクの「共有を停止」を押し、停止の完了を確認してください。権限を戻すと、停止していないリンクが再び使える場合があります。</p>' +
-      '<p>「自分の保存先」にない手順書は、リンクを発行した人か管理できる人に停止を依頼してください。</p>' +
+      '<p id="member-handoff-note">この保存先の配布リンクを開き、不要な共有を停止して、停止の完了を確認してください。権限を戻すと、停止していないリンクが再び使える場合があります。</p>' +
+      '<p>発行時の題名や控え番号で照合できます。見分けがつかないときは、リンクを発行した人か管理できる人に停止を依頼してください。</p>' +
+      '<button type="button" class="secondary-button" id="member-shares">この保存先の配布リンクを確認</button>' +
       (state.currentUserRole === "owner" ? '<p>移管後も、元の管理責任者は管理者として残ります。退任時は新しい管理責任者に利用停止を依頼してください。</p>' : '') +
       '</div>'
     : '';
@@ -3912,6 +3917,12 @@ function renderShell(session, notice = "", noticeKind = "notice", focusId = null
                     ? '<p class="muted">現在選択中：' + escapeHtml(currentWorkspace.name) + '</p>'
                     : '<p class="muted">利用中のワークスペースがありません。管理者に確認してください。</p>') +
                 '</div>' +
+                  (currentWorkspace && usesD1ManualSurface(session) && !manualMigration
+                    ? '<div class="share-entry">' +
+                        '<div><strong>配布リンク</strong><p>権限を変えてもリンクは停止されません。交代前に不要なリンクを停止してください。</p></div>' +
+                        '<button type="button" id="workspace-shares" class="secondary-button">配布リンクを確認・停止</button>' +
+                      '</div>'
+                    : '') +
                 '<div class="table-scroll" role="region" tabindex="0" aria-label="所属ワークスペース一覧">' +
                   '<table class="table"><caption class="visually-hidden">所属ワークスペース一覧</caption><thead><tr><th scope="col">名前</th><th scope="col">状態</th><th scope="col">作成日</th></tr></thead><tbody>' + rows + '</tbody></table>' +
                 '</div>'
@@ -3980,6 +3991,16 @@ function renderShell(session, notice = "", noticeKind = "notice", focusId = null
     }
   });
   document.getElementById("current-workspace")?.addEventListener("change", selectCurrentWorkspace);
+  for (const id of ["workspace-shares", "member-shares"]) {
+    const trigger = document.getElementById(id);
+    if (currentWorkspace) trigger?.addEventListener("click", () => openWorkspaceShares(currentWorkspace, trigger));
+  }
+  // The library points at the workspace selector. Following a link never
+  // loads the inventory or chooses a workspace on somebody's behalf.
+  if (!inventoryAnchorHandled && window.location?.hash === "#workspace-shares") {
+    inventoryAnchorHandled = true;
+    if (!focusId && !effectiveNotice) document.getElementById("workspace-shares")?.focus();
+  }
   document.getElementById("members-reload-button")?.addEventListener("click", () => {
     if (currentWorkspace?.id) loadWorkspaceMembers(currentWorkspace.id, { focusId: "members-reload-button" });
   });

@@ -598,7 +598,7 @@ async function cloudManualPage(request: Request, env: Env): Promise<Response> {
   }
   try {
     const workspace = await auth.repository.getPersonalWorkspace(auth.actorId);
-    return htmlResponse(renderCloudManualsPage({ workspaceId: workspace.id, assetVersion: APP_ASSET_VERSION }));
+    return htmlResponse(renderCloudManualsPage({ workspaceId: workspace.id, expectedUserId: auth.actorId, assetVersion: APP_ASSET_VERSION }));
   } catch (error) {
     if (error instanceof D1RepositoryError && error.code === "personal_workspace_unavailable") {
       throw new AppError(403, "PERSONAL_WORKSPACE_UNAVAILABLE", "Personal Workspaceを利用できないため、手順書を表示できません。");

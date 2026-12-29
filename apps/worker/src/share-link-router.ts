@@ -1248,9 +1248,92 @@ async function rateLimit(request: Request, env: ShareLinkEnv, tokenHash: string)
 interface ShareRow { id: string; workspace_id: string; manual_id: string; published_revision_id: string; source_draft_revision_id: string; source_content_version: string; token_hash: string; passcode_salt: string; passcode_hash: string; expires_at: string; revoked_at: string | null; created_by: string; operation_id: string; }
 interface GrantRow { id: string; share_link_id: string; token_hash: string; workspace_id: string; manual_id: string; published_revision_id: string; expires_at: string; }
 
+// A workspace switch or a second login in another tab must not silently
+// change who performs a confirmed operation. This header is only a precondition.
+function checkManagerSession(request: Request, actorId: string, required = false): void {
+  const expected = request.headers.get("X-Expected-User-Id");
+  if ((required || expected !== null) && expected !== actorId) {
+    throw new ShareError(403, "SHARE_SESSION_CHANGED", "ログイン中のアカウントを確認し、一覧を開き直してください。");
+  }
+}
+
+const SHARE_MANAGERS = `
+  SELECT wm.workspace_id, wm.application_id, wm.role
+  FROM workspace_members wm
+  JOIN identities i ON i.application_id = wm.application_id AND i.status = 'active'
+  JOIN workspaces w ON w.id = wm.workspace_id AND w.status = 'active'
+  WHERE wm.workspace_id = ?1 AND wm.application_id = ?2
+    AND wm.status = 'active' AND wm.role IN ('owner','admin','editor')
+`;
+
+function searchBoundary(value: unknown): { createdAt: string; shareLinkId: string } | null {
+  if (value === undefined) return null;
+  const invalid = new ShareError(400, "SHARE_CURSOR_INVALID", "一覧の先頭からやり直してください。");
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length !== 2) throw invalid;
+  const { createdAt, shareLinkId } = value as Record<string, unknown>;
+  if (typeof createdAt !== "string" || !Number.isFinite(Date.parse(createdAt)) ||
+      new Date(createdAt).toISOString() !== createdAt) throw invalid;
+  return { createdAt, shareLinkId: id(shareLinkId, "SHARE_CURSOR_INVALID") };
+}
+
+interface ManagedShareRow {
+  role: "owner" | "admin" | "editor";
+  manual_id: string | null;
+  id: string | null;
+  issued_title: string;
+  current_title: string;
+  created_at: string;
+  expires_at: string;
+}
+
+// Read-only POST keeps the query out of the URL. The left join distinguishes
+// a permitted search with no matches from a lost membership in the same read.
+async function searchShares(request: Request, env: ShareLinkEnv, workspaceId: string): Promise<Response> {
+  assertSameOrigin(request, env);
+  const { actorId, database } = await actor(request, env);
+  checkManagerSession(request, actorId, true);
+  const body = await readJson(request);
+  const query = body.query === undefined ? "" : body.query;
+  if (Object.keys(body).some(key => key !== "query" && key !== "after") ||
+      typeof query !== "string" || Array.from(query).length > 200 || /[\u0000-\u001f\u007f-\u009f]/u.test(query)) {
+    throw new ShareError(400, "SHARE_QUERY_INVALID", "題名または控え番号を200文字以内で指定してください。");
+  }
+  const after = searchBoundary(body.after);
+  const limit = 20;
+  const page = await database.prepare(`
+    WITH manager AS (${SHARE_MANAGERS}), matches AS (
+      SELECT s.id, s.manual_id, r.title AS issued_title, d.title AS current_title, s.created_at, s.expires_at
+      FROM manager a
+      JOIN share_links s ON s.workspace_id = a.workspace_id AND s.revoked_at IS NULL
+      JOIN manuals m ON m.id = s.manual_id AND m.workspace_id = s.workspace_id AND m.archived_at IS NULL
+      JOIN manual_revisions r ON r.id = s.published_revision_id AND r.workspace_id = s.workspace_id
+        AND r.manual_id = s.manual_id AND r.state = 'published'
+      JOIN manual_revisions d ON d.id = m.current_draft_revision_id AND d.workspace_id = m.workspace_id
+        AND d.manual_id = m.id AND d.state = 'draft'
+      WHERE s.workspace_id = ?1 AND (a.role IN ('owner','admin') OR s.created_by = a.application_id)
+        AND (?3 = '' OR s.id = lower(?3) OR
+          (?7 = 0 AND (instr(lower(r.title), lower(?3)) OR instr(lower(d.title), lower(?3)))))
+        AND (?4 IS NULL OR s.created_at < ?4 OR (s.created_at = ?4 AND s.id < ?5))
+      ORDER BY s.created_at DESC, s.id DESC LIMIT ?6
+    )
+    SELECT a.role, p.* FROM manager a LEFT JOIN matches p ON 1 = 1
+    ORDER BY p.created_at DESC, p.id DESC
+  `).bind(workspaceId, actorId, query.trim(), after?.createdAt ?? null, after?.shareLinkId ?? null, limit + 1, UUID.test(query.trim()) ? 1 : 0).all<ManagedShareRow>();
+  const first = page.results[0];
+  if (!first) throw new ShareError(403, "ACCESS_FORBIDDEN", "このワークスペースの配布リンクを確認する権限がありません。");
+  const items = page.results.slice(0, limit).flatMap(row => row.id && row.manual_id ? [{
+    manualId: row.manual_id, shareLinkId: row.id, issuedTitle: row.issued_title, currentTitle: row.current_title,
+    createdAt: row.created_at, expiresAt: row.expires_at
+  }] : []);
+  const last = items.at(-1);
+  const next = last && page.results.length > limit ? { createdAt: last.createdAt, shareLinkId: last.shareLinkId } : null;
+  return json({ workspaceId, scope: first.role === "editor" ? "mine" : "workspace", items, next });
+}
+
 async function createShare(request: Request, env: ShareLinkEnv, workspaceId: string, manualId: string): Promise<Response> {
   assertSameOrigin(request, env);
   const { actorId, database } = await actor(request, env);
+  checkManagerSession(request, actorId);
   await ensureManager(database, actorId, workspaceId, manualId);
   const body = await readJson(request);
   if (Object.keys(body).some((key) => !["operationId", "token", "passcode", "expiresAt", "expectedDraftRevisionId", "expectedContentVersion", "confirmed"].includes(key))) throw new ShareError(400, "INPUT_INVALID", "指定できない項目が含まれています。");
@@ -1298,6 +1381,7 @@ async function createShare(request: Request, env: ShareLinkEnv, workspaceId: str
 async function revokeShare(request: Request, env: ShareLinkEnv, workspaceId: string, manualId: string): Promise<Response> {
   assertSameOrigin(request, env);
   const { actorId, database } = await actor(request, env);
+  checkManagerSession(request, actorId);
   await ensureManager(database, actorId, workspaceId, manualId);
   const body = await readJson(request);
   if (Object.keys(body).some((key) => key !== "shareLinkId")) throw new ShareError(400, "INPUT_INVALID", "指定できない項目が含まれています。");
@@ -1314,20 +1398,32 @@ async function revokeShare(request: Request, env: ShareLinkEnv, workspaceId: str
 
 async function shareMetadata(request: Request, env: ShareLinkEnv, workspaceId: string, manualId: string): Promise<Response> {
   const { actorId, database } = await actor(request, env);
-  const actorRole = await ensureManager(database, actorId, workspaceId, manualId);
-  // A revoked link can have the same timestamp as its replacement. An
-  // expired but unrevoked link still needs to be available for stopping.
+  const checking = request.headers.get("X-Share-Check-Id");
+  checkManagerSession(request, actorId, checking !== null);
+  const selectedId = checking === null ? null : id(checking, "SHARE_LINK_ID_INVALID");
+  // Recheck the membership in the read itself. Only the issuer or an
+  // administrator may see the title at issue time, even on revalidation.
   const row = await database.prepare(`
-    SELECT s.id, s.expires_at, s.revoked_at, s.permission
-    FROM share_links s
-    WHERE s.workspace_id = ?1 AND s.manual_id = ?2 AND (s.created_by = ?3 OR ?4 IN ('owner','admin'))
+    WITH manager AS (${SHARE_MANAGERS})
+    SELECT s.id, s.created_at, s.expires_at, s.revoked_at, s.permission, r.title AS issued_title
+    FROM manager a
+    JOIN manuals m ON m.workspace_id = a.workspace_id AND m.id = ?3 AND m.archived_at IS NULL
+    LEFT JOIN share_links s ON s.workspace_id = m.workspace_id AND s.manual_id = m.id
+      AND (s.created_by = a.application_id OR a.role IN ('owner','admin'))
+      -- A replacement still in circulation takes priority. Once it too has
+      -- been revoked, verify only the requested receipt, not an unrelated one.
+      AND (?4 IS NULL OR s.revoked_at IS NULL OR s.id = ?4)
+    LEFT JOIN manual_revisions r ON r.id = s.published_revision_id AND r.workspace_id = s.workspace_id
+      AND r.manual_id = s.manual_id AND r.state IN ('published','superseded')
     ORDER BY (s.revoked_at IS NULL) DESC, s.created_at DESC, s.id DESC
     LIMIT 1
-  `).bind(workspaceId, manualId, actorId, actorRole).first<{
-    id: string; expires_at: string; revoked_at: string | null; permission: "read_only";
+  `).bind(workspaceId, actorId, manualId, selectedId).first<{
+    id: string | null; created_at: string; expires_at: string; revoked_at: string | null; permission: "read_only"; issued_title: string | null;
   }>();
-  if (!row) return json({ share: null });
-  return json({ share: { shareLinkId: row.id, expiresAt: row.expires_at, revokedAt: row.revoked_at, permission: row.permission, viewerPath: "/s/" } });
+  if (!row) throw new ShareError(403, "ACCESS_FORBIDDEN", "この操作を行う権限がありません。");
+  if (!row.id) return json({ share: null });
+  return json({ share: { shareLinkId: row.id, issuedTitle: row.issued_title, createdAt: row.created_at,
+    expiresAt: row.expires_at, revokedAt: row.revoked_at, permission: row.permission, viewerPath: "/s/" } });
 }
 
 async function resolveShare(request: Request, env: ShareLinkEnv): Promise<Response> {
@@ -1392,6 +1488,13 @@ export async function handleShareLinkRoute(request: Request, env: ShareLinkEnv):
   if (path === "/s/assets/share.js" && request.method === "GET") return new Response(SHARE_JS, { headers: { ...JSON_HEADERS, "content-type": "application/javascript; charset=utf-8" } });
   if (path === "/s/assets/editor-tools.js" && request.method === "GET") return new Response(EDITOR_TOOLS_JS, { headers: { ...JSON_HEADERS, "content-type": "application/javascript; charset=utf-8" } });
   const resolve = path === "/s/api/resolve";
+  const search = path.match(/^\/api\/workspaces\/([^/]+)\/share-links\/search$/u);
+  if (search) {
+    try {
+      if (request.method !== "POST") throw new ShareError(405, "METHOD_NOT_ALLOWED", "この操作には対応していません。");
+      return await searchShares(request, env, id(search[1], "WORKSPACE_ID_INVALID"));
+    } catch (error) { return errorResponse(error); }
+  }
   if (/^\/s\/api\/logos\/[^/]+$/u.test(path) || resolve || path === "/s/api/content" || /^\/s\/api\/assets\/[^/]+$/u.test(path) || /^\/api\/workspaces\/[^/]+\/manuals\/[^/]+\/share-links$/u.test(path)) {
     try {
       const management = path.match(/^\/api\/workspaces\/([^/]+)\/manuals\/([^/]+)\/share-links$/u);

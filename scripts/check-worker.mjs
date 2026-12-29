@@ -1,7 +1,9 @@
 import { readFile } from "node:fs/promises";
+import { APP_CSS, APP_HTML, APP_JS } from "../apps/worker/src/app-assets.ts";
 
 const worker = await readFile("apps/worker/src/index.ts", "utf8");
-const appAssets = await readFile("apps/worker/src/app-assets.ts", "utf8");
+const appSource = await readFile("apps/worker/src/app-assets.ts", "utf8");
+const appAssets = [appSource, APP_HTML, APP_CSS, APP_JS].join("\n");
 
 const requiredWorkerSnippets = [
   "import { APP_CSS, APP_HTML, APP_JS } from \"./app-assets.ts\"",
@@ -120,15 +122,15 @@ if (/Test1234|test@example/.test(worker) || /Test1234|test@example/.test(appAsse
   errors.push("Test credentials must not be embedded in the public Worker UI.");
 }
 
-const appJsMatch = appAssets.match(/export const APP_JS = `([\s\S]*)`;\s*$/);
-if (!appJsMatch) {
-  errors.push("APP_JS template not found in app-assets.ts.");
-} else {
-  try {
-    new Function(appJsMatch[1]);
-  } catch (error) {
-    errors.push(`APP_JS syntax error: ${error.message}`);
-  }
+// Parse the exact script served to browsers, including the composed
+// workspace share controls and the template's resolved escape sequences.
+if (!APP_JS.includes("function openWorkspaceShares(")) {
+  errors.push("Workspace share controls missing from APP_JS.");
+}
+try {
+  new Function(APP_JS);
+} catch (error) {
+  errors.push(`APP_JS syntax error: ${error.message}`);
 }
 
 if (errors.length > 0) {
