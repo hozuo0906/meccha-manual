@@ -720,6 +720,7 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
       .cloud-step textarea {
         max-height:clamp(48px,100cqh - max(92px,4.5rem),400px);
       }
+      .cloud-step textarea[data-fits-pane] {max-height:min(400px,100cqh + 16px)}
     }
     @media (max-height:480px), (min-width:761px) and (max-height:820px) {
       .cloud-step textarea {min-height:min(72px,max(48px,100cqh))}
@@ -1790,11 +1791,16 @@ export const CLOUD_MANUAL_JS = `(() => {
       editor.scrollTop += Math.floor(step.top - bounds.top);
     }
     const view = pane.getBoundingClientRect();
-    const box = control.getBoundingClientRect();
     const gap = 6;
     const space = view.height - 2 * gap;
-    let { top, bottom } = box;
-    if (control.matches("textarea")) {
+    const instruction = control.matches("textarea");
+    if (instruction && innerWidth <= 760) {
+      // Prefer a complete instruction to a second scroll area when it fits.
+      const fullHeight = control.scrollHeight + control.offsetHeight - control.clientHeight;
+      control.toggleAttribute("data-fits-pane", fullHeight <= Math.min(space, 400));
+    }
+    let { top, bottom } = control.getBoundingClientRect();
+    if (instruction) {
       const label = control.closest(".manual-instruction")?.getBoundingClientRect();
       if (label && bottom - label.top <= space) top = label.top;
       const actions = includeActions && control.closest(".cloud-step")?.querySelector(".cloud-step-actions");

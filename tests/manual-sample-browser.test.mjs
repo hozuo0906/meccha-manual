@@ -331,6 +331,13 @@ test("unauthenticated sample edits only in memory, resets fixture and sends zero
             label.top >= pane.top + 5 && actions.bottom + 5 <= pane.bottom;
         }), "at twice the text size show the label, insertion point and controls when editing starts");
         await page.evaluate(() => { document.documentElement.style.removeProperty("font-size"); });
+        await field.fill(Array.from({length:10}, (_, n) => "照合する項目 " + (n + 1)).join("\n"));
+        await field.press("Control+End");
+        await page.waitForFunction(() => {
+          const el = document.querySelector(".cloud-step textarea");
+          const box = el.getBoundingClientRect(), pane = el.closest(".manual-step-center").getBoundingClientRect();
+          return el.scrollHeight <= el.clientHeight + 1 && box.top >= pane.top + 5 && box.bottom <= pane.bottom - 5;
+        });
         await page.setViewportSize({ width, height });
         const long = "備品名と返却日を照合します。".repeat(28);
         await field.fill(long);
