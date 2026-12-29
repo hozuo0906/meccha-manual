@@ -48,10 +48,10 @@ button.danger:enabled:hover {color:#922c25;background:#fff1ee;border-color:#b647
 .sr-only,.cloud-message[data-quiet=true] {position:absolute;width:1px;height:1px;overflow:hidden;margin:0;padding:0;clip-path:inset(50%);white-space:nowrap}
 .cloud-note,.manual-list-meta,.expiry-preview {font-size:14px;line-height:1.65;color:var(--manual-muted)}
 .cloud-message {margin:0;padding:12px 16px;background:#eaf8fb;color:#254b56;font-size:14px;overflow-wrap:anywhere}
-.cloud-message.success,.share-feedback[data-kind=success] {color:#086045;background:#e9f8f0}
-.cloud-message.warning,.share-feedback[data-kind=warning] {color:#774700;background:#fff3d9}
+.cloud-message.success,:is(.share-feedback,.share-copy-feedback)[data-kind=success] {color:#086045;background:#e9f8f0}
+.cloud-message.warning,:is(.share-feedback,.share-copy-feedback)[data-kind=warning] {color:#774700;background:#fff3d9}
 .cloud-message.error,.share-feedback[data-kind=error] {color:#992e24;background:#fff1ee}
-.cloud-message:empty,.share-feedback:empty,.share-summary:empty {display:none}
+.cloud-message:empty,.share-feedback:empty,.share-copy-feedback:empty,.share-summary:empty {display:none}
 
 /* The library is also available as a non-destructive switcher while editing. */
 .cloud-shell:not(.is-editing) {max-width:1024px;margin:0 auto;padding:26px 32px 48px}
@@ -92,17 +92,37 @@ button.danger:enabled:hover {color:#922c25;background:#fff1ee;border-color:#b647
   .unavailable-library nav {margin-top:8px;gap:4px 10px}
 }
 .share-handover .share-reference {border-top:1px solid #c7d9d8;margin-top:16px;padding-top:12px}
-.share-reference {display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;font-size:13px;color:var(--manual-muted)}
-.share-reference b {width:100%;font-weight:600;color:var(--manual-ink)}
-.share-reference span {user-select:all;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
-.manual-share-drawer .share-reference button {min-height:44px;padding:5px 10px;font-size:13px}
-.share-reference .receipt-status {flex:1 0 100%;font-size:13px;color:var(--manual-teal);line-height:1.55;margin:0;scroll-margin-block:8px}
+.share-reference {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px 10px;color:var(--manual-muted)}
+.share-reference b {font-size:.9375rem;font-weight:650;line-height:1.5;color:var(--manual-ink)}
+.share-reference span {grid-column:1/-1;user-select:all;overflow-wrap:anywhere;font-size:.875rem;font-variant-numeric:tabular-nums}
+.manual-share-drawer .share-reference button {
+  grid-column:2;grid-row:1;min-height:44px;padding:6px 12px;color:var(--manual-teal);border-color:var(--manual-teal)
+}
+.share-reference .receipt-status {
+  grid-column:1/-1;display:grid;gap:2px;margin:4px 0 0;padding:10px 12px;border-radius:8px;line-height:1.55;
+  background:var(--manual-mint);color:#104f47;font-size:.875rem;text-wrap:pretty;scroll-margin-block:8px
+}
+.share-reference .receipt-status strong {font-weight:700}
 .share-reference .receipt-status:empty {display:none}
-.share-reference .receipt-status[data-kind=warning] {color:#874208}
+.share-reference .receipt-status[data-kind=warning] {color:#754000;background:#fff3d9}
+.share-reference .receipt-brief {display:none}
+.share-reference:has(.receipt-status[tabindex="0"]:not(:empty)) b {display:none}
+.share-reference:has(.receipt-status[data-clipped]:not(:empty)) b {grid-area:1/1;visibility:hidden}
+.share-reference:has(.receipt-status:is([tabindex="0"],[data-clipped]):not(:empty)) .receipt-brief {
+  grid-area:1/1;
+  display:flex;align-items:center;gap:4px;font-size:.8125rem;font-weight:650;line-height:1.25;font-style:normal;color:var(--manual-teal)
+}
+.share-reference:has(.receipt-status[data-kind=warning]) .receipt-brief {color:#754000}
+.share-reference:has(.receipt-status[tabindex="0"]) {align-items:start}
+.share-reference .receipt-status:focus-visible {outline-offset:1px}
+@media(prefers-reduced-motion:no-preference) and (forced-colors:none) {
+  .share-reference .receipt-status:not(:empty) {animation:receipt-confirmed 150ms cubic-bezier(.1,.9,.2,1)}
+  @keyframes receipt-confirmed {from{transform:translateY(3px)}}
+}
 @media(max-width:410px) {
-  .share-handover .share-reference {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 6px;margin-top:10px;padding-top:8px}
-  .share-handover .share-reference button {grid-row:1;grid-column:2}
-  .share-handover .share-reference :is(span,.receipt-status) {grid-column:1/-1}
+  .share-handover .share-reference {gap:3px 6px;margin-top:10px;padding-top:8px}
+  .share-reference b {font-size:.8125rem}
+  .manual-share-drawer .share-reference button {padding-inline:9px;font-size:13px}
 }
 .manual-share-drawer button[data-share-copy][aria-disabled=true] {cursor:progress;color:#43575b;background:#eef2f2}
 .manual-list-handover {display:block;margin-top:4px;font-size:13px;font-weight:600;color:#874208}
@@ -451,10 +471,12 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
 .manual-share-drawer {
   box-sizing:border-box;position:fixed;z-index:20;right:0;top:0;bottom:0;width:min(434px,100vw);
   background:white;box-shadow:0 0 0 100vmax #15262b40,-10px 0 48px #10272a1f;
-  padding:24px;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;animation:manual-drawer 200ms cubic-bezier(.33,0,.1,1);
+  padding:24px;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;animation:manual-drawer 180ms cubic-bezier(.33,0,.1,1);
 }
-.share-titlebar {display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:20px}
-.manual-share-drawer h3 {font-size:22px;line-height:44px;margin:0}
+.share-titlebar {display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:20px}
+.manual-share-drawer h3 {font-size:22px;line-height:44px;margin:0 auto 0 0}
+.share-titlebar button.receipt-jump {padding:6px 8px;gap:4px;color:var(--manual-teal);border-color:transparent}
+.share-titlebar .receipt-jump .manual-icon {width:16px;height:16px}
 .share-summary {display:grid;clear:both;gap:4px;background:var(--manual-canvas);border-radius:10px;padding:14px 16px;line-height:1.55}
 .share-summary span {font-size:13px;color:var(--manual-muted)}
 .share-summary .edition-note {margin:4px 0 0;color:var(--manual-ink);font-size:14px;line-height:1.7;text-wrap:pretty}
@@ -462,7 +484,13 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
   display:flex;flex-wrap:wrap;align-items:baseline;gap:0 8px;
   padding-block:4px;font-size:15px;color:var(--manual-ink);font-weight:600;overflow-wrap:anywhere
 }
-.share-summary :is(.saved-source,.issued-title) b {font-size:13px;font-weight:500;color:var(--manual-muted)}
+.share-summary :is(.saved-source,.issued-title) b {font-size:13px;font-weight:650;color:var(--manual-muted)}
+.share-summary .issued-title b {color:var(--manual-teal)}
+.share-summary .issued-title b::before,.share-summary .saved-source b::before {
+  display:inline-block;content:"";width:7px;height:7px;border-radius:50%;border:2px solid currentColor;
+  box-sizing:border-box;vertical-align:.1em;margin-right:5px
+}
+.share-summary .issued-title b::before {background:currentColor}
 .share-summary :is(.saved-source,.issued-title) bdi {flex:1 0 100%;min-width:0}
 .share-summary .issued-title + .saved-source {border-top:1px solid #c7d9d8}
 .share-summary time {margin-left:auto;font-size:13px;font-weight:500;color:var(--manual-muted);font-variant-numeric:tabular-nums}
@@ -471,7 +499,7 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
 .share-audience span {display:block;text-wrap:pretty}
 .share-summary .source-readers {display:inline-block;margin-inline-start:10px}
 .share-audience b {font-weight:600;color:var(--manual-ink)}
-.share-feedback {border-radius:10px;padding:12px;background:var(--manual-canvas);font-size:14px;scroll-margin-block:8px;text-wrap:balance;white-space:pre-line}
+.share-feedback,.share-copy-feedback {border-radius:10px;padding:12px;background:var(--manual-canvas);font-size:14px;scroll-margin-block:8px;text-wrap:balance;white-space:pre-line}
 .share-form {display:grid;gap:16px}
 #share-permissions {
   margin:0;padding:10px 12px;border-radius:8px;background:var(--manual-mint);color:var(--manual-ink);
@@ -682,6 +710,13 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
   .manual-editor {overflow-y:auto}
   .manual-workspace {min-height:136px}
   .manual-step-center {overscroll-behavior-y:auto}
+}
+@media screen and (max-width:319px) {
+  .manual-share-drawer {padding-inline:10px}
+  .share-titlebar {gap:4px}
+  .manual-share-drawer h3 {font-size:18px}
+  .share-titlebar button.secondary {padding-inline:5px}
+  .share-titlebar .receipt-jump .manual-icon {display:none}
 }
 @media(min-height:240px) {
   .manual-share-drawer {--share-top:24px;padding-block-start:0;scroll-padding-block-start:calc(var(--share-top) + 54px)}
@@ -1103,6 +1138,17 @@ export const CLOUD_MANUAL_JS = `(() => {
     }
   }
   function setMessage(text, kind = "", linkHint = false, copyResult = false) {
+    // A late clipboard result must not replace a stop or permission warning.
+    // Keep the two announcements independent until the next copy.
+    if (copyResult && !message.hasAttribute("data-link-hint") && message.matches(".warning,.error")) {
+      const feedback = detail?.querySelector(".share-copy-feedback");
+      if (feedback && shareOpen) {
+        feedback.dataset.kind = kind;
+        feedback.textContent = text;
+        feedback.scrollIntoView({block:"nearest"});
+      }
+      return;
+    }
     message.toggleAttribute("data-copy-result", copyResult);
     // Clearing an expired link must not dismiss an unrelated warning (such as a failed stop).
     message.toggleAttribute("data-link-hint", linkHint);
@@ -1448,19 +1494,57 @@ export const CLOUD_MANUAL_JS = `(() => {
     return stop;
   }
   function clearCopyResult(panel) {
+    const feedback = panel.querySelector(".share-copy-feedback");
+    if (feedback) feedback.textContent = "";
     const receipt = panel.querySelector(".receipt-status");
-    if (receipt) receipt.textContent = "";
+    if (receipt) {
+      const reading = document.activeElement === receipt;
+      receipt.textContent = "";
+      receipt.removeAttribute("tabindex");
+      receipt.removeAttribute("data-clipped");
+      if (reading && !panel.hidden) {
+        const target = receipt.closest(".share-reference").querySelector("button:enabled") ||
+          panel.querySelector(".share-titlebar button:enabled:not([hidden])");
+        target?.focus({ preventScroll:true });
+        fitShareReceipt(panel);
+      }
+    }
     if (message.hasAttribute("data-copy-result")) setMessage("");
   }
   // Both buttons write to the same clipboard. Keep one current result and
   // never put either the URL or the identifier in status text.
+  // A drawer or a receipt can be replaced while the browser is asking
+  // permission. Only the pending state is shared, never the copied text.
+  let pendingCopy = null;
+  function syncCopyActivity(panel) {
+    for (const control of panel?.querySelectorAll("button[data-share-copy]") || []) {
+      if (pendingCopy) {
+        control.setAttribute("aria-disabled", "true");
+        control.setAttribute("aria-busy", "true");
+        control.title = "前のコピーを処理しています";
+      } else {
+        control.removeAttribute("aria-disabled");
+        control.removeAttribute("aria-busy");
+        control.removeAttribute("title");
+      }
+    }
+  }
   async function copyForHandover(button, text, available, done) {
     const panel = button.closest(".share-panel");
-    if (!panel || panel.hasAttribute("data-copying") || !available()) return;
-    panel.setAttribute("data-copying", "");
-    const controls = () => panel.querySelectorAll("button[data-share-copy]");
-    for (const control of controls()) control.setAttribute("aria-disabled", "true");
+    if (!panel || !available() || pendingCopy) return;
+    const attempt = { moved:false };
+    pendingCopy = attempt;
+    syncCopyActivity(panel);
     clearCopyResult(panel);
+    // A permission prompt can outlive this choice. Never select a URL over
+    // a receipt the user has since chosen, or announce an obsolete result.
+    const selection = () => {
+      const value = document.getSelection();
+      return value?.rangeCount && !value.isCollapsed ? value.getRangeAt(0) : null;
+    };
+    const before = selection();
+    const leave = () => { attempt.moved = true; };
+    button.addEventListener("blur", leave, { once:true });
     let copied = false, manualCopy = false;
     try {
       await navigator.clipboard.writeText(text);
@@ -1468,34 +1552,84 @@ export const CLOUD_MANUAL_JS = `(() => {
     } catch {
       // The caller selects the exact text beside its own button.
     } finally {
-      manualCopy = panel.getAttribute("data-copying") === "manual";
-      panel.removeAttribute("data-copying");
-      for (const control of controls()) control.removeAttribute("aria-disabled");
+      button.removeEventListener("blur", leave);
+      const after = selection();
+      manualCopy = attempt.moved || (after !== null && after !== before);
+      pendingCopy = null;
+      syncCopyActivity(detail?.querySelector(".manual-share-drawer"));
     }
     if (!manualCopy && button.isConnected && !document.hidden && available()) done(copied);
   }
+  // The receipt can move below the fold on rotation. Only follow its own
+  // focused action, never a different task in the drawer or the page behind it.
+  function syncReceiptBrief(panel) {
+    const result = panel.querySelector(".receipt-status:not(:empty)");
+    if (!result || panel.hidden) return;
+    // A user can return to the edition summary after copying. Indicate the
+    // outcome beside the button without pulling them back down the drawer.
+    const clipped = result.closest(".share-reference").getBoundingClientRect().bottom > panel.getBoundingClientRect().bottom;
+    result.toggleAttribute("data-clipped", clipped);
+  }
+  function fitShareReceipt(panel) {
+    if (!panel || panel.hidden || !panel.isConnected) return;
+    const jump = panel.querySelector(".receipt-jump");
+    const reference = panel.querySelector(".share-reference");
+    const copy = reference?.querySelector("button:enabled");
+    if (!copy) { jump.hidden = true; return; }
+    const edge = panel.getBoundingClientRect();
+    const bar = panel.querySelector(".share-titlebar");
+    const top = (getComputedStyle(bar).position === "sticky" ? bar.getBoundingClientRect().bottom : edge.top) + 7;
+    const bottom = edge.bottom - 7;
+    const result = reference.querySelector(".receipt-status");
+    // When the full message does not fit, echo the outcome beside the button.
+    // Let Tab reach the complete instructions before leaving the drawer.
+    if (result.textContent && result.scrollHeight + copy.offsetHeight + reference.querySelector("span").offsetHeight + 20 > bottom - top) {
+      result.tabIndex = 0;
+    } else if (result !== document.activeElement) result.removeAttribute("tabindex");
+    const button = copy.getBoundingClientRect();
+    const number = reference.querySelector("span").getBoundingClientRect();
+    const fromTop = Math.max(number.bottom, button.bottom) + panel.scrollTop;
+    const onJump = document.activeElement === jump;
+    jump.hidden = fromTop <= edge.bottom - 5;
+    if (onJump && jump.hidden) copy.focus({ preventScroll:true });
+    if (document.activeElement !== copy) { syncReceiptBrief(panel); return; }
+    const block = reference.getBoundingClientRect();
+    // Reveal the complete result when it fits, keeping the focus ring in
+    // view even when more space is required for enlarged text.
+    const start = block.height <= bottom - top ? block.top : button.top;
+    const delta = Math.max(0, block.bottom - bottom);
+    panel.scrollTop += Math.min(delta, start - top);
+    syncReceiptBrief(panel);
+  }
   function shareReceipt(linkId, active, disabled = false) {
     const reference = make("div", "", "share-reference");
-    reference.append(make("b", "管理者へ渡す控え番号"));
+    const brief = make("em", "", "receipt-brief");
+    brief.setAttribute("aria-hidden", "true");
+    reference.append(make("b", "管理者へ渡す控え番号"), brief);
     const number = make("span", linkId);
     const copy = make("button", "控え番号をコピー", "secondary");
     copy.type = "button";
     copy.disabled = disabled;
     const feedback = make("p", "", "receipt-status");
     feedback.setAttribute("role", "status");
-    const announce = (text, kind) => {
+    copy.addEventListener("focus", () => {
+      // Moving the target between pointerdown and pointerup cancels the click.
+      if (copy.matches(":focus-visible") && !copy.matches(":active")) fitShareReceipt(reference.closest(".manual-share-drawer"));
+    });
+    const announce = (title, instruction, kind) => {
       feedback.dataset.kind = kind;
-      feedback.textContent = text;
-      feedback.scrollIntoView({ block: "nearest" });
+      brief.replaceChildren(kind === "success" ? "コピー済み" : "手動コピー", icon("down"));
+      feedback.replaceChildren(make("strong", title), document.createTextNode(instruction));
+      fitShareReceipt(reference.closest(".manual-share-drawer"));
     };
     const available = () => reference.isConnected && shareOpen && !shareBusy && active();
     copy.setAttribute("data-share-copy", "");
     copy.addEventListener("click", () => copyForHandover(copy, linkId, available, copied => {
       if (copied) {
-        announce("控え番号だけをコピーしました。管理者は「配布リンクを確認・停止」で番号を検索できます。", "success");
+        announce("控え番号だけをコピーしました。", "管理者は「配布リンクを確認・停止」で番号を検索できます。", "success");
       } else {
         window.getSelection()?.selectAllChildren(number);
-        announce("控え番号を選択しました。番号だけコピーして管理者に伝えてください。", "warning");
+        announce("控え番号を選択しました。", "番号だけコピーして管理者に伝えてください。", "warning");
       }
     }));
     reference.append(number, copy, feedback);
@@ -2525,22 +2659,36 @@ export const CLOUD_MANUAL_JS = `(() => {
     form.addEventListener("keydown", (event) => { if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z" && !event.target.matches("input,textarea,[contenteditable=true]")) { event.preventDefault(); restoreEditorHistory(event.shiftKey ? redoStack : undoStack, event.shiftKey ? undoStack : redoStack); } });
     const panel = renderSharePanel(data, canEdit && mode.canWrite, expireShare);
     panel.classList.add("manual-share-drawer"); panel.hidden = !shareOpen;
+    panel.addEventListener("scroll", () => syncReceiptBrief(panel), { passive:true });
     panel.setAttribute("role", "dialog"); panel.setAttribute("aria-modal", "true");
     panel.addEventListener("copy", event => {
       if (event.defaultPrevented) return;
-      if (panel.hasAttribute("data-copying")) panel.setAttribute("data-copying", "manual");
       clearCopyResult(panel);
+      if (pendingCopy) {
+        // A submitted write may finish after this manual copy. It cannot
+        // be cancelled here, so never claim which value will win.
+        pendingCopy.moved = true;
+        setMessage("コピーが重なりました。処理が終わったら、送信する前に必要な項目をもう一度コピーしてください。", "warning", true, true);
+      }
     });
     const closeShare = make("button", "閉じる", "secondary"); closeShare.type = "button";
     const summary = make("div", "", "share-summary");
     const panelMessage = make("p", "", "share-feedback");
+    const copyFeedback = make("p", "", "share-copy-feedback");
+    copyFeedback.setAttribute("role", "status");
     panelMessage.tabIndex = -1;
     panelMessage.setAttribute("role", "status"); panelMessage.setAttribute("aria-live", "polite");
     const titlebar = make("div", "", "share-titlebar");
-    titlebar.append(panel.querySelector("#share-heading"), closeShare);
+    const jump = action("控え番号へ", "down", "secondary receipt-jump");
+    jump.hidden = true;
+    jump.addEventListener("click", () => {
+      panel.querySelector(".share-reference button:enabled")?.focus({ preventScroll:true });
+      fitShareReceipt(panel);
+    });
+    titlebar.append(panel.querySelector("#share-heading"), jump, closeShare);
     panel.prepend(titlebar, summary);
     const handover = make("div", "", "share-handover");
-    panel.append(panelMessage, handover);
+    panel.append(panelMessage, copyFeedback, handover);
     const refreshSummary = () => {
       summary.replaceChildren(); handover.replaceChildren();
       if (checkingStop(data.manual.id)) {
@@ -2594,6 +2742,7 @@ export const CLOUD_MANUAL_JS = `(() => {
       if (!panel.isConnected || detailData?.manual?.id !== data.manual.id) return true;
       clearTimeout(shareDeadlineTimer);
       shareToken = null;
+      const onReceipt = handover.contains(document.activeElement);
       const row = panel.querySelector(".share-link");
       if (row) {
         const focused = row.contains(document.activeElement);
@@ -2603,9 +2752,12 @@ export const CLOUD_MANUAL_JS = `(() => {
       }
       const note = panel.querySelector(".cloud-note");
       if (note) note.textContent = expiredNotice;
-      refreshSummary();
+      refreshSummary(); syncCopyActivity(panel);
+      copyFeedback.textContent = "";
       if (panelMessage.dataset.kind === "success" || panelMessage.hasAttribute("data-link-hint")) panelMessage.textContent = "";
       if (message.hasAttribute("data-link-hint")) setMessage("");
+      if (onReceipt && !panel.hidden) (handover.querySelector("button:enabled") || closeShare).focus({ preventScroll:true });
+      fitShareReceipt(panel);
       return true;
     }
     function watchShareDeadline() {
@@ -2619,6 +2771,7 @@ export const CLOUD_MANUAL_JS = `(() => {
       for (const trigger of [share, mobileShare]) trigger.setAttribute("aria-expanded", String(open));
       if (!open) {
         panelMessage.textContent = "";
+        copyFeedback.textContent = "";
         if (message.hasAttribute("data-link-hint")) setMessage("");
         if (shareBusy && shareRequest?.manualId === data.manual.id && shareRequest.serial === requestSerial) {
           const action = shareRequest.form ? "共有リンクを作成中です。" : "共有リンクを停止中です。";
@@ -2629,7 +2782,7 @@ export const CLOUD_MANUAL_JS = `(() => {
         return;
       }
       if (!library.hidden) showLibrary(false);
-      refreshSummary();
+      refreshSummary(); syncCopyActivity(panel);
       watchShareDeadline();
       const retry = panel.querySelector(".share-form[data-issue=retry]");
       if (retry) retry.querySelector("button[type=submit]").textContent = issueRetryLabel();
@@ -2641,6 +2794,7 @@ export const CLOUD_MANUAL_JS = `(() => {
       panelMessage.dataset.kind = sending ? "" : retry || (dirty && !shareIsActive()) ? "warning" : shareToken ? "success" : "";
       panelMessage.toggleAttribute("data-link-hint", !!shareToken && shareIsActive());
       panel.scrollTop = 0; closeShare.focus();
+      fitShareReceipt(panel);
     };
     closeShare.addEventListener("click", () => showShare(false));
     share.addEventListener("click", event => {
@@ -2651,11 +2805,11 @@ export const CLOUD_MANUAL_JS = `(() => {
     panel.addEventListener("keydown", event => {
       if (event.key === "Escape" && !event.isComposing) { event.preventDefault(); showShare(false); }
       if (event.key !== "Tab") return;
-      const controls = panel.querySelectorAll("button:enabled,input:enabled");
-      const last = controls[controls.length - 1];
+      const controls = [...panel.querySelectorAll("button:enabled,input:enabled,.receipt-status[tabindex]")].filter(el => el.getClientRects().length);
+      const first = controls[0], last = controls[controls.length - 1];
       if (event.target === panelMessage) { event.preventDefault(); (event.shiftKey ? last : closeShare).focus(); }
-      else if (event.shiftKey && event.target === closeShare) { event.preventDefault(); last.focus(); }
-      else if (!event.shiftKey && event.target === last) { event.preventDefault(); closeShare.focus(); }
+      else if (event.shiftKey && event.target === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && event.target === last) { event.preventDefault(); first.focus(); }
     });
     detail.append(form, panel); renderSteps(); syncEditorControls();
     if (shareOpen) showShare(true);
@@ -2990,6 +3144,10 @@ export const CLOUD_MANUAL_JS = `(() => {
       const active = document.activeElement;
       if (library.contains(active) && active.getClientRects().length) active.scrollIntoView({block:"nearest",inline:"nearest"});
       else search.focus();
+      return;
+    }
+    if (shareOpen) {
+      fitShareReceipt(detail.querySelector(".manual-share-drawer"));
       return;
     }
     const panel = detail.querySelector("[data-panel-open=true]");

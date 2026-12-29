@@ -246,10 +246,128 @@ test("cloud manual sharing requires confirmation, keeps token in memory, and sto
       const bounds = el.getBoundingClientRect();
       return bounds.bottom <= innerHeight && bounds.top > 0 && el.closest(".share-reference")?.contains(el.previousElementSibling);
     }), "管理者の検索方法がコピー操作の近くに収まる");
+    const shortcut = drawer.getByRole("button", { name:"控え番号へ", exact:true });
+    const closeShare = drawer.getByRole("button", { name:"閉じる", exact:true });
+    const receiptVisible = () => page.waitForFunction(() => {
+      const panel = document.querySelector(".manual-share-drawer");
+      const head = panel.querySelector(".share-titlebar").getBoundingClientRect();
+      const ref = panel.querySelector(".share-reference");
+      return panel.scrollWidth <= panel.clientWidth + 1 && [ref.querySelector("button"), ref.querySelector("span"), ref.querySelector(".receipt-status")].every(el => {
+        const r = el.getBoundingClientRect();
+        return r.height && r.top >= head.bottom + 4 && r.bottom <= innerHeight;
+      });
+    }, null, { timeout:3000 });
+    // The number may wrap below a visible button with a wider font. Check
+    // the top-of-drawer layout, not the copy result that was just revealed.
+    const checkJump = async () => {
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const cut = await drawer.evaluate(el => {
+        const top = el.scrollTop;
+        const limit = el.getBoundingClientRect().bottom - 5;
+        return [".share-reference button", ".share-reference span"].some(selector =>
+          el.querySelector(selector).getBoundingClientRect().bottom + top > limit);
+      });
+      assert.equal(await shortcut.isVisible(), cut, "番号と操作が先頭から見える場合にだけ移動を省く");
+    };
+    await checkJump();
+    await page.setViewportSize({width:320,height:900});
+    await checkJump();
+    assert.equal(await shortcut.isVisible(), false, "番号と操作が両方収まるときは移動不要");
+    await summary.evaluate(el => { el.style.letterSpacing = ".12em"; });
+    await page.setViewportSize({width:320,height:568});
+    await checkJump();
+    await summary.evaluate(el => { el.style.removeProperty("letter-spacing"); });
+    await page.setViewportSize({width:321,height:568});
+    await page.setViewportSize({width:320,height:568});
+    await checkJump();
+    // Reading the edition summary again must not take the outcome away
+    // from a copy button that is still visible.
+    await drawer.evaluate(el => {
+      const status = el.querySelector(".receipt-status");
+      const button = el.querySelector(".share-reference button");
+      const bottom = el.getBoundingClientRect().bottom;
+      status.style.minHeight = Math.max(108, innerHeight - status.getBoundingClientRect().top + 12) + "px";
+      el.scrollTop = Math.max(0, el.scrollTop + button.getBoundingClientRect().bottom - bottom + 12);
+    });
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    const summaryResult = drawer.locator(".receipt-brief");
+    assert.ok(await drawer.locator(".receipt-status").evaluate(el => el.getBoundingClientRect().bottom > innerHeight));
+    assert.equal(await summaryResult.isVisible(), true, "見出しまで戻っても成功が表示される");
+    assert.equal(await summaryResult.textContent(), "コピー済み");
+    assert.ok(await summaryResult.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
+    await drawer.locator(".receipt-status").evaluate(el => el.style.removeProperty("min-height"));
+    await page.setViewportSize({width:568,height:320});
+    await shortcut.waitFor();
+    await receiptVisible();
+    assert.ok(await referenceCopy.evaluate(el => el === document.activeElement), "向きを変えても控えと結果を見失わない");
+    await page.keyboard.press("Tab");
+    assert.ok(await shortcut.evaluate(el => el === document.activeElement));
+    await page.keyboard.press("Tab");
+    assert.ok(await closeShare.evaluate(el => el === document.activeElement));
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Shift+Tab");
+    assert.ok(await referenceCopy.evaluate(el => el === document.activeElement));
+    await drawer.evaluate(el => {el.scrollTop = 0;});
+    const writes = await page.evaluate(() => globalThis.__copies);
+    await shortcut.press("Enter");
+    assert.ok(await referenceCopy.evaluate(el => el === document.activeElement));
+    assert.equal(await page.evaluate(() => globalThis.__copies), writes, "移動だけではコピーしない");
+    await receiptVisible();
+    assert.equal(await drawer.locator(".receipt-status").evaluate(el => getComputedStyle(el).animationName), "none");
+    await closeShare.focus();
+    const point = await referenceCopy.evaluate(el => {
+      const panel = el.closest(".manual-share-drawer");
+      panel.scrollTop += el.getBoundingClientRect().top - (innerHeight - 32);
+      const b = el.getBoundingClientRect();
+      return { x:b.left + b.width / 2, y:b.top + 20 };
+    });
+    assert.ok(point.y < 320 && point.y > 260);
+    await page.mouse.click(point.x, point.y);
+    assert.equal(await page.evaluate(() => globalThis.__copies), writes + 1,
+      "画面の端に見えているボタンが、押してから離すまでの間に移動しない");
+    await receiptVisible();
     await page.evaluate(() => { globalThis.__denyCopy = true; });
     await referenceCopy.click();
     await drawer.getByText(/控え番号を選択しました/).waitFor();
     assert.equal(await page.evaluate(() => String(window.getSelection())), "share-1");
+    await receiptVisible();
+    await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
+    await page.setViewportSize({ width:320, height:240 });
+    const brief = drawer.locator(".receipt-brief");
+    await brief.waitFor();
+    assert.equal(await brief.textContent(), "手動コピー");
+    assert.ok(await brief.evaluate(el => {
+      const bounds = el.getBoundingClientRect();
+      return bounds.top >= document.querySelector(".share-titlebar").getBoundingClientRect().bottom &&
+        bounds.bottom <= innerHeight && document.documentElement.scrollWidth <= innerWidth;
+    }), "文字を拡大してもコピー拒否の結果が操作のすぐ横に見える");
+    await page.keyboard.press("Tab");
+    assert.ok(await drawer.locator(".receipt-status").evaluate(el => el === document.activeElement),
+      "収まらない案内にはキーで移動できる");
+    await page.keyboard.press("Shift+Tab");
+    assert.ok(await referenceCopy.evaluate(el => el === document.activeElement));
+    await page.keyboard.press("Tab");
+    const copyNotice = drawer.locator(".receipt-status");
+    await copyNotice.dispatchEvent("copy", { bubbles:true, cancelable:true });
+    await copyNotice.waitFor({ state:"hidden", timeout:3000 });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.ok(await referenceCopy.evaluate(el => el === document.activeElement),
+      "詳細にフォーカスしたまま手動コピーしても、共有画面内で操作を続けられる");
+    assert.equal(await shortcut.isVisible(), true);
+    await page.evaluate(() => { document.documentElement.style.removeProperty("font-size"); });
+    await page.setViewportSize({width:280,height:360});
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.ok(await drawer.locator(".share-titlebar").evaluate(row => {
+      const parts = [...row.querySelectorAll("h3,button")];
+      return parts.length === 3 && parts.every(el => {
+        const box = el.getBoundingClientRect(), text = document.createRange();
+        text.selectNodeContents(el);
+        const lines = [...text.getClientRects()].filter(r => r.width && r.height);
+        return lines.length && Math.max(...lines.map(r => r.bottom)) - Math.min(...lines.map(r => r.top)) < 34 &&
+          box.left >= 0 && box.right <= innerWidth && box.height >= 44 && box.width >= 44 &&
+          el.scrollWidth <= el.clientWidth + 1;
+      });
+    }), "幅280でも共有設定、控えへの移動、閉じるをそれぞれ1行で確認できる");
     await page.evaluate(() => { globalThis.__collectReceipt = false; globalThis.__denyCopy = false; globalThis.__copies = 0; });
     await page.setViewportSize({width:390,height:844});
     const deadline = await drawer.locator(".share-deadline").innerText();
@@ -341,11 +459,76 @@ test("cloud manual sharing requires confirmation, keeps token in memory, and sto
     await copy.click();
     await drawer.locator(".share-feedback").filter({hasText:"コピーしてください"}).waitFor();
     assert.equal(await page.evaluate(() => globalThis.__copies), 4);
+    const deferredCopy = async (control, deny) => {
+      await page.evaluate(deny => { globalThis.__denyCopy = deny; globalThis.__holdCopy = true; globalThis.__finishCopy = null; }, deny);
+      await control.click();
+      await page.waitForFunction(() => typeof globalThis.__finishCopy === "function");
+      return async () => {
+        await page.evaluate(() => { globalThis.__holdCopy = false; globalThis.__finishCopy(); });
+        await drawer.locator("[data-share-copy][aria-disabled=true]").first().waitFor({ state:"detached" });
+      };
+    };
+    const settleReopened = await deferredCopy(copy, false);
+    const countWaiting = await page.evaluate(() => globalThis.__copies);
+    await page.keyboard.press("Escape");
+    await showSharing();
+    assert.equal(await referenceCopy.getAttribute("aria-disabled"), "true", "開き直しても前の書き込みを待つ");
+    assert.equal(await referenceCopy.getAttribute("aria-busy"), "true");
+    await referenceCopy.press("Enter");
+    assert.equal(await page.evaluate(() => globalThis.__copies), countWaiting);
+    await settleReopened();
+    assert.equal(await referenceCopy.getAttribute("aria-busy"), null);
+    assert.equal(await referenceCopy.getAttribute("aria-disabled"), null);
+    assert.doesNotMatch(await drawer.innerText(), /共有リンクをコピーしました/);
+    // The clipboard may answer after the user switches to the other kind of data.
+    const rejectAfterSelection = await deferredCopy(copy, true);
+    await drawer.locator(".share-reference span").evaluate(el => window.getSelection().selectAllChildren(el));
+    await rejectAfterSelection();
+    assert.ok(await drawer.locator(".share-reference span").evaluate(el => window.getSelection().toString() === el.textContent),
+      "フォーカスが動かない手動選択も、遅れて届いた拒否で取り替えない");
+    const rejectLink = await deferredCopy(copy, true);
+    await referenceCopy.focus();
+    const receiptNumber = drawer.locator(".share-reference span");
+    await receiptNumber.evaluate(el => window.getSelection().selectAllChildren(el));
+    await rejectLink();
+    const keptNumber = await receiptNumber.evaluate(el => window.getSelection().toString() === el.textContent &&
+      document.activeElement !== document.querySelector(".share-link-value"));
+    const rejectNumber = await deferredCopy(referenceCopy, true);
+    await shareLink.evaluate(input => {input.focus(); input.select();});
+    await rejectNumber();
+    const keptLink = await shareLink.evaluate(input => input === document.activeElement && input.selectionStart === 0 &&
+      input.selectionEnd === input.value.length && !document.querySelector(".receipt-status").textContent);
+    const overlapping = await deferredCopy(copy, false);
+    await referenceCopy.focus();
+    await receiptNumber.evaluate(el => window.getSelection().selectAllChildren(el));
+    await receiptNumber.dispatchEvent("copy", { bubbles:true, cancelable:true });
+    const warning = drawer.locator(".share-feedback");
+    assert.match(await warning.textContent(), /コピーが重なりました/);
+    await overlapping();
+    assert.match(await warning.textContent(), /もう一度コピー/);
+    assert.equal(await warning.getAttribute("data-kind"), "warning");
+    assert.ok(await receiptNumber.evaluate(el => window.getSelection().toString() === el.textContent &&
+      !document.querySelector(".share-feedback").textContent.includes(el.textContent)));
+    assert.doesNotMatch(await drawer.innerText(), /共有リンクをコピーしました/);
+    await referenceCopy.click();
+    await drawer.locator(".receipt-status").filter({hasText:"控え番号だけをコピーしました"}).waitFor();
+    assert.doesNotMatch(await drawer.innerText(), /コピーが重なりました/);
+    const lateLink = await deferredCopy(copy, false);
+    await referenceCopy.focus();
+    await lateLink();
+    const noStaleSuccess = !/共有リンクをコピーしました/.test(await drawer.innerText());
+    const writesBeforeExpiry = await page.evaluate(() => globalThis.__copies);
     await page.clock.setFixedTime(new Date(createBody.expiresAt));
-    await copy.click();
+    // Run the expiry check without moving focus away from the receipt.
+    await copy.evaluate(el => el.click());
     await assertExpired();
-    assert.equal(await page.evaluate(() => globalThis.__copies), 4, "開いたままでも期限後はコピーしない");
+    const keptFocus = await referenceCopy.evaluate(el => el === document.activeElement);
+    assert.equal(await page.evaluate(() => globalThis.__copies), writesBeforeExpiry, "開いたままでも期限後はコピーしない");
+    assert.deepEqual({ keptNumber, keptLink, noStaleSuccess, keptFocus }, {
+      keptNumber:true, keptLink:true, noStaleSuccess:true, keptFocus:true
+    });
     await page.clock.setFixedTime(new Date());
+    const settlePreviousReceipt = await deferredCopy(referenceCopy, false);
     replaceOnStop = true;
     page.once("dialog", dialog => dialog.accept());
     await drawer.getByRole("button", { name: "共有を停止", exact: true }).click();
@@ -354,6 +537,24 @@ test("cloud manual sharing requires confirmation, keeps token in memory, and sto
     assert.equal(await drawer.locator(".share-reference span").innerText(), "share-2");
     assert.equal(await drawer.locator(".share-link-value").count(), 0);
     assert.match(await drawer.innerText(), /別の配布版/);
+    assert.equal(await referenceCopy.getAttribute("aria-disabled"), "true", "別の配布版に切り替わっても前の書き込みを待つ");
+    await receiptNumber.evaluate(el => window.getSelection().selectAllChildren(el));
+    await receiptNumber.dispatchEvent("copy", { bubbles:true, cancelable:true });
+    const assertNotStopped = async () => {
+      assert.match(await drawer.locator(".share-feedback").innerText(), /新しいリンクは停止していません/);
+      assert.match(await page.locator("#cloud-message").textContent(), /新しいリンクは停止していません/);
+    };
+    await assertNotStopped();
+    await settlePreviousReceipt();
+    await assertNotStopped();
+    assert.match(await drawer.innerText(), /コピーが重なりました/);
+    assert.equal(await referenceCopy.getAttribute("aria-busy"), null);
+    assert.doesNotMatch(await drawer.innerText(), /控え番号だけをコピーしました/);
+    assert.match(await drawer.innerText(), /別の配布版/);
+    await referenceCopy.click();
+    await drawer.locator(".receipt-status").filter({ hasText:"控え番号だけをコピーしました" }).waitFor();
+    assert.doesNotMatch(await drawer.innerText(), /コピーが重なりました/);
+    await assertNotStopped();
     assert.equal(await title.inputValue(), "保存したくない変更");
     assert.ok(actors.length && actors.every(value => value === "editor-a"));
     assert.equal(draftWrites, 0);
