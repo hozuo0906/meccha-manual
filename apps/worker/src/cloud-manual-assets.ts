@@ -1,6 +1,7 @@
 import { MANUAL_SAMPLE_DETAIL } from "./manual-sample-assets.ts";
 import { SHARE_STOP_RESULT_JS } from "./workspace-share-assets.ts";
 import { MANUAL_PRINT_CSS, MANUAL_PRINT_JS } from "./manual-print-assets.ts";
+import { DRAFT_READER_CSS, DRAFT_READER_JS } from "./draft-reader-assets.ts";
 import { MANUAL_BRANDING_CSS, MANUAL_BRANDING_JS } from "./manual-branding-assets.ts";
 import { EDITOR_TOOLS_CSS, EDITOR_DIALOG_HTML, STEP_QUERY_JS } from "./editor-tools-assets.ts";
 export const CLOUD_MANUAL_CSS = `
@@ -847,7 +848,7 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
 @media(prefers-reduced-motion:reduce) {
   *,*::before,*::after {animation:none!important;transition:none!important;scroll-behavior:auto!important}
 }
-` + MANUAL_PRINT_CSS + MANUAL_BRANDING_CSS + EDITOR_TOOLS_CSS + `
+` + DRAFT_READER_CSS + MANUAL_PRINT_CSS + MANUAL_BRANDING_CSS + EDITOR_TOOLS_CSS + `
 .manual-workspace{--ink:var(--manual-ink);--muted:var(--manual-muted);--border:var(--manual-line);--teal:var(--manual-accent)}.image-editor-dialog{grid-column:2/4;height:100%;min-height:0}.image-editor-dialog .image-editor-form{height:100%;min-height:0}.image-editor-dialog .image-editor-form>header,.image-editor-dialog .image-editor-actions{flex:none;box-sizing:border-box}.image-editor-dialog button{min-height:44px;border:1px solid var(--manual-line);border-radius:8px;padding:8px 12px;background:#fff;color:var(--manual-ink);font:inherit}.image-editor-dialog [data-editor-save]{background:var(--manual-accent);color:var(--manual-foreground,#fff)}.image-editor-dialog textarea,.image-editor-dialog input{box-sizing:border-box;width:100%;padding:8px;border:1px solid var(--manual-line);font:inherit}.image-editor-dialog .property-group[hidden]{display:none}.image-editor-dialog .tool-grid button[aria-pressed=true]{background:var(--manual-accent);color:var(--manual-foreground,#fff)}@media(max-width:1100px){.image-editor-workspace{grid-template-columns:minmax(0,1fr) 220px}}@media(max-width:760px){.image-editor-dialog .image-editor-form{height:auto;min-height:100%}.image-editor-workspace{display:flex;flex-direction:column}.image-editor-canvas-wrap{padding:12px}.image-editor-dialog{min-height:0}.image-editor-tools{border-left:0}.image-editor-actions{position:sticky;bottom:0}.image-editor-actions>span{display:none}}
 @media(max-width:1100px){.image-editor-dialog .image-editor-tools{display:flex;flex-direction:column;overflow:auto}.image-editor-dialog .tool-grid{grid-template-columns:repeat(2,minmax(66px,1fr))}.image-editor-dialog .tool-grid button{white-space:nowrap;padding:8px 6px}}
 @media(max-width:760px){.image-editor-dialog[open]{height:100%;overflow:auto}.image-editor-dialog .image-editor-form{display:flex;height:auto;min-height:100%;overflow:visible}.image-editor-dialog .image-editor-workspace{display:block;overflow:visible}.image-editor-dialog .image-editor-canvas-wrap{overflow:visible;min-height:0;width:100%;box-sizing:border-box;padding:12px}.image-editor-dialog #imageEditorCanvas{display:block;max-width:100%;width:100%;height:auto;max-height:none;box-sizing:border-box}.image-editor-dialog .image-editor-tools{overflow:visible;display:flex;gap:14px}.image-editor-dialog .tool-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.image-editor-dialog .image-editor-actions{position:sticky;bottom:0;background:#fff}.image-editor-dialog .selection-group [data-editor-selection]{max-height:none;overflow:visible}}
@@ -1259,6 +1260,7 @@ export const CLOUD_MANUAL_JS = `(() => {
     print: "M6 8V3h12v5M6 17H3V8h18v9h-3M6 13h12v8H6zM17 11h1",
     download: "M4 15v5h16v-5M12 3v12m-5-5 5 5 5-5",
     zoom: "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6M7 10h6m-3-3v6",
+    book: "M12 6C9 4 6 4 2 5v14c4-1 7-1 10 1 3-2 6-2 10-1V5c-4-1-7-1-10 1v14",
     archive: "M3 4h18v4H3zM5 8v12h14V8m-9 4h4",
     trash: "M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15m-8 4v7m4-7v7",
     list: "M3 6h1m4 0h13M3 12h1m4 0h13M3 18h1m4 0h13"
@@ -1378,7 +1380,10 @@ export const CLOUD_MANUAL_JS = `(() => {
       });
     return button;
   }
-  function syncSampleImportButtons() { root.querySelectorAll("[data-sample-import]").forEach(button => { button.disabled = sampleImportState === "importing"; }); }
+  function syncSampleImportButtons() {
+    root.querySelectorAll("[data-sample-import]").forEach(button => { button.disabled = sampleImportState === "importing"; });
+    syncDraftActions(detail);
+  }
   async function importSample() {
     if (!mode.canWrite || sampleImportState === "importing") return;
     if (dirty || saveInFlight || activeCloudImageEditor || cloudImageBusy || pendingImageJobs.size || shareBusy) {
@@ -1409,24 +1414,29 @@ export const CLOUD_MANUAL_JS = `(() => {
       return null;
     }
   }
-  function appendCloudImageCard(parent, imageUrl, index, annotations = []) {
-    const image = document.createElement("img"); image.className = "cloud-step-image"; image.alt = "手順 " + (index + 1) + "の画像";
-    const card = make("div", "", "cloud-step-image-card");
-    const status = make("p", "画像を読み込んでいます。", "cloud-image-status");
-    const error = make("p", "画像を表示できませんでした。", "cloud-image-error"); error.hidden = true;
-    const retry = make("button", "画像をもう一度読み込む", "cloud-image-retry"); retry.type = "button"; retry.hidden = true;
+  function imageInspection(image, index) {
     const expand = action("画像を拡大して確認", "zoom", "secondary cloud-image-expand"); expand.type="button";expand.hidden=true;
+    expand.setAttribute("aria-haspopup", "dialog");
     const inspection=make("dialog","","cloud-image-inspection");inspection.setAttribute("aria-label","手順画像を拡大して確認");
     const inspectionHeading=make("h2",(sampleDetail?"サンプル · ":"")+"手順 "+(index+1)+"の画像");const inspectionTools=make("div","","cloud-inspection-tools");
     const fit=make("button","全体表示","secondary"),actual=make("button","原寸表示","secondary"),close=make("button","閉じる","secondary");
     for(const control of [fit,actual,close])control.type="button";
-    const stage=make("div","","cloud-inspection-stage");stage.tabIndex=0;stage.setAttribute("aria-label","拡大画像。矢印キーでスクロールできます");const preview=make("img");preview.alt=image.alt;stage.append(preview);
+    const stage=make("div","","cloud-inspection-stage");stage.tabIndex=0;stage.setAttribute("role","region");stage.setAttribute("aria-label","拡大画像。矢印キーでスクロールできます");const preview=make("img");preview.alt=image.alt;stage.append(preview);
     const setFit=value=>{stage.dataset.fit=String(value);fit.setAttribute("aria-pressed",String(value));actual.setAttribute("aria-pressed",String(!value));stage.scrollTop=0;stage.scrollLeft=0;};
     fit.addEventListener("click",()=>setFit(true));actual.addEventListener("click",()=>setFit(false));close.addEventListener("click",()=>inspection.close());
     inspection.addEventListener("close",()=>{preview.removeAttribute("src");const focused=document.activeElement;if(expand.isConnected&&(!focused||focused===document.body||inspection.contains(focused)))expand.focus({preventScroll:true});});
     inspectionTools.append(fit,actual,close);inspection.append(inspectionHeading,inspectionTools,stage);
     expand.addEventListener("click",()=>{if(image.hidden||!image.complete||!image.naturalWidth)return;preview.src=image.currentSrc;setFit(true);inspection.showModal();close.focus();});
     image.addEventListener("click", () => expand.click());
+    return { expand, inspection };
+  }
+  function appendCloudImageCard(parent, imageUrl, index, annotations = []) {
+    const image = document.createElement("img"); image.className = "cloud-step-image"; image.alt = "手順 " + (index + 1) + "の画像";
+    const card = make("div", "", "cloud-step-image-card");
+    const status = make("p", "画像を読み込んでいます。", "cloud-image-status");
+    const error = make("p", "画像を表示できませんでした。", "cloud-image-error"); error.hidden = true;
+    const retry = make("button", "画像をもう一度読み込む", "cloud-image-retry"); retry.type = "button"; retry.hidden = true;
+    const { expand, inspection } = imageInspection(image, index);
     const sourceUrl = imageUrl;
     let composited = false;
     const loadImage = () => {
@@ -1448,6 +1458,7 @@ export const CLOUD_MANUAL_JS = `(() => {
   }
   function syncEditorControls() {
     const canEdit = mode.canEdit && detailData?.permissions?.canEdit !== false;
+    syncDraftActions(detail);
     const undo = detail.querySelector("[data-history=undo]");
     const redo = detail.querySelector("[data-history=redo]");
     if (undo) undo.disabled = !canEdit || !undoStack.length || saveInFlight;
@@ -1812,6 +1823,7 @@ export const CLOUD_MANUAL_JS = `(() => {
   let officeExportBusy = false;
   ${MANUAL_BRANDING_JS}
   ${MANUAL_PRINT_JS}
+  ${DRAFT_READER_JS}
   function imageTools() { if (!globalThis.MecchaImageTools) throw new Error("画像編集を準備できませんでした。再読み込みしてください。"); return globalThis.MecchaImageTools; }
   function officeTools() { const tools = imageTools(); if (typeof tools.buildDocx !== "function" || typeof tools.buildPptx !== "function" || typeof tools.assertOfficeImageBudget !== "function") throw new Error("Office出力を準備できませんでした。画面を更新してください。"); return tools; }
   function officeFileName(title, extension) { const safe = String(title || "手順書").trim().replace(/[\\/:*?\"<>|\u0000-\u001f]/gu, "_").replace(/[. ]+$/u, "").slice(0, 80) || "手順書"; return safe + "." + extension; }
@@ -2209,6 +2221,7 @@ export const CLOUD_MANUAL_JS = `(() => {
     }
   }
   function renderDetail(data) {
+    draftReader?.(false);
     clearTimeout(shareDeadlineTimer);
     document.querySelector(".manual-print-preview [data-close-print]")?.click();
     reloadButton = null; saveState = null;
@@ -2398,6 +2411,21 @@ export const CLOUD_MANUAL_JS = `(() => {
       } else (event.key === "ArrowDown" ? buttons[0] : buttons[buttons.length - 1])?.focus();
     });
     const tools = make("aside", "", "manual-context-tools"); tools.setAttribute("aria-label", "手順の操作");
+    function readingAction() {
+      const control = action("読者表示", "book", "secondary draft-open");
+      control.setAttribute("aria-haspopup","dialog");
+      control.setAttribute("aria-description","保存や共有をせずに、今の手順から原稿を読みます。");
+      control.addEventListener("click", () => {
+        if (!canReadDraft() || detail.querySelector("[data-step-composing]")) {
+          if (!message.matches(".warning,.error")) setMessage("入力や処理が終わってから、読者表示を開いてください。", "warning");
+          return;
+        }
+        const restore = panelTrigger || control;
+        if (!backdrop.hidden) closePanels();
+        openDraftReader(restore);
+      });
+      return control;
+    }
     const undo = action("取り消す", "undo"); undo.dataset.history = "undo"; undo.type = "button"; undo.disabled = !canEdit || !undoStack.length || saveInFlight; undo.addEventListener("click", () => restoreEditorHistory(undoStack, redoStack));
     const redo = action("やり直す", "redo"); redo.dataset.history = "redo"; redo.type = "button"; redo.disabled = !canEdit || !redoStack.length || saveInFlight; redo.addEventListener("click", () => restoreEditorHistory(redoStack, undoStack));
     const reload = action("最新の内容を読み込む", "refresh"); reloadButton = reload; reload.type = "button"; reload.disabled = saveInFlight; reload.addEventListener("click", () => { if (!dirty || window.confirm("編集中の変更を破棄して最新の内容を読み込みますか？")) { if (sampleDetail) resetSample(); else openManual(data.manual.id, { force: true }); } });
@@ -2654,7 +2682,23 @@ export const CLOUD_MANUAL_JS = `(() => {
         } else stepHeader.append(make("h2", stepTitle.value));
         if (!onlyStep) stepHeader.append(paging);
         item.append(stepHeader);
-        const imageUrl = imageUrlFor(step); if (imageUrl) appendCloudImageCard(item, imageUrl, index, step.annotations || []); else item.append(make("p", "説明のみの手順", "cloud-image-empty"));
+        const imageUrl = imageUrlFor(step);
+        if (imageUrl) {
+          appendCloudImageCard(item, imageUrl, index, step.annotations || []);
+          if (canEdit) {
+            const expand = item.querySelector(".cloud-image-expand");
+            const bar = make("div", "", "draft-figure-tools");
+            expand.before(bar);
+            bar.append(readingAction(), expand);
+          }
+        } else {
+          const empty = make("p", "説明のみの手順", "cloud-image-empty");
+          if (canEdit && !onlyStep) {
+            const row = make("div", "", "draft-without-image");
+            row.append(empty, readingAction());
+            item.append(row);
+          } else item.append(empty);
+        }
         const subject = make("bdi", step.title || "新しい手順");
         subject.title = subject.textContent;
         const instruction = document.createElement("textarea");
@@ -2676,6 +2720,7 @@ export const CLOUD_MANUAL_JS = `(() => {
         reorder.setAttribute("aria-label", "手順の並べ替え");
         reorder.append(make("span", "並べ替え"));
         if (!onlyStep) actions.append(reorder);
+        else if (canEdit && !imageUrl) actions.append(readingAction());
         reorder.addEventListener("focusin", event => {
           // Tab from a selection should show the same heading as the shortcut.
           // Never move a button under a pointer as it is being pressed.
@@ -2720,6 +2765,7 @@ export const CLOUD_MANUAL_JS = `(() => {
         if (focus && canEdit) (add.getClientRects().length ? add : mobileSteps).focus();
       }
       if (sampleDetail) for (const button of form.querySelectorAll(".sample-edit")) button.disabled = !editorState.steps.length;
+      syncDraftActions(form);
       if (!officeExportBusy) wordExport.disabled = powerpointExport.disabled = !mode.canOutput || !editorState.steps.length;
       undo.disabled = !canEdit || !undoStack.length || saveInFlight; redo.disabled = !canEdit || !redoStack.length || saveInFlight;
       filterSteps();
@@ -2746,6 +2792,7 @@ export const CLOUD_MANUAL_JS = `(() => {
     const toolsLabel = sampleDetail ? "操作案内" : canEdit ? "編集と出力" : "出力";
     const toolsTitle = make("strong", toolsLabel);
     toolsHeading.append(toolsTitle, closeTools);
+    if (canEdit) tools.prepend(readingAction());
     tools.prepend(toolsHeading);
     const toolsToggle=make("button",toolsLabel,"secondary manual-tools-toggle");toolsToggle.type="button";toolsToggle.addEventListener("click",()=>openPanel(tools,toolsToggle));toolbar.insertBefore(toolsToggle,save);
     const mobileActions = make("div", "", "manual-mobile-actions");
@@ -3009,9 +3056,20 @@ export const CLOUD_MANUAL_JS = `(() => {
       return server && (!step.id || step.id === server.id) && (step.type || "action") === server.type && String(step.title || "").trim() === server.title && String(step.instruction || "") === server.instruction && (step.actionType ?? null) === (server.actionType ?? null) && (step.targetText ?? null) === (server.targetText ?? null) && (step.url ?? null) === (server.url ?? null) && (step.assetId ?? null) === (server.assetId ?? null) && JSON.stringify(step.annotations || [], ["id","type","x","y","width","height","x1","y1","x2","y2","color","strokeWidth","text","fontSize"]) === JSON.stringify(server.annotations || [], ["id","type","x","y","width","height","x1","y1","x2","y2","color","strokeWidth","text","fontSize"]);
     });
   }
+  function draftAccessChanged(id, latest) {
+    // A response can contain a readable published edition with no access to
+    // the former draft. Never resume the old editor on that response.
+    if (detailData?.manual?.id !== id || detailData.permissions?.canEdit === false ||
+        latest?.manual?.id !== id || (latest.manual.workspaceId !== undefined && latest.manual.workspaceId !== workspaceId) ||
+        latest.permissions?.canEdit !== false) return false;
+    const warning = dirty ? "未保存の変更は残っていません。" : "";
+    showManualAccessLost("編集権限が変わったため、原稿を閉じました。" + warning + "画面を更新して閲覧できる版を確認してください。");
+    return true;
+  }
   async function reconcileSavedDraft(manualId, snapshot) {
     try {
       const latest = await json(workspacePath() + "/manuals/" + encodeURIComponent(manualId));
+      if (draftAccessChanged(manualId, latest)) return "auth-lost";
       if (latest?.manual?.id === manualId && (latest.manual.workspaceId === undefined || latest.manual.workspaceId === workspaceId) &&
           latest.draft?.updatedAt && savedSnapshotMatches(snapshot, latest)) {
         if (detailData?.manual?.id === manualId) detailData = latest;
@@ -3248,6 +3306,8 @@ export const CLOUD_MANUAL_JS = `(() => {
     }
     const sameManual = detailData?.manual?.id === id;
     const serial = ++requestSerial;
+    loadingManual = serial;
+    syncDraftActions(detail);
     const version = editVersion;
     const preserveDetailIf = () => version !== editVersion || detail.querySelector("[data-step-composing]") || options.preserveDetailIf?.();
     if (options.fromSwitcher) pendingSwitch = serial;
@@ -3260,6 +3320,7 @@ export const CLOUD_MANUAL_JS = `(() => {
         setMessage("保存先の手順書を確認できませんでした。一覧から選び直してください。", "error");
         return false;
       }
+      if (draftAccessChanged(id, data)) return "auth-lost";
       if (options.pdf && !matchesPdfRevision(data, options.pdf)) return false;
       if (options.expectedUpdatedAt && (data?.draft?.updatedAt !== options.expectedUpdatedAt || !savedSnapshotMatches(options.expectedSnapshot, data))) return false;
       const shareResult = await loadShareMetadata(id);
@@ -3308,6 +3369,7 @@ export const CLOUD_MANUAL_JS = `(() => {
       return false;
     } finally {
       if (pendingSwitch === serial) pendingSwitch = null;
+      if (loadingManual === serial) { loadingManual = 0; syncDraftActions(detail); }
     }
   }
   addEventListener("beforeunload",event=>{if(dirty||saveInFlight||activeCloudImageEditor||cloudImageBusy){event.preventDefault();event.returnValue="";}});

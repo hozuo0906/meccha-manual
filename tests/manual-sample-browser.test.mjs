@@ -304,6 +304,17 @@ test("unauthenticated sample edits only in memory, resets fixture and sends zero
       page.off("dialog", unexpectedDialog);
       await page.waitForFunction(() => document.querySelector(".cloud-step-image")?.naturalWidth === 800);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `no horizontal page overflow at ${width}`);
+      const sampleReader = page.getByRole("dialog",{name:"原稿の読者表示"});
+      await page.locator(".manual-step-center .draft-open").click();
+      assert.match(await sampleReader.locator(".draft-reader-status").innerText(), /サンプルの変更は保存されません/);
+      for (const [index,step] of MANUAL_SAMPLE_DETAIL.steps.entries()) {
+        if (index) await sampleReader.getByRole("button",{name:"次の手順",exact:true}).click();
+        await sampleReader.locator(".draft-reader-media>img").waitFor();
+        assert.equal(await sampleReader.locator(".draft-reader-media button.cloud-image-retry").count(),0);
+        assert.equal(await sampleReader.locator(".draft-reader-copy h2").innerText(),step.title);
+      }
+      await page.keyboard.press("Escape");
+      await sampleReader.waitFor({state:"detached"});
       assert.deepEqual(apiReads, [], "sample requires no API reads");
       assert.deepEqual(writes, [], "sample sends zero API writes");
       if (width === 390) {
@@ -407,6 +418,7 @@ test("unauthenticated sample edits only in memory, resets fixture and sends zero
         for (let i = 0; i < MANUAL_SAMPLE_DETAIL.steps.length; i++) await remove.click();
         assert.equal(await edit.isDisabled(), true);
         assert.equal(await page.locator(".manual-mobile-actions button:first-child:focus").count(), 1);
+        assert.equal(await page.locator(".draft-open:enabled").count(),0);
         await page.setViewportSize({width:1366,height:768});
         await page.locator("[data-step-add]:focus").waitFor();
         await page.keyboard.press("Enter");

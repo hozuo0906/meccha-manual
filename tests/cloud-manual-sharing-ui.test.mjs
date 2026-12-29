@@ -78,6 +78,16 @@ test("cloud manual sharing requires confirmation, keeps token in memory, and sto
         return box.top + 44 <= tools.top && document.documentElement.scrollWidth <= innerWidth;
       }), width + "pxで単一手順の本文にすぐ入力できる");
     }
+    const reading = page.locator(".manual-step-center .draft-open");
+    await reading.click();
+    const preview = page.getByRole("dialog",{name:"原稿の読者表示"});
+    await preview.waitFor();
+    assert.equal(await preview.locator(".draft-reader-media").count(),0);
+    assert.equal(await preview.locator("footer span").textContent(),"1 / 1");
+    assert.equal(await preview.locator("footer button:not([hidden]):disabled").count(),2);
+    await page.keyboard.press("Escape");
+    await preview.waitFor({state:"detached"});
+    assert.ok(await reading.evaluate(el=>el===document.activeElement));
     await page.setViewportSize({width:320, height:568});
     await page.emulateMedia({reducedMotion:"no-preference"});
     const drawer = page.locator(".manual-share-drawer");
