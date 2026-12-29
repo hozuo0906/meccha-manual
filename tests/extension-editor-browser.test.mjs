@@ -1807,6 +1807,8 @@ test("review advances only after a confirmed image is saved and never approves t
     await page.locator("#detail [data-confirm-image]").click();
     await page.waitForFunction(() => document.getElementById("reviewProgress").value === 4);
     await page.reload();
+    // The progress control is mounted only after the saved draft loads.
+    await page.locator("#reviewProgress").waitFor({ state: "attached" });
     await page.waitForFunction(() => document.getElementById("reviewProgress").value === 4);
   });
 });
