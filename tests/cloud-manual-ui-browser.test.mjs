@@ -189,7 +189,7 @@ test("cloud manual editor keeps local edits until one batch save and reloads ret
     response.setHeader("content-security-policy", "default-src 'self'; base-uri 'none'; connect-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; img-src 'self' data:; script-src 'self'; style-src 'self'");
     if (url.pathname === "/manuals") {
       response.setHeader("content-type", "text/html; charset=utf-8");
-      response.end(renderCloudManualsPage({ workspaceId }));
+      response.end(renderCloudManualsPage({ workspaceId, workspaceName:'研修 "A" & <確認>', workspaceSlug:"training-team" }));
       return;
     }
     if (url.pathname === "/assets/cloud-manual.css") {
@@ -260,12 +260,15 @@ test("cloud manual editor keeps local edits until one batch save and reloads ret
     assert.equal(await page.locator(".cloud-brand-name").textContent(), "めっちゃマニュアル");
     assert.equal(await page.locator("#cloud-list").getAttribute("class"), "cloud-list");
     assert.match(await page.locator(".library-scope").innerText(), /個人ワークスペースの原稿\s*保存先のメンバーも閲覧できます。\s*参加先の手順書はこの一覧に表示されません/u);
+    assert.deepEqual(await page.locator(".library-scope .draft-location bdi").allTextContents(),
+      ['研修 "A" & <確認>', "training-team"]);
     await page.getByRole("button", { name: "業務手順" }).click();
     await page.getByLabel("タイトル", { exact: true }).waitFor();
     const saveButton = page.getByRole("button", { name: "変更を保存", exact: true });
     assert.equal(await saveButton.getAttribute("aria-describedby"), "manual-save-audience");
     const audience = page.locator("#manual-save-audience");
     assert.equal(await audience.isVisible(), true);
+    assert.equal(await audience.locator(".draft-short").textContent(), '研修 "A" & <確認>');
     assert.match(await audience.textContent(), /原稿保存先のメンバーも閲覧できます。保存しても配布済みのリンクの内容は変わりません/u);
     assert.equal(await audience.locator("span").first().evaluate(element => {
       const rect = element.getBoundingClientRect();

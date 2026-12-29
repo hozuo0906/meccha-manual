@@ -65,8 +65,32 @@ button.danger:enabled:hover {color:#922c25;background:#fff1ee;border-color:#b647
 .library-scope {display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 12px;margin:8px 0 0;font-size:14px;line-height:1.6;color:var(--manual-muted)}
 .library-scope strong {color:var(--manual-ink)}
 .library-scope span {text-wrap:pretty}
-.library-scope a {color:#07645e;font-weight:600;line-height:1.6;text-underline-offset:3px;padding-block:4px}
+.library-scope a {color:#07645e;font-weight:600;line-height:1.6;text-underline-offset:3px;display:inline-flex;align-items:center;padding-block:4px;min-height:44px}
 .library-scope a:focus-visible {outline:3px solid var(--focus,#2365aa);outline-offset:2px}
+.cloud-brand > div {min-width:0;overflow-wrap:anywhere}
+.library-scope .draft-location,.share-summary .draft-location {
+  display:flex;flex-wrap:wrap;align-items:baseline;gap:1px 8px;font-size:13px;color:#124e49;
+  line-height:1.5;min-width:0;overflow-wrap:anywhere
+}
+.library-scope .draft-location {flex:1 0 100%;max-width:100%}
+.draft-location bdi {min-width:0;font-weight:650;unicode-bidi:isolate}
+.draft-location bdi[dir=ltr] {font:13px/1.4 ui-monospace,monospace;color:#415d62}
+.share-summary .draft-location {margin-bottom:2px}
+.unavailable-library {max-width:42rem;margin:clamp(14px,7vh,64px) auto;padding:16px 24px;color:#173438}
+.unavailable-library h1 {font-size:clamp(22px,4vw,28px);line-height:1.5;margin:5px 0 8px}
+.unavailable-library h2 {font-size:18px;margin:0 0 6px}
+.unavailable-library p {line-height:1.7;text-wrap:pretty;margin:0}
+.unavailable-library section {padding:18px;margin-top:16px;border:1px solid #c7dcdb;border-radius:12px;background:white}
+.unavailable-library nav {display:flex;align-items:center;gap:4px 18px;flex-wrap:wrap;margin-top:14px}
+.unavailable-library a {display:inline-flex;align-items:center;min-height:44px;color:#075f59;text-underline-offset:4px;font-weight:650}
+.unavailable-library a[href="/#recording-guide"] {color:white;background:#086862;border-radius:8px;padding:10px 16px;text-decoration:none}
+.unavailable-library a:focus-visible {outline:3px solid #174de1;outline-offset:3px}
+@media(max-width:440px) {
+  .unavailable-library {padding:12px 16px;margin:0 auto;font-size:14px}
+  .unavailable-library section {padding:14px;margin-top:12px}
+  .unavailable-library h2 {font-size:17px}
+  .unavailable-library nav {margin-top:8px;gap:4px 10px}
+}
 .share-summary .issued-title {font-weight:700;color:var(--manual-ink);overflow-wrap:anywhere}
 .share-reference {display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;font-size:13px;color:var(--manual-muted)}
 .share-reference span {user-select:all;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
@@ -74,6 +98,7 @@ button.danger:enabled:hover {color:#922c25;background:#fff1ee;border-color:#b647
 .share-reference .receipt-status {flex:1 0 100%;font-size:13px;color:var(--manual-teal);line-height:1.55;margin:0}
 .share-reference .receipt-status:empty {display:none}
 .share-reference .receipt-status[data-kind=warning] {color:#874208}
+.manual-share-drawer button[data-share-copy][aria-disabled=true] {cursor:progress;color:#43575b;background:#eef2f2}
 .manual-list-handover {display:block;margin-top:4px;font-size:13px;font-weight:600;color:#874208}
 
 .cloud-shell:not(.is-editing) .cloud-panel:has(#cloud-detail),.cloud-shell:not(.is-editing) .manual-library-close {display:none}
@@ -220,6 +245,14 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
   font-size:13px;line-height:1.55;color:#274c4b;background:#f0f8f6;
 }
 .manual-audience strong {flex:none;color:#075f59}
+.manual-audience .draft-short {
+  max-width:min(22vw,20rem);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  color:#164c4a;font-weight:650;unicode-bidi:isolate
+}
+@media(max-width:530px) and (min-height:451px) {
+  .manual-audience:has(.draft-short) {flex-wrap:wrap;row-gap:0}
+  .manual-audience .draft-short {max-width:100%;flex-basis:100%}
+}
 .manual-audience .audience-link {padding-left:12px;border-left:1px solid #9ebfba}
 .manual-audience .audience-compact {display:none}
 @media(max-width:760px) {
@@ -656,6 +689,19 @@ export const CLOUD_MANUAL_JS = `(() => {
     : { canEdit: true, canWrite: true, canOutput: true });
   const sampleDetail = editorMode === "sample" ? ${JSON.stringify(MANUAL_SAMPLE_DETAIL)} : null;
   const workspaceId = root?.dataset.workspaceId || "";
+  const workspaceName = sampleDetail ? "" : root?.dataset.workspaceName || "";
+  const workspaceSlug = sampleDetail ? "" : root?.dataset.workspaceSlug || "";
+  function draftLocation() {
+    const where = make("span", "保存先", "draft-location");
+    where.append(make("bdi", workspaceName));
+    if (workspaceSlug) {
+      const slug = make("bdi", workspaceSlug);
+      slug.dir = "ltr";
+      where.append(slug);
+    }
+    return where;
+  }
+  if (workspaceName) root.querySelector(".library-scope")?.prepend(draftLocation());
   const shareHeaders = root?.dataset.expectedUserId ? { "X-Expected-User-Id": root.dataset.expectedUserId } : {};
   ${SHARE_STOP_RESULT_JS}
   const pdfReturn = location.hash === "#export_pdf";
@@ -967,7 +1013,8 @@ export const CLOUD_MANUAL_JS = `(() => {
       }
     }
   }
-  function setMessage(text, kind = "", linkHint = false) {
+  function setMessage(text, kind = "", linkHint = false, copyResult = false) {
+    message.toggleAttribute("data-copy-result", copyResult);
     // Clearing an expired link must not dismiss an unrelated warning (such as a failed stop).
     message.toggleAttribute("data-link-hint", linkHint);
     const nearby = detail?.querySelector(".share-feedback");
@@ -1297,6 +1344,33 @@ export const CLOUD_MANUAL_JS = `(() => {
     });
     return stop;
   }
+  function clearCopyResult(panel) {
+    const receipt = panel.querySelector(".receipt-status");
+    if (receipt) receipt.textContent = "";
+    if (message.hasAttribute("data-copy-result")) setMessage("");
+  }
+  // Both buttons write to the same clipboard. Keep one current result and
+  // never put either the URL or the identifier in status text.
+  async function copyForHandover(button, text, available, done) {
+    const panel = button.closest(".share-panel");
+    if (!panel || panel.hasAttribute("data-copying") || !available()) return;
+    panel.setAttribute("data-copying", "");
+    const controls = () => panel.querySelectorAll("button[data-share-copy]");
+    for (const control of controls()) control.setAttribute("aria-disabled", "true");
+    clearCopyResult(panel);
+    let copied = false, manualCopy = false;
+    try {
+      await navigator.clipboard.writeText(text);
+      copied = true;
+    } catch {
+      // The caller selects the exact text beside its own button.
+    } finally {
+      manualCopy = panel.getAttribute("data-copying") === "manual";
+      panel.removeAttribute("data-copying");
+      for (const control of controls()) control.removeAttribute("aria-disabled");
+    }
+    if (!manualCopy && button.isConnected && !document.hidden && available()) done(copied);
+  }
   function shareReceipt(linkId, active, disabled = false) {
     const reference = make("div", "控え番号", "share-reference");
     const number = make("span", linkId);
@@ -1311,18 +1385,15 @@ export const CLOUD_MANUAL_JS = `(() => {
       feedback.scrollIntoView({ block: "nearest" });
     };
     const available = () => reference.isConnected && shareOpen && !shareBusy && active();
-    copy.addEventListener("click", async () => {
-      if (!available()) return;
-      try {
-        await navigator.clipboard.writeText(linkId);
-        if (available()) announce("コピーしました。管理者は「配布リンクの管理」で番号を検索できます。", "success");
-      } catch {
-        if (!available()) return;
-        const selection = window.getSelection();
-        selection?.selectAllChildren(number);
+    copy.setAttribute("data-share-copy", "");
+    copy.addEventListener("click", () => copyForHandover(copy, linkId, available, copied => {
+      if (copied) {
+        announce("控え番号だけをコピーしました。管理者は「配布リンクを確認・停止」で番号を検索できます。", "success");
+      } else {
+        window.getSelection()?.selectAllChildren(number);
         announce("控え番号を選択しました。番号だけコピーして管理者に伝えてください。", "warning");
       }
-    });
+    }));
     reference.append(number, copy, feedback);
     return reference;
   }
@@ -1370,16 +1441,15 @@ export const CLOUD_MANUAL_JS = `(() => {
       link.addEventListener("copy", event => { if (!canCopy()) event.preventDefault(); });
       const copy = make("button", "リンクをコピー", "secondary");
       copy.type = "button";
-      copy.addEventListener("click", async () => {
-        if (!canCopy()) return;
-        try {
-          await navigator.clipboard.writeText(link.value);
-          if (canCopy()) setMessage("共有リンクをコピーしました。", "success", true);
-        } catch {
-          if (!canCopy()) return;
-          link.select(); setMessage("リンクを選択しました。コピーしてください。", "warning", true);
+      copy.setAttribute("data-share-copy", "");
+      copy.addEventListener("click", () => copyForHandover(copy, link.value, canCopy, copied => {
+        if (copied) {
+          setMessage("共有リンクをコピーしました。パスコードは別に伝えてください。", "success", true, true);
+        } else {
+          link.select();
+          setMessage("リンクを選択しました。コピーしてください。", "warning", true, true);
         }
-      });
+      }));
       const row = make("div", "", "share-link");
       row.append(link, copy, stop); panel.append(row);
       return panel;
@@ -2226,6 +2296,11 @@ export const CLOUD_MANUAL_JS = `(() => {
       const compact = make("span", canEdit ? "メンバーも閲覧可・配布版は変わりません"
         : "共有の停止は発行者か管理者に依頼", "audience-compact");
       compact.setAttribute("aria-hidden", "true");
+      if (workspaceName) {
+        const place = make("bdi", workspaceName, "draft-short");
+        place.title = workspaceName + (workspaceSlug ? "（" + workspaceSlug + "）" : "");
+        audience.append(place);
+      }
       audience.append(make("strong", "原稿"), make("span", "保存先のメンバーも閲覧できます。", "audience-full"),
         make("span", canEdit ? "保存しても配布済みのリンクの内容は変わりません。"
           : "共有の停止は発行者か保存先の管理者に依頼し、完了を確認してください。", "audience-full audience-link"), compact);
@@ -2255,6 +2330,11 @@ export const CLOUD_MANUAL_JS = `(() => {
     const panel = renderSharePanel(data, canEdit && mode.canWrite, expireShare);
     panel.classList.add("manual-share-drawer"); panel.hidden = !shareOpen;
     panel.setAttribute("role", "dialog"); panel.setAttribute("aria-modal", "true");
+    panel.addEventListener("copy", event => {
+      if (event.defaultPrevented) return;
+      if (panel.hasAttribute("data-copying")) panel.setAttribute("data-copying", "manual");
+      clearCopyResult(panel);
+    });
     const closeShare = make("button", "閉じる", "secondary"); closeShare.type = "button";
     const summary = make("div", "", "share-summary");
     const panelMessage = make("p", "", "share-feedback");
@@ -2271,6 +2351,7 @@ export const CLOUD_MANUAL_JS = `(() => {
         return;
       }
       if (shareMetaError) return;
+      if (workspaceName) summary.append(draftLocation());
       if (shareIsActive()) {
         const expired = shareExpired(shareState);
         summary.append(make("strong", expired ? "共有期限が切れています" : "作成済みの共有リンク"));
@@ -2764,11 +2845,34 @@ export const CLOUD_MANUAL_JS = `(() => {
   else loadManuals(new URLSearchParams(location.search).get("shareManualId") || "");
 })();`;
 
-export function renderCloudManualsPage({ workspaceId = "", expectedUserId = "", assetVersion = "", mode = "cloud" } = {}) {
+export function renderUnavailableLibrary(assetVersion: string) {
+  return `<!doctype html><html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>原稿の保存先を確認 | めっちゃマニュアル</title>
+<link rel="stylesheet" href="/assets/cloud-manual.css?v=${encodeURIComponent(assetVersion)}"></head><body>
+<main class="unavailable-library">
+  <p class="cloud-brand-name">めっちゃマニュアル</p>
+  <h1>保存した原稿を表示するには</h1>
+  <p>このアカウントで使える個人ワークスペースを確認できませんでした。</p>
+  <section>
+    <h2>初めて使う方</h2>
+    <p>拡張機能で操作を記録し、内容を確認してからクラウドに保存します。初回の保存時に個人ワークスペースを準備します。</p>
+    <nav aria-label="初めての方"><a href="/#recording-guide">記録方法を見る</a><a href="/manuals/sample">サンプルで試す</a></nav>
+  </section>
+  <section>
+    <h2>原稿を保存したことがある方</h2>
+    <p>保存したときと同じアカウントでログインしているか確認してください。開けない場合は管理者にお問い合わせください。</p>
+    <a href="/">ワークスペースへ戻る</a>
+  </section>
+</main></body></html>`;
+}
+
+export function renderCloudManualsPage({ workspaceId = "", workspaceName = "", workspaceSlug = "", expectedUserId = "", assetVersion = "", mode = "cloud" } = {}) {
   const sample = mode === "sample";
   const assetName = sample ? "manual-sample" : "cloud-manual";
   const version = assetVersion ? `?v=${encodeURIComponent(assetVersion)}` : "";
   const safeWorkspaceId = String(workspaceId).replace(/[&<>"']/g, "");
   const expected = !sample && /^[a-z0-9-]{1,64}$/iu.test(expectedUserId) ? expectedUserId : "";
-  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${sample ? "サンプル | " : ""}手順書 | めっちゃマニュアル</title><link rel="stylesheet" href="/assets/${assetName}.css${version}"></head><body><main id="cloud-manuals" class="cloud-shell" data-workspace-id="${sample ? "" : safeWorkspaceId}" data-editor-mode="${sample ? "sample" : "cloud"}" data-expected-user-id="${expected}"><header class="cloud-header"><div><p aria-hidden="true" class="cloud-brand-name">めっちゃマニュアル</p><h1>${sample ? "サンプルの手順書（保存されません）" : "保存した手順書"}</h1>${sample ? "" : '<p class="library-scope"><strong>個人ワークスペースの原稿</strong><span>保存先のメンバーも閲覧できます。</span><span>参加先の手順書はこの一覧に表示されません。</span><a href="/#workspace-shares">保存先を選んで配布リンクを管理</a></p>'}</div></header><p id="cloud-message" class="cloud-message" role="status" aria-live="polite"></p><div class="cloud-grid"><section id="manual-library" class="cloud-panel manual-library" aria-labelledby="cloud-list-heading"><div class="library-heading"><h2 id="cloud-list-heading">手順書一覧</h2><span id="manual-count" role="status"></span><button type="button" class="secondary manual-library-close" aria-label="一覧を閉じる">閉じる</button></div><div class="library-tools">${sample ? "" : '<p data-sample-import-entry></p>'}<label for="manual-search" class="sr-only">手順書を検索</label><input id="manual-search" class="manual-search" type="search" placeholder="タイトルで検索" autocomplete="off"></div><div id="cloud-list" class="cloud-list"></div></section><section class="cloud-panel" aria-labelledby="cloud-detail-heading"><h2 id="cloud-detail-heading" class="sr-only">手順書の内容</h2><div id="cloud-detail"><p class="cloud-note">一覧から手順書を選んでください。</p></div></section></div></main>${sample ? "" : `<script src="/assets/editor-tools.js${version}" defer></script>`}<script src="/assets/${assetName}.js${version}" defer></script></body></html>`;
+  const escaped = (value: string) => sample ? "" : String(value).replace(/[&<>"']/g, char => "&#" + char.charCodeAt(0) + ";");
+  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${sample ? "サンプル | " : ""}手順書 | めっちゃマニュアル</title><link rel="stylesheet" href="/assets/${assetName}.css${version}"></head><body><main id="cloud-manuals" class="cloud-shell" data-workspace-id="${sample ? "" : safeWorkspaceId}" data-editor-mode="${sample ? "sample" : "cloud"}" data-expected-user-id="${expected}" data-workspace-name="${escaped(workspaceName)}" data-workspace-slug="${escaped(workspaceSlug)}"><header class="cloud-header"><div><p aria-hidden="true" class="cloud-brand-name">めっちゃマニュアル</p><h1>${sample ? "サンプルの手順書（保存されません）" : "保存した手順書"}</h1>${sample ? "" : '<p class="library-scope"><strong>個人ワークスペースの原稿</strong><span>保存先のメンバーも閲覧できます。</span><span>参加先の手順書はこの一覧に表示されません。</span><a href="/#workspace-shares">ワークスペースごとに配布リンクを確認・停止</a></p>'}</div></header><p id="cloud-message" class="cloud-message" role="status" aria-live="polite"></p><div class="cloud-grid"><section id="manual-library" class="cloud-panel manual-library" aria-labelledby="cloud-list-heading"><div class="library-heading"><h2 id="cloud-list-heading">手順書一覧</h2><span id="manual-count" role="status"></span><button type="button" class="secondary manual-library-close" aria-label="一覧を閉じる">閉じる</button></div><div class="library-tools">${sample ? "" : '<p data-sample-import-entry></p>'}<label for="manual-search" class="sr-only">手順書を検索</label><input id="manual-search" class="manual-search" type="search" placeholder="タイトルで検索" autocomplete="off"></div><div id="cloud-list" class="cloud-list"></div></section><section class="cloud-panel" aria-labelledby="cloud-detail-heading"><h2 id="cloud-detail-heading" class="sr-only">手順書の内容</h2><div id="cloud-detail"><p class="cloud-note">一覧から手順書を選んでください。</p></div></section></div></main>${sample ? "" : `<script src="/assets/editor-tools.js${version}" defer></script>`}<script src="/assets/${assetName}.js${version}" defer></script></body></html>`;
 }

@@ -1,5 +1,6 @@
-export const APP_ASSET_VERSION = "sha256-afb8bf382b7f9ef9";
+export const APP_ASSET_VERSION = "sha256-73a81c41ba4977a0";
 import { WORKSPACE_SHARES_CSS, WORKSPACE_SHARES_JS } from "./workspace-share-assets.ts";
+import { WORKSPACE_HOME_CSS, WORKSPACE_HOME_JS } from "./workspace-home-assets.ts";
 
 export const APP_HTML = `<!doctype html>
 <html lang="ja">
@@ -30,10 +31,12 @@ export const APP_HTML = `<!doctype html>
     </header>
     <div class="recording-guide-body" role="region" aria-label="記録の手順" tabindex="0">
       <p>パソコン版の Brave または Chrome で、ログインせずに記録できます。</p>
+      <p>拡張機能は限定配布です。ZIPがない場合や会社の端末で導入できない場合は、社内の管理者にご相談ください。</p>
+      <button type="button" id="recording-installed">導入済みの方は手順2へ</button>
       <ol>
         <li>
           <h3>拡張機能を読み込む <small>初回のみ</small></h3>
-          <p>現在は限定配布です。ZIPで受け取った場合は展開し、新しいタブのアドレス欄に次のいずれかを入力します。</p>
+          <p>受け取ったZIPを展開し、新しいタブのアドレス欄に次のいずれかを入力します。</p>
           <dl>
             <dt>Brave</dt><dd><code>brave://extensions</code></dd>
             <dt>Chrome</dt><dd><code>chrome://extensions</code></dd>
@@ -42,7 +45,7 @@ export const APP_HTML = `<!doctype html>
           <p>Braveでは、デベロッパー モードをオフにすると限定配布版が無効になる場合があります。専用のプロフィールでの利用をおすすめします。</p>
         </li>
         <li>
-          <h3>記録したいページを開く</h3>
+          <h3 id="recording-site" tabindex="-1">記録したいページを開く</h3>
           <p>拡張機能の管理画面や空の新しいタブでは記録できません。作業するサイトに移動します。</p>
           <p>ツールバーの「拡張機能」から「めっちゃマニュアル」を開き、画面の種類を選びます。<strong>「記録を開始」</strong>を押したタブだけを記録します。</p>
         </li>
@@ -275,6 +278,12 @@ html:has(#recording-guide[open]) { overflow: hidden; }
 }
 .recording-guide-body:focus-visible { outline: 3px solid #1d4ed8; outline-offset: -3px; box-shadow: none; }
 .recording-guide-body p, .recording-guide-body dd { margin: 0; }
+#recording-installed {
+  margin-top: 10px; min-height: 44px; padding: 6px 12px; border: 1px solid #56857f;
+  background: #f3faf9; color: #075751; border-radius: 8px; font-weight: 600;
+}
+#recording-installed:hover { background: #e1f2ef; }
+#recording-site { scroll-margin-block: 12px; }
 .recording-guide-body ol { display: grid; gap: 20px; padding: 0; list-style: none; margin: 20px 0; counter-reset: guide-step; }
 .recording-guide-body li { position: relative; padding-left: 40px; counter-increment: guide-step; }
 .recording-guide-body li::before {
@@ -1198,11 +1207,14 @@ a.nav-item:hover {
 @media(max-width:900px){.sidebar{gap:12px;padding:16px}.sidebar .brand .logo-mark{width:32px;height:32px}.sidebar .brand{font-size:14px;gap:10px}.sidebar .brand .logo-mark span{font-size:19px}.sidebar .nav{grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}.sidebar .nav-item{font-size:13px;min-height:44px;padding:0 8px}.sidebar .user-box{display:flex;align-items:center;gap:12px;font-size:12px}.sidebar .user-box>span{flex:1;min-width:0}.sidebar .user-box>button{flex:none;min-height:44px;padding:8px 12px;font-size:12px}}
 
 ${WORKSPACE_SHARES_CSS}
+${WORKSPACE_HOME_CSS}
 `;
 
 export const APP_JS = `
 ${WORKSPACE_SHARES_JS}
+${WORKSPACE_HOME_JS}
 let inventoryAnchorHandled = false;
+let recordingAnchorHandled = false;
 const app = document.getElementById("app");
 const recordingGuide = document.getElementById("recording-guide");
 
@@ -1220,6 +1232,11 @@ app.addEventListener("click", (event) => {
   if (!event.target.closest('button[aria-controls="recording-guide"]') || recordingGuide.open) return;
   recordingGuide.showModal();
   recordingGuide.querySelector(".recording-guide-body").scrollTop = 0;
+});
+document.getElementById("recording-installed")?.addEventListener("click", () => {
+  const target = document.getElementById("recording-site");
+  target.focus({ preventScroll: true });
+  target.scrollIntoView({ block: "start" });
 });
 
 let currentSession = null;
@@ -1651,6 +1668,18 @@ function selectedActiveWorkspace() {
   ) || null;
 }
 
+// A member refresh replaces the entire shell. Read the latest form before
+// each render so a delayed response cannot undo intervening edits.
+function renderPreservingWorkspaceDraft(notice = "", kind = "notice", focusId = null) {
+  const draft = document.getElementById("workspace-form")?.elements;
+  renderShell(currentSession, notice, kind, focusId);
+  const next = document.getElementById("workspace-form")?.elements;
+  if (draft?.name && draft?.slug && next?.name && next?.slug) {
+    next.name.value = draft.name.value;
+    next.slug.value = draft.slug.value;
+  }
+}
+
 function selectCurrentWorkspace(event) {
   const workspaceId = event.currentTarget.value;
   const selected = (currentSession?.workspaces || []).find(
@@ -1678,7 +1707,10 @@ function selectCurrentWorkspace(event) {
   } catch {
     // タブ内メモリで現在画面と再描画後の選択を維持する。
   }
-  renderShell(currentSession, "現在のワークスペースを「" + selected.name + "」に変更しました。");
+  const home = usesD1ManualSurface() && !manualMigrationInProgress();
+  renderPreservingWorkspaceDraft(home ? "管理対象を「" + selected.name + "」（" + selected.slug + "）に変更しました。"
+    : "現在のワークスペースを「" + selected.name + "」に変更しました。");
+  if (home) document.getElementById("workspace-overview")?.classList?.add("selection-updated");
   document.getElementById("current-workspace")?.focus();
 }
 
@@ -2285,9 +2317,9 @@ function renderWorkspaceMembers(currentWorkspace) {
   }
   const state = workspaceMembersState;
   if (state.status === "idle") {
-    return '<section class="section members-section" aria-labelledby="members-heading">' +
-      '<div class="section-header"><div><h2 id="members-heading" tabindex="-1">メンバー管理</h2><p class="muted">現在のワークスペース：' + escapeHtml(currentWorkspace.name) + '</p></div></div>' +
-      '<p>所属メンバーと権限を確認します。</p>' +
+    return '<section class="section members-section members-idle" aria-labelledby="members-heading">' +
+      '<div class="section-header"><div><h2 id="members-heading" tabindex="-1">メンバー管理</h2><p class="muted">' + workspaceMemberTarget(currentWorkspace) + '</p></div></div>' +
+      (usesD1ManualSurface() ? '' : '<p>所属メンバーと権限を確認します。</p>') +
       '<button id="members-reload-button" class="secondary-button" type="button">メンバー一覧を表示</button>' +
     '</section>';
   }
@@ -2312,14 +2344,15 @@ function renderWorkspaceMembers(currentWorkspace) {
   const roleHelp = '<p id="member-role-help" class="muted permission-note">管理者：メンバー管理と設定ができます。編集者：手順書を作成・編集できます。閲覧者：手順書の閲覧だけができます。</p>';
   const handoff = canManage && usesD1ManualSurface() && !manualMigrationInProgress()
     ? '<div class="member-handoff"><strong>担当者を変更する前に</strong>' +
-      '<p id="member-handoff-note">この保存先の配布リンクを開き、不要な共有を停止して、停止の完了を確認してください。権限を戻すと、停止していないリンクが再び使える場合があります。</p>' +
-      '<p>発行時の題名や控え番号で照合できます。見分けがつかないときは、リンクを発行した人か管理できる人に停止を依頼してください。</p>' +
-      '<button type="button" class="secondary-button" id="member-shares">この保存先の配布リンクを確認</button>' +
+      '<p id="member-handoff-note">引き継ぐリンクの控え番号を後任に渡し、不要な共有を停止して、停止の完了を確認してください。権限を戻すと、停止していないリンクが再び使える場合があります。</p>' +
+      '<p>担当交代後も受講者が開けるか確認してください。発行者の権限変更で開けなくなった場合は、配布元に再発行を依頼します。</p>' +
+      '<p>発行時の題名や番号で見分けられないときは、リンクを発行した人か管理できる人に停止を依頼してください。</p>' +
+      '<button type="button" class="secondary-button" id="member-shares">配布リンクを確認・停止</button>' +
       (state.currentUserRole === "owner" ? '<p>移管後も、元の管理責任者は管理者として残ります。退任時は新しい管理責任者に利用停止を依頼してください。</p>' : '') +
       '</div>'
     : '';
   return '<section class="section members-section" aria-labelledby="members-heading"' + (saving ? ' aria-busy="true"' : '') + '>' +
-    '<div class="section-header"><div><h2 id="members-heading" tabindex="-1">メンバー管理</h2><p class="muted">現在のワークスペース：' + escapeHtml(currentWorkspace.name) + '</p></div>' +
+    '<div class="section-header"><div><h2 id="members-heading" tabindex="-1">メンバー管理</h2><p class="muted">' + workspaceMemberTarget(currentWorkspace) + '</p></div>' +
       '<div class="member-header-actions"><span class="badge">' + state.members.length + '件</span><button id="members-reload-button" class="secondary-button compact-button" type="button"' + (saving ? ' disabled' : '') + '>一覧を更新</button></div></div>' +
     memberMessageHtml(state) +
     (canManage ? roleHelp + handoff : '') +
@@ -2360,12 +2393,12 @@ async function loadWorkspaceMembers(workspaceId, options = {}) {
     userId,
     workspaceId,
     status: "loading",
-    currentUserRole: sameScope ? workspaceMembersState.currentUserRole : null,
-    members: sameScope ? workspaceMembersState.members : [],
+    currentUserRole: sameScope && !options.refreshRole ? workspaceMembersState.currentUserRole : null,
+    members: sameScope && !options.refreshRole ? workspaceMembersState.members : [],
     message: "",
     ...fields
   };
-  if (!options.alreadyRendered) renderShell(currentSession, "", "notice", "members-loading-status");
+  if (!options.alreadyRendered) renderPreservingWorkspaceDraft("", "notice", options.refreshRole ? "reload-button" : "members-loading-status");
   try {
     const payload = await requestJson("/api/workspaces/" + encodeURIComponent(workspaceId) + "/members");
     if (
@@ -2391,7 +2424,7 @@ async function loadWorkspaceMembers(workspaceId, options = {}) {
     ) {
       pendingWorkspaceMemberMutation = null;
     }
-    renderShell(currentSession, "", "notice", options.focusId || null);
+    renderPreservingWorkspaceDraft(options.notice || "", "notice", options.focusId || null);
   } catch (error) {
     if (requestGeneration !== sessionGeneration || requestSequence !== workspaceMemberRequestSequence ||
         currentSession?.user?.id !== userId || currentWorkspaceSelection?.workspaceId !== workspaceId) return;
@@ -2421,7 +2454,7 @@ async function loadWorkspaceMembers(workspaceId, options = {}) {
       messageKind: "error",
       ...(preserveKnownRole ? fields : {})
     };
-    renderShell(currentSession, "", "notice", "members-message");
+    renderPreservingWorkspaceDraft("", "notice", "members-message");
   }
 }
 
@@ -2853,6 +2886,7 @@ function manualCanEdit(currentWorkspace) {
 }
 
 function manualSidebarHtml(session, activeScreen) {
+  const home = activeScreen === "workspace" && usesD1ManualSurface(session) && !manualMigrationInProgress(session);
   const memberNavigation = memberMigrationInProgress(session)
     ? '<span class="nav-item" aria-disabled="true"><span>メンバー管理</span><span class="nav-status">移行中</span></span>'
     : '<button id="members-nav-button" class="nav-item nav-button" type="button">メンバー管理</button>';
@@ -2867,7 +2901,7 @@ function manualSidebarHtml(session, activeScreen) {
       '<button id="workspace-nav-button" class="nav-item nav-button' + (activeScreen === "workspace" ? ' active' : '') + '" type="button"' + (activeScreen === "workspace" ? ' aria-current="page"' : '') + '>ワークスペース</button>' +
       memberNavigation +
       manualNavigation +
-      recordingGuideButton(true) +
+      (home ? '' : recordingGuideButton(true)) +
     '</nav>' +
     '<div class="user-box">' +
       '<span>ログイン中：' + escapeHtml(sessionLoginLabel(session)) + '</span>' +
@@ -2877,14 +2911,28 @@ function manualSidebarHtml(session, activeScreen) {
 }
 
 function wireManualNavigation(currentWorkspace) {
+  if (app.querySelector?.(".work-home")) {
+    for (const [id, icon] of [["workspace-nav-button","home"],["members-nav-button","members"],["manual-nav-link","manual"]]) {
+      document.getElementById(id)?.insertAdjacentHTML?.("afterbegin", homeIcon(icon));
+    }
+  }
   document.getElementById("workspace-nav-button")?.addEventListener("click", () => {
-    currentScreen = "workspace";
-    renderShell(currentSession, "", "notice", "workspace-heading");
+    if (currentScreen !== "workspace") {
+      currentScreen = "workspace";
+      renderShell(currentSession, "", "notice", "workspace-heading");
+    }
+    const heading = document.getElementById("workspace-heading");
+    heading?.focus();
+    heading?.scrollIntoView?.({ block: "start" });
   });
   document.getElementById("members-nav-button")?.addEventListener("click", () => {
-    currentScreen = "workspace";
-    renderShell(currentSession, "", "notice", "members-heading");
-    document.getElementById("members-heading")?.scrollIntoView({ block: "start" });
+    if (currentScreen !== "workspace") {
+      currentScreen = "workspace";
+      renderShell(currentSession, "", "notice", "members-heading");
+    }
+    const heading = document.getElementById("members-heading");
+    heading?.focus();
+    heading?.scrollIntoView?.({ block: "start" });
   });
   document.getElementById("manual-nav-button")?.addEventListener("click", () => openManualList(currentWorkspace));
 }
@@ -3843,12 +3891,15 @@ function renderShell(session, notice = "", noticeKind = "notice", focusId = null
   const creationInFlight = workspaceCreationInFlight?.userId === session.user?.id;
   const manualMigration = manualMigrationInProgress(session);
   const memberMigration = memberMigrationInProgress(session);
+  const home = usesD1ManualSurface(session) && !manualMigration;
+  const manage = home && currentWorkspace;
+  const selectionLabel = home ? "確認するワークスペース" : "現在のワークスペース";
   const effectiveNotice = notice || (manualMigration ? "手順書機能は移行中のため、現在利用できません。" : "");
   const effectiveNoticeKind = notice ? noticeKind : (manualMigration ? "warning" : "notice");
   const rows = workspaces.map((workspace) =>
-    '<tr>' +
+    (manage && workspace.id === currentWorkspace.id ? '<tr aria-current="true">' : '<tr>') +
       '<td><div class="workspace-name">' + escapeHtml(workspace.name) + '</div><div class="muted">' + escapeHtml(workspace.slug) + '</div></td>' +
-      '<td><span class="badge">' + escapeHtml(workspaceStatusLabels[workspace.status] || "状態不明") + '</span></td>' +
+      '<td><span class="badge">' + (manage && workspace.id === currentWorkspace.id ? "選択中" : escapeHtml(workspaceStatusLabels[workspace.status] || "状態不明")) + '</span></td>' +
       '<td>' + escapeHtml(workspace.created_at ? workspace.created_at.slice(0, 10) : "") + '</td>' +
     '</tr>'
   ).join("");
@@ -3863,71 +3914,57 @@ function renderShell(session, notice = "", noticeKind = "notice", focusId = null
   const shellMessageLive = effectiveNoticeKind === "error" ? "assertive" : "polite";
 
   app.innerHTML =
-    '<section class="shell">' +
-      '<aside class="sidebar" aria-label="アプリメニュー">' +
-        '<div class="brand"><div class="logo-mark" aria-hidden="true"><span>め</span></div><span>めっちゃマニュアル</span></div>' +
-        '<nav class="nav" aria-label="主要メニュー">' +
-          '<button id="workspace-nav-button" class="nav-item nav-button active" type="button" aria-current="page">ワークスペース</button>' +
-          (memberMigration
-             ? '<span class="nav-item" aria-disabled="true"><span>メンバー管理</span><span class="nav-status">移行中</span></span>'
-             : '<button id="members-nav-button" class="nav-item nav-button" type="button">メンバー管理</button>') +
-          (manualMigration
-            ? '<span class="nav-item" aria-disabled="true"><span>手順書</span><span class="nav-status">移行中</span></span>'
-            : usesD1ManualSurface(session)
-              ? '<a id="manual-nav-link" class="nav-item" href="/manuals">手順書<span class="nav-scope">自分の保存先</span></a>'
-              : '<button id="manual-nav-button" class="nav-item nav-button" type="button">手順書</button>') +
-          recordingGuideButton(true) +
-        '</nav>' +
-        '<div class="user-box">' +
-          '<span>ログイン中：' + escapeHtml(sessionLoginLabel(session)) + '</span>' +
-          '<button id="logout-button" class="secondary-button" type="button">ログアウト</button>' +
-        '</div>' +
-      '</aside>' +
+    '<section class="shell' + (home ? ' work-home' : '') + '">' +
+      manualSidebarHtml(session, "workspace") +
       '<div id="screen-content" class="main" tabindex="-1">' +
         '<header class="topbar">' +
-          '<div><h1 id="workspace-heading" tabindex="-1">ワークスペース</h1><p>所属しているワークスペースだけが表示されます。</p>' +
-            '<div class="context-summary" aria-label="現在の利用状況">' +
-              (currentWorkspace ? '<span class="badge">選択中：' + escapeHtml(currentWorkspace.name) + '</span>' : '<span class="badge">ワークスペース未選択</span>') +
-              (currentRole
-                ? '<span class="badge">' + (workspaceMembersState?.status === "error" ? '前回確認した権限：' : '現在の権限：') + escapeHtml(workspaceRoleLabels[currentRole]) + '</span>'
-                : currentWorkspace
-                  ? '<span class="badge">現在の権限：' + (workspaceMembersState?.status === "error" ? '確認できません' : 'メンバー一覧で確認') + '</span>'
-                  : '') +
-            '</div>' +
+          '<div><h1 id="workspace-heading" tabindex="-1">ワークスペース</h1>' +
+            (home ? '' : '<p>所属しているワークスペースだけが表示されます。</p>' +
+              workspaceContext(currentWorkspace, currentRole, false)) +
           '</div>' +
           '<button id="reload-button" class="secondary-button" type="button">一覧を更新</button>' +
         '</header>' +
         '<div id="shell-message" class="' + shellMessageClass + '" role="' + shellMessageRole + '" aria-live="' + shellMessageLive + '" aria-atomic="true" tabindex="-1">' + escapeHtml(effectiveNotice) + '</div>' +
         '<div class="dashboard-grid">' +
+          (home ? draftEntry(workspaces.length === 0) : '') +
           '<section id="workspace-overview" class="section" aria-labelledby="workspace-list-heading">' +
-            '<div class="section-header"><h2 id="workspace-list-heading">所属ワークスペース</h2><span class="badge">' + workspaces.length + '件</span></div>' +
+            '<div class="section-header"><h2 id="workspace-list-heading">' +
+              (home ? 'メンバーと配布リンク' : '所属ワークスペース') +
+              '</h2><span class="badge">' + (home ? '所属 ' : '') + workspaces.length + '件</span></div>' +
             (workspaces.length > 0
-              ? '<div class="workspace-selector field">' +
-                  '<label for="current-workspace">現在のワークスペース</label>' +
+              ? (manage ? '<div class="workspace-tools">' : '') +
+                '<div class="workspace-selector field">' +
+                  '<label for="current-workspace">' + selectionLabel + '</label>' +
                   '<select id="current-workspace"' + (currentWorkspace ? '' : ' disabled') + '>' +
                     workspaces.map((workspace) =>
                       '<option value="' + escapeHtml(workspace.id) + '"' +
                         (workspace.id === currentWorkspace?.id ? ' selected' : '') +
                         (workspace.status !== 'active' ? ' disabled' : '') + '>' +
-                        escapeHtml(workspace.name + '（' + workspace.slug + '）' + (workspace.status === 'active' ? '' : '（停止中）')) +
+                        escapeHtml((manage ? workspace.slug + '　' + workspace.name : workspace.name + '（' + workspace.slug + '）') +
+                          (workspace.status === 'active' ? '' : '（停止中）')) +
                       '</option>'
                     ).join('') +
                   '</select>' +
-                  (currentWorkspace
-                    ? '<p class="muted">現在選択中：' + escapeHtml(currentWorkspace.name) + '</p>'
-                    : '<p class="muted">利用中のワークスペースがありません。管理者に確認してください。</p>') +
+                  (manage ? '<p class="muted">ここで選んでも原稿の保存先は変わりません。</p>' + workspaceContext(currentWorkspace, currentRole, true)
+                    : currentWorkspace
+                      ? '<p class="muted">現在選択中：' + escapeHtml(currentWorkspace.name) + '</p>'
+                      : '<p class="muted">利用中のワークスペースがありません。管理者に確認してください。</p>') +
                 '</div>' +
-                  (currentWorkspace && usesD1ManualSurface(session) && !manualMigration
-                    ? '<div class="share-entry">' +
-                        '<div><strong>配布リンク</strong><p>権限を変えてもリンクは停止されません。交代前に不要なリンクを停止してください。</p></div>' +
-                        '<button type="button" id="workspace-shares" class="secondary-button">配布リンクを確認・停止</button>' +
-                      '</div>'
-                    : '') +
+                (manage
+                  ? '<div class="share-entry">' +
+                      '<div><strong>配布リンク</strong>' + workspaceIdentity(currentWorkspace) + '</div>' +
+                      '<button type="button" id="workspace-shares" class="secondary-button" aria-describedby="workspace-target">配布リンクを確認・停止</button>' +
+                      '<div><p>送付先は配布時の記録で確認してください。</p>' +
+                        '<p>権限を変えてもリンクは停止されません。交代前に不要なリンクを停止してください。</p></div>' +
+                    '</div></div><details class="home-directory"><summary>所属一覧と作成日を確認</summary>'
+                  : '') +
                 '<div class="table-scroll" role="region" tabindex="0" aria-label="所属ワークスペース一覧">' +
                   '<table class="table"><caption class="visually-hidden">所属ワークスペース一覧</caption><thead><tr><th scope="col">名前</th><th scope="col">状態</th><th scope="col">作成日</th></tr></thead><tbody>' + rows + '</tbody></table>' +
-                '</div>'
-              : '<div class="empty" role="status"><strong>まだ所属しているワークスペースはありません。</strong><br>最初のワークスペースを作成してください。手順書はワークスペース内に保存されます。</div>') +
+                '</div>' + (manage ? '</details>' : '')
+              : '<div class="empty" role="status"><strong>まだ所属しているワークスペースはありません。</strong><br>' +
+                (home ? 'メンバーと一緒に使う場合は新しく作成するか、参加コードを発行します。' : '最初のワークスペースを作成してください。手順書はワークスペース内に保存されます。') + '</div>') +
           '</section>' +
+          (manage ? renderWorkspaceMembers(currentWorkspace) : '') +
           (creationInFlight
             ? '<section class="workspace-form" aria-labelledby="workspace-creating-title" aria-busy="true">' +
                 '<h2 id="workspace-creating-title">ワークスペースを作成中</h2>' +
@@ -3953,12 +3990,12 @@ function renderShell(session, notice = "", noticeKind = "notice", focusId = null
                   '<input id="workspace-slug" name="slug" data-max-normalized-length="63" inputmode="url" autocapitalize="none" required pattern="[a-z0-9][a-z0-9-]{1,61}[a-z0-9]" aria-describedby="workspace-slug-help" placeholder="例：sales-team">' +
                   '<span id="workspace-slug-help" class="muted">半角英数字とハイフンを使い、3〜63文字で入力してください。</span>' +
                 '</div>' +
-                '<button class="primary-button" type="submit">ワークスペースを作成</button>' +
+                '<button class="' + (manage ? 'secondary-button' : 'primary-button') + '" type="submit">ワークスペースを作成</button>' +
               '</form>') +
           (memberMigration
             ? '<section class="section join-code-section" aria-labelledby="join-code-heading"><div class="section-header"><div><h2 id="join-code-heading">自分の参加コード</h2></div></div><div class="warning-box show" role="status" aria-live="polite">参加コードの発行はメンバー管理の移行が完了するまで利用できません。</div></section>'
             : renderWorkspaceJoinCodeIssuer()) +
-          renderWorkspaceMembers(currentWorkspace) +
+          (manage ? '' : renderWorkspaceMembers(currentWorkspace)) +
         '</div>' +
       '</div>' +
     '</section>';
@@ -3993,13 +4030,24 @@ function renderShell(session, notice = "", noticeKind = "notice", focusId = null
   document.getElementById("current-workspace")?.addEventListener("change", selectCurrentWorkspace);
   for (const id of ["workspace-shares", "member-shares"]) {
     const trigger = document.getElementById(id);
-    if (currentWorkspace) trigger?.addEventListener("click", () => openWorkspaceShares(currentWorkspace, trigger));
+    if (currentWorkspace && trigger) {
+      labelShareTrigger(trigger, currentWorkspace.id);
+      trigger.addEventListener("click", () => openWorkspaceShares(currentWorkspace, trigger));
+    }
   }
   // The library points at the workspace selector. Following a link never
   // loads the inventory or chooses a workspace on somebody's behalf.
   if (!inventoryAnchorHandled && window.location?.hash === "#workspace-shares") {
     inventoryAnchorHandled = true;
     if (!focusId && !effectiveNotice) document.getElementById("workspace-shares")?.focus();
+  }
+  if (home && !recordingAnchorHandled && window.location?.hash === "#recording-guide") {
+    recordingAnchorHandled = true;
+    if (!effectiveNotice && !focusId && !recordingGuide?.open) {
+      const guide = app.querySelector?.(".draft-entry .recording-help");
+      guide?.focus();
+      guide?.click();
+    }
   }
   document.getElementById("members-reload-button")?.addEventListener("click", () => {
     if (currentWorkspace?.id) loadWorkspaceMembers(currentWorkspace.id, { focusId: "members-reload-button" });
@@ -4035,16 +4083,11 @@ function renderShell(session, notice = "", noticeKind = "notice", focusId = null
 
 async function reloadWorkspaces(event) {
   const button = event.currentTarget;
-  const form = document.getElementById("workspace-form");
-  const workspaceDraft = {
-    name: form?.elements?.name?.value || "",
-    slug: form?.elements?.slug?.value || ""
-  };
   button.disabled = true;
   button.textContent = "更新中";
   button.setAttribute("aria-busy", "true");
   try {
-    await loadSession({ preserveShell: true, workspaceDraft });
+    await loadSession({ preserveShell: true });
   } finally {
     if (document.getElementById("reload-button") === button) {
       button.disabled = false;
@@ -4061,10 +4104,12 @@ async function loadSession(options = {}) {
     const session = await requestJson("/api/session", {}, true, options.requestAccessMode ?? isAccessModeSession());
     if (requestSessionGeneration !== sessionGeneration || requestReloadSequence !== sessionReloadSequence) return;
     if (session.authMode === "product") productAuthSessionSeen = true;
-    if (currentSession?.user?.id !== session.user?.id) {
+    const sessionChanged = !session.user?.id || currentSession?.user?.id !== session.user?.id ||
+      currentSession.authMode !== session.authMode;
+    if (sessionChanged) {
       replaceCurrentSession(session);
     } else {
-      currentSession = session;
+      refreshWorkspaceSession(session);
     }
     const pendingJoinCodeIssuance = pendingWorkspaceJoinCodeIssuance?.userId === session.user?.id
       ? pendingWorkspaceJoinCodeIssuance
@@ -4106,7 +4151,20 @@ async function loadSession(options = {}) {
       }
     }
     if (!notice && options.preserveShell) notice = "一覧を更新しました。";
-    renderShell(currentSession, notice, "notice", options.focusId || null);
+    const members = workspaceMembersState;
+    const refreshRole = options.preserveShell && !sessionChanged && usesD1ManualSurface(session) && !memberMigrationInProgress(session) &&
+      !pendingMemberReconciliation && members?.userId === session.user?.id && ["loaded", "error", "loading"].includes(members?.status) &&
+      session.workspaces?.some(w => w.id === members.workspaceId && w.status === "active") &&
+      currentWorkspaceSelection?.workspaceId === members.workspaceId;
+    if (refreshRole) {
+      await loadWorkspaceMembers(members.workspaceId, { refreshRole: true, notice, focusId: "reload-button" });
+      if (currentSession !== session || requestReloadSequence !== sessionReloadSequence ||
+          currentWorkspaceSelection?.workspaceId !== members.workspaceId) return;
+    } else if (options.preserveShell && !sessionChanged) {
+      renderPreservingWorkspaceDraft(notice, "notice", options.focusId || null);
+    } else {
+      renderShell(currentSession, notice, "notice", options.focusId || null);
+    }
     if (pendingJoinCodeIssuance?.settled) await finalizeWorkspaceJoinCodeIssuance(pendingJoinCodeIssuance);
     if (pendingMemberReconciliation?.settled) await reconcilePendingWorkspaceMemberMutation(pendingMemberReconciliation);
     if (options.preserveShell) document.getElementById("reload-button")?.focus();
@@ -4139,12 +4197,7 @@ async function loadSession(options = {}) {
           addJoinCodeError: ""
         };
       }
-      renderShell(currentSession, message, error.status === 403 ? "error" : "warning");
-      const form = document.getElementById("workspace-form");
-      if (form?.elements?.name && form?.elements?.slug && options.workspaceDraft) {
-        form.elements.name.value = options.workspaceDraft.name;
-        form.elements.slug.value = options.workspaceDraft.slug;
-      }
+      renderPreservingWorkspaceDraft(message, error.status === 403 ? "error" : "warning");
       return;
     }
     if (isAccessReauthenticationError(error)) {
@@ -4241,7 +4294,7 @@ async function createWorkspace(event) {
       renderShell(currentSession);
       return;
     }
-    currentSession = session;
+    refreshWorkspaceSession(session);
     if (workspaceCreationInFlight === submittedWorkspace) workspaceCreationInFlight = null;
     const created = (session.workspaces || []).some((workspace) => workspace.slug === submittedWorkspace.slug);
     if (

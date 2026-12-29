@@ -325,6 +325,24 @@ function claimBody(staged, { title = "最初の手順", description = "画像を
   };
 }
 
+test("保存先が開けないときはブラウザーだけに復帰方法を示し、読取りで作り直さない", async () => {
+  const { workspaceId } = await bootstrap();
+  database.prepare("UPDATE workspaces SET status = 'suspended' WHERE id = ?").run(workspaceId);
+  const res = await worker.fetch(await request("/manuals", { headers:{ accept:"text/html,application/xhtml+xml" } }), env, {});
+  assert.equal(res.status, 403);
+  assert.equal(res.headers.get("cache-control"), "no-store");
+  assert.match(res.headers.get("content-type"), /^text\/html/);
+  const text = await res.text();
+  assert.match(text, /保存した原稿を表示するには[\s\S]*初回の保存時に個人ワークスペースを準備/);
+  assert.match(text, /href="\/#recording-guide"[\s\S]*href="\/manuals\/sample"[\s\S]*href="\/"/);
+  assert.doesNotMatch(text, /<script|data-workspace|data-expected-user/);
+  assert.equal(text.includes(workspaceId), false);
+  const { response, payload } = await jsonRequest("/manuals");
+  assert.equal(response.status, 403);
+  assert.equal(payload.code, "PERSONAL_WORKSPACE_UNAVAILABLE");
+  assert.deepEqual(database.prepare("SELECT id FROM workspaces WHERE status='active'").all(), []);
+});
+
 test("bootstrap→画像付きclaim→list/detail→asset proxyは保存内容とsha参照を再表示する", async () => {
   const { workspaceId } = await bootstrap();
   const pageResponse = await worker.fetch(await request("/manuals"), env, {});
@@ -332,6 +350,7 @@ test("bootstrap→画像付きclaim→list/detail→asset proxyは保存内容�
   assert.match(pageResponse.headers.get("content-type") ?? "", /^text\/html/u);
   const pageHtml = await pageResponse.text();
   assert.match(pageHtml, new RegExp(`data-workspace-id="${workspaceId}"`));
+  assert.match(pageHtml, /data-workspace-name="Personal Workspace" data-workspace-slug="[^"]+"/u);
   const css = await jsonRequest(`/assets/cloud-manual.css?v=20260923`);
   assert.equal(css.response.status, 200);
   assert.match(css.response.headers.get("content-type") ?? "", /^text\/css/u);

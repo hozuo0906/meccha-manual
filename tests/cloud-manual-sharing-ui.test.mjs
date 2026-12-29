@@ -22,7 +22,7 @@ test("cloud manual sharing requires confirmation, keeps token in memory, and sto
     if (request.method === "PATCH") draftWrites += 1;
     response.setHeader("content-security-policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
     const json = (status, body) => { response.writeHead(status, { "content-type": "application/json; charset=utf-8" }); response.end(JSON.stringify(body)); };
-    if (url.pathname === "/manuals") { response.setHeader("content-type", "text/html; charset=utf-8"); response.end(renderCloudManualsPage({ workspaceId, expectedUserId: "editor-a" })); return; }
+    if (url.pathname === "/manuals") { response.setHeader("content-type", "text/html; charset=utf-8"); response.end(renderCloudManualsPage({ workspaceId, workspaceName:"研修用の業務部", workspaceSlug:"training-tsm", expectedUserId: "editor-a" })); return; }
     if (url.pathname === "/assets/cloud-manual.css") { response.setHeader("content-type", "text/css; charset=utf-8"); response.end(CLOUD_MANUAL_CSS); return; }
     if (url.pathname === "/assets/editor-tools.js") { response.writeHead(200,{"content-type":"application/javascript"});response.end(EDITOR_TOOLS_JS);return; }
     if (url.pathname === "/assets/cloud-manual.js") { response.setHeader("content-type", "application/javascript; charset=utf-8"); response.end(CLOUD_MANUAL_JS); return; }
@@ -58,6 +58,7 @@ test("cloud manual sharing requires confirmation, keeps token in memory, and sto
       Object.defineProperty(navigator, "clipboard", {
         configurable: true, value: { writeText: async value => {
           globalThis.__copies += 1;
+          if (globalThis.__holdCopy) await new Promise(done => { globalThis.__finishCopy = done; });
           if (globalThis.__collectReceipt) globalThis.__testReceipt = value;
           if (globalThis.__denyCopy) throw new DOMException("permission denied", "NotAllowedError");
         } }
@@ -111,6 +112,7 @@ test("cloud manual sharing requires confirmation, keeps token in memory, and sto
     assert.match(await notice.innerText(), /編集不可。PDF保存・印刷は可能です。/u);
     assert.match(await notice.innerText(), /共有を停止しても、保存済みのPDFや印刷物は回収できません。/u);
     assert.match(await drawer.innerText(), /メンバーも原稿を閲覧可\s*リンク作成後の変更は反映されません/u);
+    assert.deepEqual(await drawer.locator(".draft-location bdi").allTextContents(), ["研修用の業務部", "training-tsm"]);
     assert.match(await drawer.innerText(), /リンクとパスコードで誰でも読めます。\s*この2つは別々に伝えてください/u);
     assert.doesNotMatch(await drawer.innerText(), /閲覧専用/u);
     for (const [width, height, roomy] of [[1366, 768], [390, 844], [320, 568], [320, 568, true]]) {
@@ -223,7 +225,7 @@ test("cloud manual sharing requires confirmation, keeps token in memory, and sto
     await page.evaluate(() => { globalThis.__collectReceipt = true; });
     await referenceCopy.click();
     assert.equal(await page.evaluate(() => globalThis.__testReceipt === "share-1"), true, "入力欄やURLを含めず番号だけを渡す");
-    await drawer.getByText(/配布リンクの管理.*検索/).waitFor();
+    await drawer.getByText(/配布リンクを確認・停止.*検索/).waitFor();
     assert.ok(await drawer.locator(".receipt-status").evaluate(el => {
       const bounds = el.getBoundingClientRect();
       return bounds.bottom <= innerHeight && bounds.top > 0 && el.closest(".share-reference")?.contains(el.previousElementSibling);
@@ -300,15 +302,32 @@ test("cloud manual sharing requires confirmation, keeps token in memory, and sto
     const copy = drawer.getByRole("button", { name:"リンクをコピー", exact:true });
     await copy.click();
     assert.equal(await page.evaluate(() => globalThis.__copies), 1);
-    await page.locator("#cloud-message").filter({hasText:"コピーしました"}).waitFor();
+    await page.locator("#cloud-message").filter({hasText:"共有リンクをコピーしました"}).waitFor();
+    await page.evaluate(() => { globalThis.__holdCopy = true; });
+    await referenceCopy.click();
+    await page.waitForFunction(() => !!globalThis.__finishCopy);
+    assert.equal(await copy.getAttribute("aria-disabled"), "true");
+    assert.doesNotMatch(await page.locator("#cloud-message").textContent(), /共有リンクをコピー/);
+    await copy.evaluate(el => el.click());
+    assert.equal(await page.evaluate(() => globalThis.__copies), 2, "控え番号の書き込み中は二重実行しない");
+    await page.evaluate(() => { globalThis.__holdCopy = false; globalThis.__finishCopy(); });
+    await drawer.locator(".receipt-status").filter({hasText:"控え番号だけをコピーしました"}).waitFor();
+    assert.doesNotMatch(await drawer.innerText(), /共有リンクをコピーしました/);
+    await drawer.locator(".share-link-value").dispatchEvent("copy", { bubbles:true, cancelable:true });
+    assert.equal(await drawer.locator(".receipt-status").textContent(), "", "手動でコピーしたら前の番号の成功表示を消す");
+    await copy.click();
+    await drawer.locator(".share-feedback").filter({hasText:"共有リンクをコピーしました"}).waitFor();
+    assert.equal(await drawer.locator(".receipt-status").innerText(), "");
+    await drawer.locator(".share-reference span").dispatchEvent("copy", { bubbles:true });
+    assert.doesNotMatch(await drawer.innerText(), /共有リンクをコピーしました/);
     await page.evaluate(() => { globalThis.__denyCopy = true; });
     await copy.click();
     await drawer.locator(".share-feedback").filter({hasText:"コピーしてください"}).waitFor();
-    assert.equal(await page.evaluate(() => globalThis.__copies), 2);
+    assert.equal(await page.evaluate(() => globalThis.__copies), 4);
     await page.clock.setFixedTime(new Date(createBody.expiresAt));
     await copy.click();
     await assertExpired();
-    assert.equal(await page.evaluate(() => globalThis.__copies), 2, "開いたままでも期限後はコピーしない");
+    assert.equal(await page.evaluate(() => globalThis.__copies), 4, "開いたままでも期限後はコピーしない");
     await page.clock.setFixedTime(new Date());
     replaceOnStop = true;
     page.once("dialog", dialog => dialog.accept());

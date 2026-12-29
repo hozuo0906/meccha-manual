@@ -9,7 +9,7 @@ import { D1RepositoryError } from "./infra/d1/d1-errors.ts";
 import { D1WorkspaceRepository, type CreateWorkspaceInput, type ProfileRecord, type WorkspaceMemberRecord } from "./infra/d1/workspace-repository.ts";
 import type { D1DatabaseLike } from "./infra/d1/d1-types.ts";
 import { ONBOARDING_CSS, ONBOARDING_JS, renderOnboardingContinuePage } from "./onboarding-assets.ts";
-import { CLOUD_MANUAL_CSS, CLOUD_MANUAL_JS, renderCloudManualsPage } from "./cloud-manual-assets.ts";
+import { CLOUD_MANUAL_CSS, CLOUD_MANUAL_JS, renderCloudManualsPage, renderUnavailableLibrary } from "./cloud-manual-assets.ts";
 import { handleCloudManualRoute } from "./cloud-manual-router.ts";
 import { handleShareLinkRoute } from "./share-link-router.ts";
 import { beginProductAuth, clearProductAuthTransactionCookie, configuredProductProviders, finishProductAuth, getProductSession, hasProductSessionCookie, ProductAuthError, productAuthReturnPath, revokeProductSession } from "./product-auth.ts";
@@ -194,8 +194,9 @@ function jsonResponse(body: unknown, init?: ResponseInit, cookies: string[] = []
   });
 }
 
-function htmlResponse(body: string): Response {
+function htmlResponse(body: string, status = 200): Response {
   return new Response(body, {
+    status,
     headers: {
       "content-type": "text/html; charset=utf-8",
       "cache-control": "no-store",
@@ -598,9 +599,16 @@ async function cloudManualPage(request: Request, env: Env): Promise<Response> {
   }
   try {
     const workspace = await auth.repository.getPersonalWorkspace(auth.actorId);
-    return htmlResponse(renderCloudManualsPage({ workspaceId: workspace.id, expectedUserId: auth.actorId, assetVersion: APP_ASSET_VERSION }));
+    return htmlResponse(renderCloudManualsPage({
+      workspaceId: workspace.id, workspaceName: workspace.name, workspaceSlug: workspace.slug,
+      expectedUserId: auth.actorId, assetVersion: APP_ASSET_VERSION
+    }));
   } catch (error) {
     if (error instanceof D1RepositoryError && error.code === "personal_workspace_unavailable") {
+      // A direct visit can precede the first claim. Never bootstrap on GET.
+      if ((request.headers.get("accept") ?? "").includes("text/html")) {
+        return htmlResponse(renderUnavailableLibrary(APP_ASSET_VERSION), 403);
+      }
       throw new AppError(403, "PERSONAL_WORKSPACE_UNAVAILABLE", "Personal Workspaceを利用できないため、手順書を表示できません。");
     }
     throw d1ErrorResponse(error, "profile");

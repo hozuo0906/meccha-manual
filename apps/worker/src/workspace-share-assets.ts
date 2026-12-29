@@ -31,7 +31,7 @@ body:has(.share-inventory[open]) {overflow:hidden}
 .share-inventory h2 {font-size:20px;line-height:1.4}
 .share-inventory h3 {font-size:17px;line-height:1.55;text-wrap:pretty}
 .share-inventory :is(button,input) {
-  border:1px solid #869ea2;background:white;color:#115f5a;font:inherit;font-weight:650;
+  border:1px solid #668581;background:white;color:#115f5a;font:inherit;font-weight:650;
   border-radius:9px;min-height:44px;padding:8px 14px;line-height:1.45
 }
 .share-inventory button {cursor:pointer}
@@ -39,7 +39,7 @@ body:has(.share-inventory[open]) {overflow:hidden}
 .share-inventory :is(button,input,a,[tabindex]):focus-visible {outline:3px solid #2365aa;outline-offset:2px}
 .share-inventory button.strong {color:white;background:#076863;border-color:#076863}
 .share-inventory button.strong:hover {background:#03534e}
-.share-inventory button.stop {color:#a12622;border-color:#ceaaa7}
+.share-inventory button.stop {color:#a12622;border-color:#b67874}
 .share-inventory button.stop:hover {background:#fff3f1}
 .share-inventory button.confirm {color:white;background:#a42722;border-color:#a42722}
 .share-inventory button.confirm:hover {background:#8f221e}
@@ -48,8 +48,13 @@ body:has(.share-inventory[open]) {overflow:hidden}
 .share-inventory .inventory-header {display:flex;align-items:center;justify-content:space-between;padding:16px 24px;gap:12px;border-bottom:1px solid #dfe9e7}
 .share-inventory .inventory-header button {flex-shrink:0}
 .share-inventory .inventory-body {padding:18px 24px 24px;overflow-y:auto;overscroll-behavior:contain;scroll-padding:12px}
-.share-inventory .inventory-target:not([hidden]) {display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
-.share-inventory .inventory-target span {color:#485d67;font-size:14px}
+.share-inventory .inventory-target:not([hidden]) {
+  display:flex;align-items:baseline;gap:2px 10px;flex-wrap:wrap;flex:none;
+  background:#eef7f6;padding:9px 24px;color:#124844;
+  max-height:23dvh;overflow:auto;line-height:1.45;border-bottom:1px solid #cce0df
+}
+.share-inventory .inventory-target strong {min-width:0;max-width:100%;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;unicode-bidi:isolate}
+.share-inventory .inventory-target span {min-width:0;color:#254854;font:600 14px/1.45 ui-monospace,monospace}
 .share-inventory .inventory-help {color:#4b6268;font-size:14px;margin:4px 0 14px}
 .share-inventory label {font-size:14px;font-weight:650}
 .share-inventory .inventory-tools {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-top:4px}
@@ -65,11 +70,31 @@ body:has(.share-inventory[open]) {overflow:hidden}
 .share-inventory .inventory-id {margin-top:5px;font-size:13px;font-variant-numeric:tabular-nums;color:#50666a}
 .share-inventory .inventory-id span {user-select:all;font-family:ui-monospace,monospace;letter-spacing:.01em}
 .share-inventory .inventory-id span {display:inline-block;max-width:100%;overflow-wrap:anywhere}
-.share-inventory .inventory-target + .inventory-help {text-wrap:pretty}
+.share-inventory .inventory-id b {color:#122f35;font-weight:750;background:#e4eff1}
+.share-inventory .inventory-help {text-wrap:pretty}
+.share-inventory .inventory-options {display:grid;gap:8px;justify-items:stretch}
+.share-inventory .inventory-options button {font-size:14px;font-weight:600}
+.share-inventory .inventory-suffix {display:none}
+.share-inventory .inventory-options .copy {color:#075d57;border-color:#56857f}
+.share-inventory .inventory-copy-result:not(:empty) {
+  grid-column:1/-1;font-size:14px;padding:9px 12px;border-radius:8px;background:#e8f7f0;color:#084944
+}
+.share-inventory .inventory-copy-result[data-error] {background:#fff5dc;color:#663b08}
+.share-inventory .inventory-options .copy[aria-disabled=true] {color:#536469;background:#eff2f1;cursor:progress}
+.share-inventory .inventory-stopped-title {margin-top:16px}
+.share-inventory .inventory-help span {display:block;margin-top:4px;color:#224f52}
+@media(max-width:560px),(max-height:460px) {
+  .share-inventory .inventory-options {display:flex;align-items:stretch;gap:10px;flex-wrap:wrap}
+  .share-inventory .inventory-options button {padding:6px 10px;display:grid;gap:1px;justify-items:center;align-content:center}
+  .share-inventory .inventory-suffix {display:block;font:500 12px/1.35 ui-monospace,monospace;font-variant-numeric:tabular-nums}
+}
+@media(max-width:380px) {
+  .share-inventory .inventory-options button {flex:1 1 auto}
+}
 .share-inventory .inventory-body > div:has(.inventory-verify) > h3 {margin-top:10px}
 @media(min-width:561px) and (min-height:461px) {
-  .share-inventory:has(form[hidden]) {width:min(600px,calc(100% - 32px));height:auto;max-height:calc(100dvh - 40px)}
-  .share-inventory:not(:has(form[hidden])) {height:auto;max-height:min(780px,calc(100dvh - 40px));min-height:330px}
+  .share-inventory:has(form[hidden]) {width:min(600px,calc(100% - 32px));height:fit-content;max-height:calc(100dvh - 40px)}
+  .share-inventory:not(:has(form[hidden])) {height:fit-content;max-height:min(780px,calc(100dvh - 40px));min-height:330px}
 }
 .share-inventory .inventory-type {font-weight:650;display:block;color:#02675e;font-size:13px}
 .share-inventory .inventory-type.expired {color:#834209}
@@ -83,6 +108,8 @@ body:has(.share-inventory[open]) {overflow:hidden}
   .share-inventory {height:100dvh;width:100%;border-radius:0}
   .share-inventory .inventory-header {padding:8px 16px}
   .share-inventory .inventory-body {padding:12px 16px calc(20px + env(safe-area-inset-bottom))}
+  .share-inventory .inventory-target:not([hidden]) {padding:6px 16px;gap:2px 8px;font-size:14px}
+  .share-inventory .inventory-target span {font-size:13px}
   .share-inventory .inventory-item {grid-template-columns:minmax(0,1fr);gap:10px}
   .share-inventory .inventory-item button {justify-self:start}
   .share-inventory .inventory-verify {padding:12px}
@@ -99,8 +126,31 @@ body:has(.share-inventory[open]) {overflow:hidden}
 export const WORKSPACE_SHARES_JS = `
 ${SHARE_STOP_RESULT_JS}
 // Keep no titles, queries, URLs or credentials between dialog openings.
-// A replaced session gets a new map even when it has the same workspace.
+// Carry only outstanding checks across a same-user list refresh. Login,
+// logout and account changes still start with an empty map.
 const pendingShareChecks = new WeakMap();
+function refreshWorkspaceSession(session) {
+  const previous = currentSession;
+  if (memberMigrationInProgress(session)) {
+    workspaceMembersState = null;
+    workspaceMemberRequestSequence += 1;
+  }
+  currentSession = session;
+  const checks = pendingShareChecks.get(previous);
+  if (!checks || !session.user?.id || previous.user?.id !== session.user.id ||
+      previous.authMode !== session.authMode || !usesD1ManualSurface(session) || manualMigrationInProgress(session)) return;
+  for (const [id, receipt] of checks) {
+    if (receipt.actor !== session.user.id || !session.workspaces?.some(w => w.id === id && w.status === "active")) checks.delete(id);
+  }
+  if (checks.size) pendingShareChecks.set(session, checks);
+}
+function labelShareTrigger(button, id) {
+  const pending = pendingShareChecks.get(currentSession)?.get(id);
+  if (!button.dataset) return;
+  if (!button.dataset.originalLabel) button.dataset.originalLabel = button.textContent;
+  button.textContent = pending && pending.actor === currentSession?.user?.id
+    ? "配布リンクの停止状況を確認" : button.dataset.originalLabel;
+}
 function openWorkspaceShares(workspace, opener) {
   const actor = currentSession?.user?.id;
   const selected = () => actor && currentSession?.user?.id === actor &&
@@ -116,8 +166,7 @@ function openWorkspaceShares(workspace, opener) {
     for (const id of ["workspace-shares", "member-shares"]) {
       const entry = document.getElementById(id);
       if (!entry) continue;
-      if (!entry.dataset.originalLabel) entry.dataset.originalLabel = entry.textContent;
-      entry.textContent = checks.has(workspace.id) ? "配布リンクの停止状況を確認" : entry.dataset.originalLabel;
+      labelShareTrigger(entry, workspace.id);
     }
   };
   const make = (tag, text, name) => {
@@ -142,8 +191,12 @@ function openWorkspaceShares(workspace, opener) {
   header.append(title, close);
   const body = make("div", "", "inventory-body");
   const target = make("div", "", "inventory-target");
+  target.id = "inventory-workspace";
+  dialog.setAttribute("aria-describedby", target.id);
   function identifyWorkspace() {
-    target.replaceChildren(make("strong", workspace.name), make("span", workspace.slug));
+    const name = make("strong", workspace.name);
+    name.title = workspace.name;
+    target.replaceChildren(name, make("span", workspace.slug));
     target.hidden = false;
   }
   identifyWorkspace();
@@ -166,11 +219,24 @@ function openWorkspaceShares(workspace, opener) {
   status.setAttribute("role", "status");
   status.tabIndex = -1;
   const results = make("div");
-  body.append(target, help, form, status, results);
-  dialog.append(header, body);
+  body.append(help, form, status, results);
+  dialog.append(header, target, body);
   app.append(dialog);
 
   let page = null, serial = 0, selectedLink = null, pending = false;
+  let copying = false, copySequence = 0;
+  function clearCopyResults() {
+    for (const note of results.querySelectorAll(".inventory-copy-result")) {
+      note.textContent = "";
+      note.removeAttribute("data-error");
+    }
+  }
+  dialog.addEventListener("copy", () => {
+    // A native copy may finish before writeText for a different row settles.
+    // Ignore both stale success text and the fallback text selection.
+    copySequence++;
+    clearCopyResults();
+  });
   let receipt = checks.get(workspace.id) || null, suspended = false;
   function checked() {
     if (receipt && checks.get(workspace.id) === receipt) checks.delete(workspace.id);
@@ -213,13 +279,31 @@ function openWorkspaceShares(workspace, opener) {
   }
   function reference(label, value) {
     const text = make("p", label + "　", "inventory-id");
-    text.append(make("span", value));
+    const code = make("span");
+    code.append(value.slice(0, -8), make("b", value.slice(-8)));
+    text.append(code);
     return text;
+  }
+  let expiryTimer;
+  function updateDeadlines() {
+    clearTimeout(expiryTimer);
+    if (!alive()) return;
+    let wait = Infinity;
+    const now = Date.now();
+    for (const tag of results.querySelectorAll("[data-inventory-deadline]")) {
+      const remaining = Date.parse(tag.dataset.inventoryDeadline) - now;
+      const valid = remaining > 0;
+      if (valid) wait = Math.min(wait, remaining);
+      tag.classList.toggle("expired", !valid);
+      tag.textContent = (valid ? "期限内" : Number.isFinite(remaining) ? "期限切れ" : "期限不明") + "・未停止　発行時の題名";
+    }
+    if (Number.isFinite(wait)) expiryTimer = setTimeout(updateDeadlines, Math.min(wait + 10, 2147483647));
   }
   function showDetails(entry) {
     const box = make("div");
-    const expired = Date.parse(entry.expiresAt) <= Date.now();
-    box.append(make("span", expired ? "期限切れ・未停止　発行時の題名" : "発行時の題名", "inventory-type" + (expired ? " expired" : "")));
+    const tag = make("span", "", "inventory-type");
+    tag.dataset.inventoryDeadline = entry.expiresAt;
+    box.append(tag);
     box.append(make("h3", entry.issuedTitle || "名称未設定"));
     if (entry.currentTitle !== entry.issuedTitle) {
       box.append(make("p", "現在の原稿　" + (entry.currentTitle || "名称未設定"), "inventory-original"));
@@ -234,6 +318,47 @@ function openWorkspaceShares(workspace, opener) {
     block.append(...buttons);
     return block;
   }
+  function handover(entry, row, stopButton) {
+    const options = make("div", "", "inventory-options");
+    const feedback = make("p", "", "inventory-copy-result");
+    feedback.setAttribute("role", "status");
+    const identifier = entry.shareLinkId;
+    const current = () => alive() && row.isConnected && page?.items.includes(entry) &&
+      !selectedLink && !pending && !document.hidden;
+    const copy = action("控え番号をコピー", "copy", async () => {
+      if (!current() || copying) return;
+      copying = true;
+      const attempt = ++copySequence;
+      clearCopyResults();
+      for (const button of results.querySelectorAll("button.copy")) button.setAttribute("aria-disabled", "true");
+      try {
+        await navigator.clipboard.writeText(identifier);
+        if (attempt !== copySequence || !current()) return;
+        updateDeadlines();
+        const expires = Date.parse(entry.expiresAt);
+        feedback.textContent = "控え番号だけをコピーしました。" + (expires > Date.now()
+          ? "" : Number.isFinite(expires) ? "閲覧期限は切れています。照合用にお使いください。" : "閲覧期限を確認してください。");
+      } catch {
+        if (attempt !== copySequence || !current()) return;
+        window.getSelection()?.selectAllChildren(row.querySelector(".inventory-id span"));
+        feedback.dataset.error = "";
+        feedback.textContent = "コピーできませんでした。控え番号を選び、手動でコピーしてください。";
+      } finally {
+        copying = false;
+        for (const button of results.querySelectorAll("button.copy")) button.removeAttribute("aria-disabled");
+      }
+      feedback.scrollIntoView({ block: "nearest" });
+    });
+    copy.setAttribute("aria-label", "控え番号をコピー　" + entry.issuedTitle + "　末尾 " + identifier.slice(-8));
+    for (const button of [copy, stopButton]) {
+      const suffix = make("span", "末尾 " + identifier.slice(-8), "inventory-suffix");
+      suffix.setAttribute("aria-hidden", "true");
+      button.append(suffix);
+    }
+    options.append(copy, stopButton);
+    if (copying) copy.setAttribute("aria-disabled", "true");
+    row.append(options, feedback);
+  }
   function showPage(focus = false, backTo = null) {
     const { items, scope, query, history, next } = page;
     form.hidden = false;
@@ -241,6 +366,7 @@ function openWorkspaceShares(workspace, opener) {
     selectedLink = null;
     help.textContent = (scope === "mine" ? "自分が発行した未停止のリンクのみ。" : "全員が発行した未停止のリンク。") +
       "期限切れを含みます。日時は日本時間です。";
+    help.append(make("span", "引き継ぎには控え番号を渡します。閲覧用のリンクは再表示できません。発行者の権限が変わると期限内でも開けない場合があります。"));
     input.value = query;
     const offset = history.length * 20;
     const count = !next && !history.length ? items.length + "件" :
@@ -255,10 +381,12 @@ function openWorkspaceShares(workspace, opener) {
       const button = action("停止の確認", "stop", () => verify(entry));
       button.setAttribute("aria-label", "停止の確認　" + entry.issuedTitle + "　控え番号末尾 " + entry.shareLinkId.slice(-8));
       if (backTo === entry) previous = button;
-      row.append(showDetails(entry), button);
+      row.append(showDetails(entry));
+      handover(entry, row, button);
       list.append(row);
     }
     results.replaceChildren(list);
+    updateDeadlines();
     if (!items.length) results.append(make("p", query
       ? "見つかりませんでした。ワークスペースを確認するか、題名を短くして検索してください。"
       : "表示できる未停止のリンクはありません。", "inventory-empty"));
@@ -286,7 +414,8 @@ function openWorkspaceShares(workspace, opener) {
       const data = await send(path + "/share-links/search", "POST", { query, after: history.at(-1) });
       if (!alive(id)) return;
       if (data?.workspaceId !== workspace.id || !["mine","workspace"].includes(data.scope) ||
-          !Array.isArray(data.items) || data.items.length > 20) throw new Error("Invalid page");
+          !Array.isArray(data.items) || data.items.length > 20 || data.items.some(item =>
+            typeof item?.shareLinkId !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(item.shareLinkId))) throw new Error("Invalid page");
       // A slow response must not replace an in-progress query.
       if (input.value !== query) return;
       // Another manager may have stopped the last item, or the operator's
@@ -319,6 +448,7 @@ function openWorkspaceShares(workspace, opener) {
     results.replaceChildren(question, card, make("p",
       "停止後は元に戻せません。保存されたPDFや印刷物は回収できません。題名が同じ場合は控え番号を照合してください。", "inventory-caution"),
       controls(cancel, action("このリンクを停止", "confirm", () => stop(entry, true))));
+    updateDeadlines();
     question.focus({ preventScroll: true });
   }
   async function stop(entry, revoke) {
@@ -384,6 +514,9 @@ function openWorkspaceShares(workspace, opener) {
     if (outcome === "unknown") {
       actions.unshift(action("停止状況を確認", "strong", () => stop(entry, false)));
     }
+    if (outcome === "stopped" && entry.issuedTitle) {
+      results.append(make("h3", "発行時の題名　" + entry.issuedTitle, "inventory-stopped-title"));
+    }
     results.append(reference("選択した控え番号", entry.shareLinkId), controls(...actions));
   }
   input.addEventListener("input", () => {
@@ -401,6 +534,7 @@ function openWorkspaceShares(workspace, opener) {
   const leave = () => {
     if (disposed) return;
     disposed = true;
+    clearTimeout(expiryTimer);
     if (dialog.open) dialog.close();
     serial++;
     page = null;
