@@ -1,4 +1,4 @@
-import { guardReviewDismissal } from "./review-input.js";
+import { createSupplementField, guardReviewDismissal, revealSupplementSelection } from "./review-input.js";
 
 // Ready means that the editor can use the image. Older or imported images
 // can be ready without a record of the author's explicit visual review.
@@ -304,6 +304,7 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
   const error = byId("copyError");
   const link = byId("openCopy");
   const missingNote = byId("copyMissing");
+  const resolveImages = byId("resolveCopyImages");
   const textOnly = byId("copyWithoutMissing");
   const missingSteps = (selected) => draft.steps.filter((step) =>
     selected.has(step.id) && imageStatus(step) !== "none" && !screenshotFor(step));
@@ -320,22 +321,41 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
   const instructionsFor = (ids) => suggested
     ? proposedInstructions(draft.steps, ids, omitted, wording.checked, (id) => rows.get(id)?.committed)
     : new Map();
-  const prompts = () => [...list.querySelectorAll(".copy-prompt:not([hidden]) input")];
+  const prompts = selected => [...rows].filter(([id, row]) => row.option && selected.has(id)).map(([, row]) => row);
+  function countEntries(entries) {
+    // Count only committed text in retained rows. Typing another character
+    // in a filled field must not announce a change to the live region.
+    const counter = byId("copyFilled");
+    counter.hidden = !entries.length;
+    if (!entries.length) return;
+    const filled = entries.filter(row => row.committed).length;
+    const message = "任意欄 " + filled + " / " + entries.length + " 記入";
+    if (counter.textContent !== message) counter.textContent = message;
+  }
   const choices = () => new Set([...list.querySelectorAll("input[type=checkbox]:checked")].map((control) => control.value));
   const scrollAreas = [fields, list];
   function updateContinuation() {
     // The bottom padding is not an additional step.
     continuation.hidden = !scrollAreas.some((area) => area.scrollHeight - area.clientHeight - area.scrollTop > 16);
   }
-  const resize = new ResizeObserver(() => {
-    // A shorter window moves scrolling from the list to the whole form.
-    // Keep the active field in view without moving focus or the selection.
+  function revealField() {
     const active = document.activeElement;
-    if (dialog.open && fields.contains(active) && active.matches('input[type="text"], #copyName')) {
+    if (dialog.open && fields.contains(active) && active.matches('input[type="text"], textarea, #copyName')) {
       active.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
+  }
+  // Only a viewport change can transfer scrolling to the whole form.
+  // Hiding the continuation hint may also resize the list. Do not pull
+  // someone who has just scrolled to the end back to the focused input.
+  window.addEventListener("resize", () => {
+    if (!dialog.open) return;
     updateContinuation();
+    revealField();
+    const active = fields.querySelector("textarea:focus");
+    if (active && !composing.has(active)) revealSupplementSelection(active);
   });
+  fields.addEventListener("focusin", revealField);
+  const resize = new ResizeObserver(updateContinuation);
   for (const area of scrollAreas) {
     area.addEventListener("scroll", updateContinuation);
     resize.observe(area);
@@ -345,13 +365,12 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
     caption.textContent = number + ". " + line;
     if (more.length) {
       const note = document.createElement("em");
-      note.textContent = more.join(" ");
+      note.textContent = more.join("\n");
       caption.append(note);
     }
   }
   function update() {
     const selected = choices();
-    let countPrompts = 0;
     const count = selected.size;
     if (suggested) {
       const proposals = instructionsFor(selected);
@@ -370,8 +389,10 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
           const prompt = option.closest(".copy-prompt");
           prompt.hidden = removed;
           if (!removed) {
-            countPrompts++;
             option.setAttribute("aria-label", "手順" + number + " " + row.subject + "（任意）");
+            if (option.tagName === "TEXTAREA") {
+              prompt.querySelector("span").firstChild.textContent = option.getAttribute("aria-label");
+            }
             prompt.querySelector("button")?.setAttribute("aria-label", "手順" + number + "の画像を見る");
           }
         }
@@ -381,14 +402,20 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
       showOmitted.setAttribute("aria-expanded", String(expanded));
       showOmitted.hidden = !expanded && !hidden;
     }
-    jump.hidden = !countPrompts;
-    if (countPrompts) jump.textContent = "入力欄へ（全" + countPrompts + "件）";
+    const entries = prompts(selected);
+    jump.hidden = !entries.length;
+    if (entries.length) jump.textContent = "入力欄へ（全" + entries.length + "件）";
+    countEntries(entries);
     const missing = missingSteps(selected);
     const nextKey = JSON.stringify(missing.map((step) => step.id));
     if (missingKey !== nextKey) textOnly.checked = false;
     missingKey = nextKey;
     missingNote.hidden = !missing.length;
+    const needsDecision = missing.length > 0 && !textOnly.checked;
+    resolveImages.hidden = !needsDecision;
+    submit.hidden = needsDecision;
     if (missing.length) {
+      resolveImages.textContent = "画像なし" + missing.length + "件を確認";
       const numbers = missing.slice(0, 4).map((step) => step.order).join("、");
       byId("copyMissingHint").textContent = "元の手順" + numbers + (missing.length > 4 ? "ほか" + (missing.length - 4) + "件" : "") + "の画像がありません。";
     }
@@ -410,7 +437,7 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
       }
     }
     if (dialog.open) updateContinuation();
-    submit.disabled = saving || !count || (fromExport && count === draft.steps.length) || (missing.length > 0 && !textOnly.checked) || !name.value.trim() || Array.from(name.value.trim()).length > 64;
+    submit.disabled = saving || !count || (fromExport && count === draft.steps.length) || needsDecision || !name.value.trim() || Array.from(name.value.trim()).length > 64;
   }
   function select(which) {
     const middle = Math.ceil(draft.steps.length / 2);
@@ -492,10 +519,10 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
         const field = byId("copyOptionTemplate").content.firstElementChild.cloneNode(true);
         const hint = field.querySelector("small");
         hint.id = "copyOptionHint-" + index;
-        option = field.querySelector("input");
+        option = createSupplementField({ multiline: completion });
+        field.querySelector("label").append(option);
         if (completion || target) field.querySelector("span").firstChild.textContent = subject + "（任意）";
         if (completion) {
-          option.maxLength = 160;
           option.placeholder = "完了を判断できる表示";
         } else if (target) {
           option.placeholder = "画面にある名前";
@@ -525,6 +552,7 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
           if (!box.checked) return;
           // Leave the other controls and the live selection count untouched while typing.
           const selected = choices();
+          countEntries(prompts(selected));
           const order = [...selected].indexOf(step.id) + 1;
           renderCaption(caption, order, instructionsFor(selected).get(step.id) || step.instruction);
           updateContinuation();
@@ -564,8 +592,8 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
   compact.addEventListener("click", () => open(true));
   wording.addEventListener("change", update);
   jump.addEventListener("click", () => {
-    const inputs = prompts();
-    const target = inputs.find(input => !input.value.trim()) || inputs[0];
+    const inputs = prompts(choices());
+    const target = (inputs.find(row => !row.committed) || inputs[0])?.option;
     if (!target || saving) return;
     target.focus({ preventScroll: true });
     // Include the image control and the prompt even if the list itself also scrolls.
@@ -599,6 +627,12 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
   list.addEventListener("change", (event) => { if (event.target.type === "checkbox") update(); });
   list.addEventListener("keydown", (event) => {
     if (event.target.type === "text" && event.key === "Enter" && !event.isComposing) event.preventDefault();
+  });
+  resolveImages.addEventListener("click", () => {
+    if (saving || resolveImages.hidden || missingNote.hidden) return;
+    // Do not preselect the text-only option or discard any supplements.
+    byId("copyMissingHint").focus({ preventScroll: true });
+    missingNote.scrollIntoView({ block: "center", inline: "nearest" });
   });
   textOnly.addEventListener("change", update);
   const hasUnsavedText = () => dialog.open && !form.hidden &&
@@ -671,7 +705,9 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
         rest.textContent = "残り" + left + "手順を選ぶ";
       }
       byId("copyDoneTitle").textContent = suggested ? "この端末に下書きを作りました" : "この端末に複製しました";
-      byId("copySummary").textContent = copy.title + "（" + copy.steps.length + "手順）";
+      const size = document.createElement("strong");
+      size.textContent = copy.steps.length + "手順";
+      byId("copySummary").replaceChildren(copy.title, size);
       const next = byId("copyNext");
       next.replaceChildren();
       const subject = describeWriting(copy.steps);

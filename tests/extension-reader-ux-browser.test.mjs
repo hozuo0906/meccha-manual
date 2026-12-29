@@ -383,6 +383,29 @@ test("resuming with a long instruction keeps its first line at the top", { timeo
   }, { firstHeading: "更新の結果を確認します。\n" + "日時と顧客と担当者を確認します。\n".repeat(15) });
 });
 
+test("a shallow practice pane shows the enlarged action before the first tap", { timeout: 25_000 }, async () => {
+  await withReader(async page => {
+    const action = page.locator(".reader-detail-action");
+    // Reserve room for a non-overlay scrollbar, including on overlay-only hosts.
+    await page.addStyleTag({ content: "@media (width:334px){ #readerScroll{border-inline-end:16px solid transparent} #practicePrompt{letter-spacing:.04em} }" });
+    for (const [width, height] of [[416,320], [390,320], [360,320], [320,320], [334,320], [479,350]]) {
+      await page.setViewportSize({ width, height });
+      await action.waitFor();
+      await settle(page);
+      assert.ok(await action.evaluate(button => {
+        const rect = button.getBoundingClientRect();
+        const field = button.querySelector("canvas").getBoundingClientRect();
+        const portal = document.querySelector("#readerScroll").getBoundingClientRect();
+        return rect.top >= portal.top && rect.bottom <= portal.bottom && field.height >= 68 &&
+          [rect.top + 2, rect.bottom - 2].every(y => button.contains(document.elementFromPoint(rect.left + rect.width / 2, y)));
+      }), width + "x" + height + " keeps the close-up above the footer");
+      assert.equal(await page.locator("#practiceProgress").evaluate(el => el.value), 0);
+    }
+    await action.tap();
+    assert.equal(await page.locator("#practiceProgress").evaluate(el => el.value), 1);
+  }, { firstHeading: "「明日」をクリックします。" });
+});
+
 test("a short portrait screen keeps a compact second target and its action label together on resume", { timeout: 25000 }, async () => {
   await withReader(async page => {
     await page.setViewportSize({ width: 320, height: 568 });
@@ -1054,6 +1077,41 @@ test("recovering a skipped target still leads to the final unmarked check", { ti
     await next.press("Enter");
     assert.equal(await page.locator("#practiceDone[data-complete]").isVisible(), true);
   }, { stepCount: 2, finalCheck: true });
+});
+
+test("practice keeps text readable through the first frame, mid-transition and reduced motion", { timeout: 25_000 }, async () => {
+  await withReader(async page => {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.addStyleTag({ content: "#manualPreview, #manualPreview * { animation-play-state: paused !important }" });
+    const next = page.locator("#readerNext");
+    const checkMotion = async (selector, name) => {
+      const samples = await page.locator(selector).evaluate((el, animationName) => {
+        const animation = el.getAnimations().find(a => a.animationName === animationName);
+        if (!animation) return [];
+        return [0, .5, 1].map(part => {
+          animation.currentTime = animation.effect.getTiming().duration * part;
+          let opacity = 1;
+          for (let node = el; node; node = node.parentElement) opacity *= Number(getComputedStyle(node).opacity);
+          return opacity;
+        });
+      }, name);
+      assert.deepEqual(samples, [1, 1, 1], selector);
+    };
+    await next.press("Enter");
+    await checkMotion("#readerSteps section:visible", "reader-step");
+    await next.press("Enter");
+    await next.press("Enter");
+    await checkMotion("#practicePending", "practice-feedback");
+    await checkMotion("#practiceDone h3", "practice-feedback");
+    await page.locator("#readerPractice").press("Enter");
+    await checkMotion("#practicePaused", "practice-feedback");
+    for (const selector of ["#readerMode", "#readerPractice", "#readerNext"]) {
+      const transitions = await page.locator(selector).evaluate(n => getComputedStyle(n).transitionProperty.split(/,\s*/));
+      assert.ok(!transitions.some(p => ["all", "color", "background", "background-color"].includes(p)), selector);
+    }
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    assert.equal(await page.locator("#practicePaused").evaluate(el => getComputedStyle(el).animationName), "none");
+  });
 });
 
 test("rehearsal distinguishes skipped frames, pressed steps and completion without repeated key advances", { timeout: 30000 }, async () => {

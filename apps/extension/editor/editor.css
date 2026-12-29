@@ -27,7 +27,7 @@ button,summary,.header-actions summary {
   min-height:44px;border:1px solid transparent;border-radius:9px;
   font-size:14px;line-height:1.4;font-weight:650;padding:9px 14px;
   background:var(--teal);color:white;text-decoration:none;
-  transition:background-color .15s,border-color .15s,color .15s,box-shadow .15s,transform .12s;
+  transition:border-color .15s,box-shadow .15s,transform .12s;
 }
 summary,.header-actions summary,.quiet,.text-button { color:var(--muted);background:transparent;padding:8px 10px }
 summary::-webkit-details-marker { display:none }
@@ -246,10 +246,12 @@ textarea:focus,input:focus { border-color:var(--teal);box-shadow:0 0 0 3px #d3ed
 #copyCount { margin-right:auto;font-size:14px;font-weight:700;color:var(--teal-dark) }
 #copyDialog #copyError { color:#9e3125 }
 #copyMissing { padding:10px 12px;border-radius:10px;background:#fff6e9 }
-#copyMissing #copyMissingHint { color:#81410b;font-weight:600 }
+#copyMissing #copyMissingHint { color:#81410b;font-weight:600;margin-bottom:7px }
 #copyMissing label { display:flex;gap:10px;align-items:center;min-height:44px;font-size:14px;line-height:1.6;cursor:pointer }
 #copyWithoutMissing { width:20px;height:20px;flex:none;accent-color:var(--teal) }
 #copyMissing .text-button { padding-left:0 }
+#copyMissingHint:focus { outline:2px solid var(--focus);outline-offset:3px;border-radius:2px }
+#copyDialog footer #resolveCopyImages { padding-inline:8px }
 #copyProposal { display:flex;align-items:center;justify-content:space-between;gap:4px 12px;flex-wrap:wrap;border-radius:10px;padding:4px 10px;background:var(--soft) }
 #copyProposal label { display:flex;align-items:center;gap:9px;min-height:44px;cursor:pointer;font-size:13px;font-weight:600 }
 #copyProposal input,#copyWithoutMissing { accent-color:var(--teal);width:20px;height:20px;min-height:20px;flex:none }
@@ -261,7 +263,7 @@ textarea:focus,input:focus { border-color:var(--teal);box-shadow:0 0 0 3px #d3ed
   #copyProposal:has(#copyJump:not([hidden])) label { flex-basis:100% }
 }
 #copyChoices li[hidden]+li { border-top-color:transparent }
-#copyChoices em { display:block;font-size:12px;font-weight:400;font-style:normal;color:var(--muted);margin-top:3px }
+#copyChoices em { display:block;white-space:pre-wrap;font-size:12px;font-weight:400;font-style:normal;color:var(--muted);margin-top:3px }
 #copyDialog[data-summary="true"] form>.copy-options { display:none }
 #copyDialog[data-summary="true"] #copyChoices { max-height:clamp(130px,35dvh,400px) }
 #copyDialog[data-summary="true"] #copyChoices label:has(:checked) { background:white }
@@ -271,8 +273,11 @@ textarea:focus,input:focus { border-color:var(--teal);box-shadow:0 0 0 3px #d3ed
 #copyDialog footer { position:sticky;bottom:0;background:white;margin:-2px -6px -8px;padding:6px 6px 8px }
 @media (min-height:621px) {
   #copyDialog:has(#copyMissing:not([hidden])) #copyChoices { max-height:clamp(115px,calc(92dvh - 502px),300px) }
+  /* A missing-image warning can consume several lines. Allow the form to
+     scroll before it compresses the active check to less than one line. */
+  #copyDialog[data-summary="true"] #copyChoices:has(textarea) { min-height:242px }
 }
-@keyframes reveal-row { from { opacity:.5;transform:translateY(3px) } }
+@keyframes reveal-row { from { transform:translateY(3px) } }
 #openCopy { display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:8px 16px;border-radius:9px;background:var(--teal-dark);color:white;text-decoration:none;font-size:15px;font-weight:700 }
 #openCopy:hover { background:#03534e }
 @media (max-width:420px) {
@@ -338,6 +343,8 @@ textarea:focus,input:focus { border-color:var(--teal);box-shadow:0 0 0 3px #d3ed
 .step-indicator .ui-icon { width:16px;height:16px }
 .step-indicator[data-state=ready] { color:#08756a }
 .step-indicator[data-state=none] { color:var(--muted) }
+#steps button:has(.step-unframed:not([hidden])) { row-gap:2px }
+.step-unframed { grid-column:2/-1;font-size:13px;line-height:1.5;font-weight:600;color:#81500d }
 .nav-footer { padding:9px 13px 14px;border-top:1px solid var(--border) }
 .history-actions { display:grid;grid-template-columns:1fr 1fr;gap:4px }
 .history-actions button { font-size:13px;padding:6px;white-space:nowrap }
@@ -431,12 +438,32 @@ textarea:focus,input:focus { border-color:var(--teal);box-shadow:0 0 0 3px #d3ed
 .review-remaining[data-unframed] { color:var(--warning) }
 .review-frame-check { display:block;color:var(--ink) }
 #result-instruction-hint { grid-column:1/-1;color:var(--teal-dark);font-size:14px;font-weight:500;line-height:1.55;margin:0 0 4px }
-.review-frame-help {
+.frame-tools {
   display:flex;flex-wrap:wrap;align-items:center;grid-column:1/-1;gap:6px 8px;
   padding:8px 12px;margin:4px 0 10px;background:#fff8e9;border-inline-start:3px solid #b97b1e;border-radius:8px
 }
-.review-frame-help p { flex:1 1 340px;margin:0;color:#654310;font-size:14px;line-height:1.6 }
-.review-frame-help button { font-size:13px;padding-inline:10px }
+.frame-tools p { flex:1 1 340px;margin:0;color:#654310;font-size:14px;line-height:1.6 }
+.frame-tools button { font-size:13px;padding-inline:10px }
+.frame-advice { grid-column:1/-1;min-width:0 }
+.frame-advice summary { display:flex;justify-content:space-between;min-height:44px;box-sizing:border-box;padding:10px 8px;color:#714408;font-size:14px;font-weight:600;line-height:1.6;cursor:pointer }
+.frame-advice summary::after { flex:none;margin-inline-end:4px }
+@media (min-width:1151px) and (min-height:640px) {
+  #workSurface:has(#resumeOutput:not([hidden])) .screenshot-area:has(.frame-advice[open]) .screenshot-preview[data-zoomed=false] {
+    max-height:max(200px,calc(100dvh - 430px))
+  }
+}
+@media (max-height:430px) {
+  .frame-advice[open] { scroll-margin-block:0 }
+  .frame-advice .frame-tools { padding:3px 8px;gap:4px 8px;margin:0 }
+  .frame-advice p { line-height:1.45 }
+}
+.frame-advice summary:focus-visible { outline-offset:-2px }
+#outputFrames { display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 12px;border-radius:10px;background:#fff8e9;color:#654310;font-size:14px;line-height:1.6 }
+#outputFrames>div:first-child { flex:1 1 14em }
+#outputFrames strong { display:block;font-size:15px }
+.frame-links { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,118px),1fr));min-width:0;max-height:116px;overflow:auto;padding:4px;gap:6px;scroll-padding:4px;flex:1 1 118px }
+.frame-links:has(:nth-child(2)) { flex-basis:100% }
+.frame-links button { min-height:44px;padding:6px 8px;font-size:14px;color:#69420f;border-color:#d8bb89 }
 [data-review-guidance] { display:block }
 @media (max-height:690px) {
   #review-context { display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:0 6px }
@@ -451,7 +478,7 @@ textarea:focus,input:focus { border-color:var(--teal);box-shadow:0 0 0 3px #d3ed
 .image-state-actions:has(.review-remaining) .review-actions { margin-inline-start:auto }
 @media (prefers-reduced-motion:no-preference) {
   .review-remaining { animation:review-arrival .15s ease-out }
-  @keyframes review-arrival { from { opacity:.65;transform:translateX(-4px) } }
+  @keyframes review-arrival { from { transform:translateX(-4px) } }
 }
 .confirm-image { color:white;white-space:nowrap }
 .review-actions { display:flex;align-items:center;gap:8px;flex-wrap:wrap }
@@ -469,8 +496,8 @@ textarea:focus,input:focus { border-color:var(--teal);box-shadow:0 0 0 3px #d3ed
 .return-to-step .ui-icon { width:16px;height:16px;transform:rotate(90deg) }
 .instruction-label textarea { padding:10px 14px;font-weight:500;line-height:1.6;min-height:74px;font-size:17px;field-sizing:content;max-height:clamp(156px,40dvh,320px) }
 .advanced-actions>summary,.advanced-tools>summary { justify-content:flex-start;padding:8px 0;font-size:13px }
-.advanced-actions>summary::after,.advanced-tools>summary::after { content:"";width:7px;height:7px;border-bottom:1.7px solid currentColor;border-right:1.7px solid currentColor;transform:rotate(45deg) translateY(-2px) }
-details[open].advanced-actions>summary::after,details[open].advanced-tools>summary::after { transform:rotate(225deg) translate(-2px,-1px) }
+.frame-advice>summary::after,.advanced-actions>summary::after,.advanced-tools>summary::after { content:"";width:7px;height:7px;border-bottom:1.7px solid currentColor;border-right:1.7px solid currentColor;transform:rotate(45deg) translateY(-2px) }
+details[open].frame-advice>summary::after,details[open].advanced-actions>summary::after,details[open].advanced-tools>summary::after { transform:rotate(225deg) translate(-2px,-1px) }
 .image-file-actions { margin-top:4px }
 .image-upload-panel { display:grid;justify-items:start;gap:10px;font-size:14px;position:relative }
 .image-upload-panel input[type=file] { position:absolute;width:1px;height:1px;min-height:0;padding:0;border:0;opacity:0;pointer-events:none }
@@ -605,8 +632,16 @@ dialog::backdrop { background:#172d3666 }
 #writingList li label { grid-column:1;font-size:15px;line-height:1.7;font-weight:700 }
 .writing-step { display:inline-block;font-size:12px;line-height:1.45;vertical-align:1px;color:var(--teal-dark);background:var(--soft);border-radius:5px;margin-right:9px;padding:3px 7px }
 #writingList li button { grid-column:2;white-space:nowrap }
-#writingList li :is(input,small,.writing-example) { grid-column:1/-1;white-space:pre-wrap;overflow-wrap:anywhere;min-width:0 }
-#writingList li input { width:100%;font-size:16px;padding:9px 12px;line-height:1.6 }
+#writingList li :is(input,textarea,small,.writing-example) { grid-column:1/-1;white-space:pre-wrap;overflow-wrap:anywhere;min-width:0 }
+#writingList li :is(input,textarea) { width:100%;font-size:16px;padding:9px 12px;line-height:1.6 }
+#writingList li textarea,#copyChoices textarea {
+  min-height:90px;max-height:156px;field-sizing:content;resize:vertical;scroll-margin-block:6px;
+  line-height:1.5;padding:8px 10px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:16px;
+  scroll-margin-block-start:66px;
+}
+@media (max-height:420px) {
+  #writingList li textarea,#copyChoices textarea { max-height:106px;scroll-margin-block-start:58px }
+}
 #writingList li small { font-size:13px;color:var(--muted) }
 .writing-example {
   display:flex;align-items:flex-start;gap:10px;line-height:1.6;
@@ -644,11 +679,15 @@ dialog::backdrop { background:#172d3666 }
   #writingDialog footer button { font-size:14px;padding:7px 10px }
   #writingCount { font-size:13px }
   #writingTitle { font-size:17px }
-  #writingList li label { font-size:14px }
+  #writingList li label { font-size:14px;text-wrap:balance }
 }
 @media (max-height:360px) {
   #writingDialog header,#writingDialog footer { padding-block:5px }
   #writingHint { margin-top:0;line-height:1.45 }
+  /* Leave room for a three-line hint and a wrapped field label. */
+  #writingList { scroll-padding-block:4px }
+  #writingList li button { padding-inline:5px }
+  #writingList li textarea { max-height:98px }
   #writingList li { padding-block:5px 9px }
   .writing-example { padding:5px 8px;gap:6px }
 }
@@ -901,10 +940,11 @@ dialog::backdrop { background:#172d3666 }
   #workSurface { padding-top:6px }
   .step-heading { margin-bottom:4px }
 }
-@keyframes step-in { from { opacity:.62;transform:translateY(3px) } to { opacity:1;transform:none } }
-@keyframes reveal { from { opacity:.3 } to { opacity:1 } }
-@keyframes sheet-in { from { opacity:.6;transform:translateY(14px) } to { opacity:1;transform:none } }
-@keyframes drawer-in { from { opacity:.6;transform:translateX(16px) } to { opacity:1;transform:none } }
+/* Text stays opaque even when a panel and a child animate together. */
+@keyframes step-in { from { transform:translateY(3px) } }
+@keyframes reveal { from { translate:0 -3px } }
+@keyframes sheet-in { from { transform:translateY(6px) } }
+@keyframes drawer-in { from { transform:translateX(6px) } }
 @media (prefers-reduced-motion:reduce) {
   *,*::before,*::after { transition:none!important;animation:none!important;scroll-behavior:auto!important }
   #reviewProgress::-webkit-progress-value { transition:none }
@@ -1286,8 +1326,24 @@ dialog::backdrop { background:#172d3666 }
   #copyChoices .copy-option small { font-size:11px }
   #copyChoices .copy-option input { padding-inline:7px }
 }
-.copy-selection { display:flex;align-items:center;gap:4px 12px;flex-wrap:wrap;margin-right:auto }
+#copySummary strong { display:block;margin-top:4px;color:var(--teal-dark) }
+#copyDialog #copyChoices .copy-prompt:has(textarea) {
+  display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 6px
+}
+#copyDialog #copyChoices .copy-prompt:has(textarea) label.copy-option { display:contents }
+#copyChoices .copy-option textarea { grid-area:2/1/3/-1;font-size:16px;font-weight:400 }
+.copy-prompt:has(textarea) .copy-option span { text-wrap:balance }
+.copy-selection { display:flex;align-items:center;gap:4px 8px;flex-wrap:wrap;margin-right:auto }
+.copy-selection:has(#copyFilled:not([hidden])) #copyCount { margin-right:0 }
+#copyFilled {
+  color:var(--teal-dark);background:var(--soft);font-weight:600;font-size:13px;
+  padding:2px 6px;border-radius:5px;white-space:nowrap;font-variant-numeric:tabular-nums
+}
 #copyMore { font-size:12px;color:var(--muted);white-space:nowrap }
+@media(max-width:374px) {
+  .copy-selection { gap:2px 6px }
+  #copyFilled { font-size:12px;padding:2px 4px }
+}
 @media (max-width:540px) {
   .copy-selection { flex-basis:100% }
   .copy-selection #copyCount { flex-basis:auto;font-size:13px }

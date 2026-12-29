@@ -63,7 +63,7 @@
   #practiceDone:not([hidden]) h3,#practicePaused:not([hidden]),#practicePending:not([hidden]) {
     animation:practice-feedback 150ms ease-out
   }
-  @keyframes practice-feedback { from { opacity:.72;transform:translateY(4px) } }
+  @keyframes practice-feedback { from { transform:translateY(4px) } }
 }
 @media (max-width:480px) {
   #readerSteps h3 { text-wrap:balance }
@@ -142,7 +142,7 @@
 #readerZoom footer { flex-wrap:wrap }
 #manualPreview[data-single=true] #readerSteps section { animation:reader-step 150ms ease-out }
 #readerSteps[data-direction=back] { --slide:-6px }
-@keyframes reader-step { from { transform:translateX(var(--slide,6px));opacity:.76 } }
+@keyframes reader-step { from { transform:translateX(var(--slide,6px)) } }
 @keyframes reader-ring {
   from { box-shadow:0 0 0 7px #0867627a }
   to { box-shadow:0 0 0 0 transparent }
@@ -217,6 +217,25 @@
   #manualPreview[data-practice=true] .reader-closeup ~ .reader-enlarge {
     align-self:center;flex-direction:column;gap:3px;padding-inline:3px;font-size:13px
   }
+}
+/* With a shallow reader, keep the entire enlarged action above the
+   footer for a short instruction. Longer text still flows before it. */
+@media (max-width:479px) and (max-height:419px) {
+  #manualPreview[data-practice=true] .reader-bar,
+  #manualPreview[data-practice=true] .reader-footer { padding-block:3px;min-height:0 }
+  #manualPreview[data-practice=true] #readerScroll { padding:3px 4px }
+  #manualPreview[data-practice=true] .reader-paper { padding:5px 8px }
+  #manualPreview[data-practice=true] #practiceHint { line-height:1.35;gap:2px 4px;margin-bottom:4px }
+  #manualPreview[data-practice=true] #practiceCount { padding-inline:4px }
+  #manualPreview[data-practice=true] #practicePrompt { text-wrap:balance }
+  #manualPreview[data-practice=true] #readerSteps h3 {
+    grid-template-columns:26px minmax(0,1fr);line-height:1.4;gap:6px;margin:0;font-size:15px
+  }
+  #manualPreview[data-practice=true] #readerSteps h3 span { width:26px;height:26px }
+  #manualPreview[data-practice=true] .reader-context { line-height:1.4;margin:3px 0 0;font-size:14px }
+  #manualPreview[data-practice=true] .reader-closeup { margin-top:4px }
+  #manualPreview[data-practice=true] .reader-closeup:not([data-views]) .reader-detail-action canvas { max-height:72px }
+  #manualPreview[data-practice=true] .reader-closeup:not([data-views]) .reader-detail-action { column-gap:5px }
 }
 #manualPreview[data-practice=true] .reader-closeup[data-views] + .reader-visual { overflow:visible }
 @media (min-width:480px) and (max-height:560px) {

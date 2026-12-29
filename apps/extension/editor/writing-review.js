@@ -1,6 +1,6 @@
 import { clickTarget, proposeInstruction, proposedSteps, selectionField } from "./step-cleanup.js";
 import { paintReaderImage } from "./reader-zoom.js";
-import { guardReviewDismissal } from "./review-input.js";
+import { createSupplementField, guardReviewDismissal, revealSupplementSelection } from "./review-input.js";
 
 function suggestion(step, index, steps) {
   const before = step.instruction;
@@ -152,9 +152,16 @@ export function createWritingReview({ draft, screenshotFor, imageStatus, openZoo
     if (!dialog.open || document.activeElement !== input) return;
     const bounds = list.getBoundingClientRect();
     const clipped = example.getBoundingClientRect().bottom - bounds.bottom + 6;
-    const space = input.getBoundingClientRect().top - bounds.top - 6;
+    const start = input.tagName === "TEXTAREA" ? input.labels[0] : input;
+    const space = start.getBoundingClientRect().top - bounds.top - 6;
     if (clipped > 0 && space > 0) list.scrollTop += Math.min(clipped, space);
   }
+  window.addEventListener("resize", () => {
+    if (!dialog.open) return;
+    const active = fields.querySelector(":is(input, textarea):focus");
+    if (active) active.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (active && !composing.has(active)) revealSupplementSelection(active);
+  });
 
   function rowFor(item) {
     const node = document.createElement("li");
@@ -172,12 +179,9 @@ export function createWritingReview({ draft, screenshotFor, imageStatus, openZoo
     example.append(status, preview);
     const row = { item, example, status, preview };
     if (item.kind) {
-      const input = document.createElement("input");
-      input.type = "text";
+      const input = createSupplementField({ multiline: item.kind === "result" });
       input.id = "wording-" + item.step.order;
       input.dataset.kind = item.kind;
-      input.maxLength = item.kind === "result" ? 160 : 64;
-      input.autocomplete = "off";
       input.placeholder = item.placeholder;
       label.htmlFor = input.id;
       input.setAttribute("aria-describedby", "writingHint " + example.id);
@@ -251,7 +255,7 @@ export function createWritingReview({ draft, screenshotFor, imageStatus, openZoo
     dialog.showModal();
     list.scrollTop = 0;
     const option = fields.querySelector('[data-kind="option"]');
-    (fromOutput && option ? option : fields.querySelector("input") || polish).focus();
+    (fromOutput && option ? option : fields.querySelector("input, textarea") || polish).focus();
   }
   polish.addEventListener("change", update);
   const hasUnsavedText = () => dialog.open && (composing.size > 0 || rows.some(row => row.value));

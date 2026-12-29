@@ -7,14 +7,14 @@ import { captureOfficeDraft } from "../apps/extension/editor/office-snapshot.js"
 const root = new URL("../", import.meta.url);
 const read = (path) => readFile(new URL(path, root), "utf8");
 
-test("0.2.11 editor exposes Office actions behind the authenticated cloud gate", async () => {
+test("0.2.12 editor exposes Office actions behind the authenticated cloud gate", async () => {
   const [manifest, editor, html, serviceWorker] = await Promise.all([
     read("apps/extension/manifest.json").then(JSON.parse),
     read("apps/extension/editor/editor.js"),
     read("apps/extension/editor/editor.html"),
     read("apps/extension/background/service-worker.js")
   ]);
-  assert.equal(manifest.version, "0.2.11");
+  assert.equal(manifest.version, "0.2.12");
   assert.match(html, /header-office-actions/u);
   assert.match(html, /Word・PowerPointファイルをこの端末に保存/u);
   assert.match(html, /id="officeOutputNote"[^>]*>[^<]*チームのロゴは入りません。/u);

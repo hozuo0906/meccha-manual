@@ -397,7 +397,7 @@ label[for="mode"] { container-type: inline-size; }
   #openRecording:not([hidden]) { animation: settle .14s ease-out; }
   .record-receipt:not([hidden]) { animation: receipt-in .15s cubic-bezier(.1,.9,.2,1); }
   button, select, .live-progress, .step-number, .draft-card, .step-preview {
-    transition: color .14s ease, background-color .14s ease, border-color .14s ease, box-shadow .14s ease;
+    transition: border-color .14s ease, box-shadow .14s ease;
   }
   .mode-picker .icon { transition: transform .16s ease-out; }
   .recording-state[data-phase="recording"]::before { animation: recording-pulse .18s ease-out; }
@@ -415,8 +415,8 @@ label[for="mode"] { container-type: inline-size; }
   40% { clip-path: inset(0 calc(100% - 2px) 0 0); }
   to { clip-path: inset(0); }
 }
-@keyframes step-appear { from { transform: translateY(4px); opacity: .65; } to { transform: translateY(0); opacity: 1; } }
-@keyframes settle { from { opacity: .6; } to { opacity: 1; } }
+@keyframes step-appear { from { transform: translateY(4px); } }
+@keyframes settle { from { translate: 0 2px; } }
 @keyframes turn { to { transform: rotate(180deg); } }
 @media (forced-colors: active) {
   button, .step-number, .mode-badge, .count-badge, #discardDialog, .live-progress, .privacy, .status, .target-notice, .draft-open-error { border: 1px solid CanvasText; }

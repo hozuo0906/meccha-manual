@@ -1099,9 +1099,13 @@ test("sidepanel respects a scroll on the first frame after following new steps",
     return list === document.activeElement && document.querySelector("#liveLatest").hidden &&
       list.scrollHeight - list.scrollTop - list.clientHeight < 2;
   });
+  await page.addStyleTag({ content: ".is-current .step-text { animation-play-state: paused !important }" });
   await page.evaluate(() => fixture.setState("recording", 22));
   await page.waitForFunction(() => document.querySelectorAll(".step-card").length === 22);
-  assert.equal(await page.locator(".is-current .step-text").evaluate((text) => getComputedStyle(text).animationName), "step-appear");
+  assert.deepEqual(await page.locator(".is-current .step-text").evaluate(text => {
+    const style = getComputedStyle(text);
+    return [style.animationName, style.opacity];
+  }), ["step-appear", "1"], "the new instruction should move at full contrast");
   await page.keyboard.press("Home");
   await page.waitForFunction(() => !document.querySelector("#liveLatest").hidden && document.querySelector("#liveSection").scrollTop < 5);
   await page.close();
