@@ -711,6 +711,14 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
   .cloud-step textarea {padding-block:8px}
 }
 @media screen {
+  /* Use the pane's content width. Scrollbars and wider glyphs can push
+     Delete onto a second line even when the viewport is 390px wide. */
+  @container (max-width:380px) {
+    .cloud-step-actions button.secondary {min-width:44px;padding-inline:6px;gap:4px}
+  }
+  @container (max-width:360px) {
+    .cloud-step-actions .manual-icon {display:none}
+  }
   @supports (height:1cqh) {
     .cloud-step textarea {
       min-height:min(96px,max(48px,100cqh));

@@ -534,7 +534,13 @@ test("TSM 原稿の説明を修正すると、自動見出しだけが手順一�
     await original.press("Control+s");
     await page.locator("#cloud-message.error").filter({hasText:"別の編集結果"}).waitFor();
     const notice = page.locator("#cloud-message.error");
-    for (const [height, lines] of [[420, 0], [420, 3], [341, 0], [240, 0]]) {
+    const actionsRow = page.locator(".cloud-step-actions");
+    for (const [height, lines, wide] of [[420, 0], [420, 3], [341, 0], [240, 0], [420, 3, true], [341, 0, true]]) {
+      // Allow for a scrollbar and wider Japanese glyphs without changing the text.
+      if (wide) await actionsRow.evaluate(row => {
+        row.style.marginInlineEnd = "16px";
+        for (const child of row.querySelectorAll("button, span")) child.style.letterSpacing = "2px";
+      });
       // Different system fonts wrap the same Japanese warning onto two or three lines.
       await notice.evaluate((el, lines) => {
         if (lines) el.style.minHeight = "74px";
@@ -552,11 +558,27 @@ test("TSM 原稿の説明を修正すると、自動見出しだけが手順一�
           [box.top + 4, box.bottom - 4].every(y => document.elementFromPoint(box.left + 12, y) === el);
       }), "保存競合の案内と説明の入力位置が同時に見える 高さ " + height);
       assert.equal(await original.inputValue(), remaining);
-      assert.ok(await original.evaluate(el => {
-        const actions = el.closest(".cloud-step").querySelector(".cloud-step-actions");
-        return actions.getBoundingClientRect().bottom + 5 <= el.closest(".manual-step-center").getBoundingClientRect().bottom;
-      }), "保存競合の案内が出ても操作列が下部のバーと重ならない 高さ " + height + " 追加の折り返し " + lines);
+      const layout = await actionsRow.evaluate(row => {
+        const pane = row.closest(".manual-step-center").getBoundingClientRect();
+        const bar = row.getBoundingClientRect();
+        const buttons = [...row.querySelectorAll("button")];
+        return {
+          width:bar.width, height:bar.height, below:pane.bottom - bar.bottom,
+          above:row.closest(".cloud-step").querySelector("textarea").getBoundingClientRect().top - pane.top,
+          buttons:buttons.map(button => {
+            const { left, top, width, height } = button.getBoundingClientRect();
+            return { width, height, top, visible:button.contains(document.elementFromPoint(left + width / 2, top + height - 3)) };
+          })
+        };
+      });
+      assert.ok(layout.below >= 5 && layout.buttons.length === 3 &&
+        layout.buttons.every(b => b.visible && b.width >= 44 && b.height >= 44 && b.top === layout.buttons[0].top),
+        "保存競合時も操作列を表示 " + JSON.stringify({height, lines, wide, layout}));
     }
+    await actionsRow.evaluate(row => {
+      row.style.removeProperty("margin-inline-end");
+      for (const child of row.querySelectorAll("button, span")) child.style.removeProperty("letter-spacing");
+    });
     await page.setViewportSize({width:390,height:844});
     await page.waitForFunction(() => {
       const save = document.querySelector("[data-manual-save]");
