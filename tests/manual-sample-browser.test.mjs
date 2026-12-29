@@ -139,15 +139,15 @@ test("unauthenticated sample edits only in memory, resets fixture and sends zero
         assert.equal(await page.getByRole("button", { name: "画像を拡大して確認", exact: true }).evaluate((button) => document.activeElement === button), true);
       }
       await page.getByText("手順書の説明", { exact: true }).click();
-      assert.equal(await page.getByLabel("説明", { exact: true }).inputValue(), MANUAL_SAMPLE_DETAIL.draft.description);
-      assert.equal(await page.getByLabel("説明", { exact: true }).isDisabled(), false);
+      assert.equal(await page.getByLabel("手順書全体の説明", { exact: true }).inputValue(), MANUAL_SAMPLE_DETAIL.draft.description);
+      assert.equal(await page.getByLabel("手順書全体の説明", { exact: true }).isDisabled(), false);
       const state = () => page.evaluate(() => globalThis.sampleSnapshot());
       assert.equal((await state()).dirty, false, "focusing an instruction does not edit it");
       const keys = () => page.locator(".manual-step-nav ol button").evaluateAll(buttons => buttons.map(button => button.dataset.stepKey));
       const closePanels = async () => { if (await page.locator(".manual-panel-backdrop:visible").count()) await page.keyboard.press("Escape"); };
       const history = async (name) => { await openTools(); await page.getByRole("button", { name, exact: true }).click(); };
       await page.getByLabel("タイトル", { exact: true }).fill("編集したサンプル");
-      const description = page.getByLabel("説明", { exact: true });
+      const description = page.getByLabel("手順書全体の説明", { exact: true });
       assert.equal(await description.isVisible(), false, "moving to the title dismisses the description");
       await page.locator(".manual-description summary").click();
       assert.equal(await description.isVisible(), true);
@@ -159,7 +159,7 @@ test("unauthenticated sample edits only in memory, resets fixture and sends zero
       await history("やり直す");
       await closePanels();
       await page.getByText("手順書の説明", { exact: true }).click();
-      assert.equal(await page.getByLabel("説明", { exact: true }).inputValue(), "説明を編集しました");
+      assert.equal(await page.getByLabel("手順書全体の説明", { exact: true }).inputValue(), "説明を編集しました");
       await page.getByText("手順書の説明", { exact: true }).click();
 
       await openSteps();
