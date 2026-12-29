@@ -10,7 +10,7 @@ test("sidepanel is the action surface and keeps recording controls explicit", as
   const css = await readFile(new URL("../apps/extension/sidepanel/sidepanel.css", import.meta.url), "utf8");
   const popupHtml = await readFile(new URL("../apps/extension/popup/popup.html", import.meta.url), "utf8");
   const privacyNote = "入力内容は手順文に含めませんが、画像に写ることがあります。記録後に画像を確認し、必要な箇所を置換・黒塗りしてください。";
-  assert.equal(manifest.version, "0.2.9");
+  assert.equal(manifest.version, "0.2.10");
   assert.equal(manifest.permissions.includes("sidePanel"), true);
   assert.equal(manifest.action.default_popup, undefined);
   assert.equal(manifest.action.default_icon["128"], "assets/meccha-manual-logo-mark.png");

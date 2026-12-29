@@ -200,7 +200,17 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
       scroll.scrollTop += alignStart ? rect.top - view.top - gap : rect.bottom - view.bottom + gap;
     });
   }
+  function fitRemainingTarget() {
+    // On return, a second mark can sit just under the footer. Use only
+    // spare padding above the progress line. Never skip text, displace a
+    // compact detail, or follow a late paint after the reader has scrolled.
+    if (!marker || !targetIndex || scroll.scrollTop !== 0 || detail.isConnected) return;
+    const view = scroll.getBoundingClientRect();
+    const needed = Math.ceil(marker.hit.getBoundingClientRect().bottom + 8 - view.bottom);
+    if (needed > 0 && needed <= hint.getBoundingClientRect().top - view.top) scroll.scrollTop = needed;
+  }
   function focusNextTarget(previous = null) {
+    if (!previous) fitRemainingTarget();
     if (!followTarget || !marker) return;
     followTarget = false;
     // Don't skip a long instruction or steal focus after an asynchronous paint.
