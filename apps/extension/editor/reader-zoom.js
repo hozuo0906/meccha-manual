@@ -179,7 +179,7 @@ export function createReaderZoom() {
     const trigger = prior?.trigger;
     const focusAtOpen = prior?.focusAtOpen;
     prior = null;
-    const scroll = trigger?.matches("[data-inspect-image]")
+    const scroll = trigger?.matches("[data-inspect-image], [data-inspect-natural]")
       ? trigger.closest(matchMedia("(max-width:768px)").matches ? ".layout" : "#workSurface")
       : trigger?.closest("#readerScroll, #writingList, #copyChoices");
     // Native close restores focus before dispatching the close event.
@@ -203,7 +203,7 @@ export function createReaderZoom() {
   return (source, step, screenshot, trigger, pointer, activeIndex = 0) => {
     if (dialog.open || source.width < 2 || source.height < 2 || !painted.has(source)) return;
     const marks = validPracticeRectangles(screenshot.annotations);
-    const inspecting = Boolean(trigger?.matches("[data-inspect-image], #writingList button, #copyChoices button"));
+    const inspecting = Boolean(trigger?.matches("[data-inspect-image], [data-inspect-natural], #writingList button, #copyChoices button"));
     dialog.toggleAttribute("data-inspecting", inspecting);
     // Zoom has its own cursor. Looking ahead never presses a practice target.
     targetGroup.hidden = marks.length < 2;
@@ -220,7 +220,11 @@ export function createReaderZoom() {
     canvas.setAttribute("aria-label", label + "の画像");
     get("zoomHeading").textContent = label + "　" + (step.instruction || "").split(/\r?\n/)[0];
     dialog.showModal();
-    if (pointer) {
+    // For a privacy review start at the top left of the composited image.
+    // Mark navigation remains available, but must not hide the rest of the screen.
+    if (trigger?.matches("[data-inspect-natural]")) {
+      zoom(1, { x: 0, y: 0 });
+    } else if (pointer) {
       zoom(Math.max(1, fit() * 1.5), pointer);
     } else if (prior.target) focusTarget();
     else fitAll();

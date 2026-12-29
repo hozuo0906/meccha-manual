@@ -539,6 +539,40 @@ test("stale editors cannot overwrite, duplicate or export a newer mask, includin
   });
 });
 
+test("a changed screen keeps the earlier images and tells the author not to repeat the operation", { timeout: 25_000 }, async () => {
+  await withLocalReader(2, async (page, id) => {
+    await page.evaluate(async id => {
+      const { draftStore } = await import("/storage/draft-store.js");
+      const draft = await draftStore.get(id);
+      const last = draft.steps[1];
+      last.kind = "navigation";
+      delete last.screenshotId;
+      last.imageState = { status: "unavailable", reason: "screen_changed", version: 1 };
+      draft.screenshots = draft.screenshots.slice(0, 1);
+      await draftStore.put(draft);
+    }, id);
+    await page.reload();
+    const read = () => page.evaluate(async id => (await import("/storage/draft-store.js")).draftStore.get(id), id);
+    const before = await read();
+    await page.locator(".description-details summary").click();
+    await page.locator("#copyDraft").click();
+    assert.ok(await page.locator("#saveCopy").isDisabled());
+    await page.locator("#showMissingSource").click();
+    const missing = page.locator("#step-step-2 .image-state-placeholder");
+    await missing.waitFor();
+    assert.match(await missing.innerText(), /同じ操作を繰り返さず.*画像を追加/);
+    assert.equal(await page.locator("#detail [data-inspect-natural], #detail [data-confirm-image]").count(), 0);
+    assert.deepEqual(await read(), before);
+    await missing.getByRole("button", { name: "説明だけの手順にする" }).click();
+    await page.waitForFunction(async id =>
+      (await (await import("/storage/draft-store.js")).draftStore.get(id)).steps[1].imageState.status === "none", id);
+    const after = await read();
+    assert.deepEqual(after.screenshots, before.screenshots);
+    assert.deepEqual(after.steps[0], before.steps[0]);
+    assert.doesNotMatch(await missing.innerText(), /繰り返さず/);
+  });
+});
+
 test("copies explicitly distinguish missing references from intentional text and never drop an image silently", { timeout: 30_000 }, async () => {
   await withLocalReader(3, async (page, id) => {
     await page.evaluate(async (id) => {
@@ -616,6 +650,9 @@ test("guided copy previews the shorter manual and only rewrites selected templat
     const quick = page.locator("#quickCopy");
     await quick.waitFor();
     assert.match(await quick.textContent(), /7手順にまとめる/);
+    assert.match(await quick.getAttribute("aria-description"), /途中の画面1件とスクロール1件/);
+    assert.equal(await quick.getAttribute("aria-description"), await page.locator("#quickCopyCompact").getAttribute("aria-description"));
+    assert.match(await quick.getAttribute("aria-description"), /先にまとめると、確認する画像は7枚/);
     const hittable = (el) => {
       const r = el.getBoundingClientRect();
       return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
@@ -742,7 +779,7 @@ test("guided copy previews the shorter manual and only rewrites selected templat
     await page.locator("#openCopy").waitFor();
     assert.equal(await page.locator("#openCopy").textContent(), "下書きを開く");
     assert.equal(await page.locator("#copyDialog").getAttribute("aria-describedby"), "copySummary copyNext");
-    assert.match(await page.locator("#copyNext").innerText(), /選ぶ項目名1件と最後の確認点[\s\S]*手順右上の「…」[\s\S]*画像7枚/);
+    assert.match(await page.locator("#copyNext").innerText(), /画像7枚を「原寸」[\s\S]*選ぶ項目名1件と最後の確認点[\s\S]*手順右上の「…」/);
     const all = await read();
     assert.deepEqual(all.find((value) => value.id === id), before);
     const copy = all.find((value) => value.id !== id);
@@ -1569,7 +1606,7 @@ test("short windows show the image, privacy guidance and both decisions before a
       const missing = await page.evaluate(() => {
         const issues = [];
         for (const selector of ["#title", ".screenshot-canvas", ".image-edit-button", "[data-inspect-image]",
-          "[data-review-guidance]", "[data-confirm-image]", "[data-confirm-next]"]) {
+          "[data-inspect-natural]", "[data-review-guidance]", "[data-confirm-image]", "[data-confirm-next]"]) {
           const node = document.querySelector(selector);
           const r = node.getBoundingClientRect();
           if (node.disabled || r.width < 44 || (!node.hasAttribute("data-review-guidance") && r.height < 44) ||
@@ -1607,7 +1644,10 @@ test("short windows show the image, privacy guidance and both decisions before a
       }
     };
     await checkWideGlyphs();
-    assert.match(await page.locator("#quickCopy").textContent(), /要確認 15枚 → \d+枚/);
+    assert.match(await page.locator("#quickCopy").textContent(), /先に\d+手順にまとめる.*要確認 15枚 → \d+枚/);
+    assert.match(await page.locator("#quickCopyCompact").textContent(), /先に\d+手順に絞る/);
+    assert.equal(await page.locator("[data-confirm-image]").innerText(), "確認済みにする");
+    assert.equal(await page.locator("[data-confirm-next]").innerText(), "確認して次へ");
     const sizes = [[320,480],[320,568],[360,640],[390,844],[440,320],[480,320],[640,360],[768,432],[769,432],[915,412],
       [1024,540],[1366,330],[1366,768],[844,390]];
     for (const size of sizes) {
@@ -1871,6 +1911,26 @@ test("editor inspection follows each protected target across resize without chan
     assert.equal(await open.evaluate(el => document.activeElement === el), true);
     assert.equal(await read(), original);
     assert.equal(await page.locator("[data-confirm-image]").isEnabled(), true);
+    const natural = page.getByRole("button", { name: "画像を原寸で左上から確認" });
+    for (const [width, height] of [[320,480],[480,320],[1366,768]]) {
+      await page.setViewportSize({ width, height });
+      await natural.press("Enter");
+      await page.locator("#readerZoom[open]").waitFor();
+      assert.equal(await page.locator("#actualZoom").innerText(), "100%");
+      assert.equal(await outline.isVisible(), false, "the first target must not displace the top left corner");
+      assert.ok(await page.locator("#zoomCanvas").evaluate(canvas => {
+        const view = document.querySelector("#zoomViewport");
+        const rect = canvas.getBoundingClientRect();
+        return view.scrollTop === 0 && view.scrollLeft === 0 && rect.width === canvas.width && rect.height === canvas.height;
+      }));
+      assertOpaqueMask(await page.locator("#zoomCanvas").evaluate(canvas =>
+        [...canvas.getContext("2d").getImageData(Math.floor(.77 * canvas.width), Math.floor(.16 * canvas.height), 1, 1).data]));
+      await page.locator("#zoomTarget").press("Enter");
+      await aligned({ x: .08, y: .08 });
+      await page.keyboard.press("Escape");
+      await page.locator("[data-inspect-natural]:focus").waitFor();
+      assert.equal(await read(), original);
+    }
     await selectStep(page, "step-2");
     await open.click();
     assert.equal(await page.locator("#zoomTarget").isVisible(), false);
@@ -2350,7 +2410,7 @@ test("output preflight returns to a usable proposal and a keyboard review of eac
     }
     await page.locator("#resumeOutput:focus").waitFor();
     assert.equal(await page.locator("#outputGate[open]").count(), 0);
-    assert.equal(await page.locator("#reviewDone").innerText(), "確認完了");
+    assert.equal(await page.locator("#reviewDone").innerText(), "目視で確認済み");
     await page.keyboard.press("Enter");
     await writing.waitFor();
     assert.match(await page.locator("#outputSummary").innerText(), /画像8枚を確認済み/);
@@ -5074,18 +5134,24 @@ test("a shared image cannot be confirmed until its replacement finishes on the o
     assert.equal(await shape.isDisabled(), true, "The toolbar must not offer an edit that is ignored during replacement");
     assert.equal(await page.locator("#detail .image-edit-button").isDisabled(), true);
     assert.equal(await page.locator("[data-inspect-image]").isDisabled(), true);
+    assert.ok(await page.locator("[data-inspect-natural]").isDisabled());
     assert.equal(await page.locator("#detail .screenshot-canvas").getAttribute("aria-disabled"), "true");
     await selectStep(page, "step-2");
     assert.equal(await shape.isEnabled(), true);
     await page.locator('#detail canvas[data-preview-rendered="true"]').waitFor();
     assert.equal(await page.locator("[data-confirm-image]").isEnabled(), true, "an unrelated image remains reviewable");
     assert.equal(await page.locator("[data-inspect-image]").isEnabled(), true);
+    assert.ok(await page.locator("[data-inspect-natural]").isEnabled());
     await selectStep(page, "copy");
     await page.locator('#detail canvas[data-preview-rendered="true"]').waitFor();
     const advance = page.locator("[data-confirm-next]");
     assert.equal(await advance.isDisabled(), true);
     assert.equal(await page.locator("[data-inspect-image]").isDisabled(), true);
     assert.equal(await page.locator("[data-confirm-image]").isDisabled(), true);
+    const natural = page.locator("[data-inspect-natural]");
+    assert.ok(await natural.isDisabled());
+    await natural.dispatchEvent("click");
+    assert.equal(await page.locator("#readerZoom[open]").count(), 0);
     assert.match(await page.locator("#detail .image-state-actions").textContent(), /差し替え中/);
     await advance.dispatchEvent("click");
     assert.equal(await page.locator("#detail article").getAttribute("data-step-id"), "copy");

@@ -2,6 +2,13 @@
 
 Status: Accepted
 
+## 2026-12-30 記録後の画像と最後に読む内容を確認する（DEC-146）
+
+| 要件 | 操作と条件 | 検査 |
+|---|---|---|
+| FR-004、005、011、016、022、NFR-003、004、007、AC-086 | [拡張内の記録と確認](../05-api/extension-recording-and-review.md)で画面変更による欠落と補い方を示す。短縮の内訳、原寸での確認と印への移動、黒塗り、差し替え中の拒否を確認する | extension-sidepanel、extension-sidepanel-browser、extension-editor-browser |
+| FR-004、022、NFR-007、AC-087 | [受講者による最終確認](../09-delivery/tsm-author-reader-2026-12-28.md)で操作枠の数と目視で読む最後の手順を区別し、中断、再開、前後移動、未練習の枠、途中の未表示画像からの復帰、短い画面で説明の続きを確認する | extension-reader-ux-browser |
+
 ## 2026-12-29 手順の見出しを編集する（DEC-144）
 
 | 要件 | 操作と条件 | 検査 |

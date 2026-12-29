@@ -10,7 +10,7 @@ test("sidepanel is the action surface and keeps recording controls explicit", as
   const css = await readFile(new URL("../apps/extension/sidepanel/sidepanel.css", import.meta.url), "utf8");
   const popupHtml = await readFile(new URL("../apps/extension/popup/popup.html", import.meta.url), "utf8");
   const privacyNote = "入力内容は手順文に含めませんが、画像に写ることがあります。記録後に画像を確認し、必要な箇所を置換・黒塗りしてください。";
-  assert.equal(manifest.version, "0.2.10");
+  assert.equal(manifest.version, "0.2.11");
   assert.equal(manifest.permissions.includes("sidePanel"), true);
   assert.equal(manifest.action.default_popup, undefined);
   assert.equal(manifest.action.default_icon["128"], "assets/meccha-manual-logo-mark.png");
@@ -93,6 +93,8 @@ test("sidepanel distinguishes completed, pending, missing, protected and intenti
   assert.match(view.review(rawImage, rawRef), /画像を表示しています/);
   assert.match(view.reason("unsupported_iframe"), /埋め込み領域/);
   assert.match(view.reason("screen_changed"), /過去の画面/);
+  assert.match(view.reason("screen_changed"), /同じ操作を繰り返さず.*画像を追加/);
+  assert.doesNotMatch(view.reason("screen_changed"), /次の操作で/);
 });
 
 test("sidepanel displays failed saved-image decoding separately and does not claim success", async () => {

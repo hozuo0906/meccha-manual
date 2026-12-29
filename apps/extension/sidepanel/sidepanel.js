@@ -177,7 +177,7 @@ function imageReviewText(image, state) {
 
 function imageReasonText(reason) {
   return ({
-    screen_changed: "次の操作で画面が変わったため、過去の画面を取得できませんでした。",
+    screen_changed: "画面が変わり、過去の画面を保存できませんでした。同じ操作を繰り返さず、記録を終えて画像を追加してください。",
     navigation_changed: "ページが移動したため、移動前の画面を取得できませんでした。",
     tab_not_visible: "記録対象のタブが表示されていませんでした。",
     tab_unavailable: "記録対象のタブを確認できませんでした。",

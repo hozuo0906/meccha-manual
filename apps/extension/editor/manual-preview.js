@@ -67,6 +67,9 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
   let targets = [];
   let targetsByStep = [];
   const pressed = new Set();
+  // Releasing a canvas on navigation must neither erase a viewed image nor
+  // credit a placeholder whose decode was cancelled.
+  const shownChecks = new Set();
   let route = "all";
   let pausedAt = null;
   let followTarget = false;
@@ -88,10 +91,21 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     lastPress = { x, y, time, pointerType };
   }, true);
 
+  function expectsImage(step, status = imageStatus(step)) {
+    // Older text-only steps have neither a reference nor an image state.
+    return status !== "none" && (status !== "unavailable" || Boolean(step.screenshotId || step.imageState?.status));
+  }
+  function missingImage(index) {
+    return expectsImage(draft.steps[index]) && !body.children[index]?.querySelector(".reader-visual canvas");
+  }
+  // Count only marked actions. The last unmarked step can still need a visual check.
+  function needsFinalCheck(index) {
+    return index === draft.steps.length - 1 && targetsByStep[index]?.length === 0 &&
+      pressed.size === progress.max && !missingImage(index);
+  }
   function showProgress() {
     progress.value = pressed.size;
-    count.textContent = pressed.size + " / " + progress.max + " か所";
-    const partial = pressed.size > 0 && (done.hidden || pressed.size < progress.max);
+    const partial = pressed.size > 0 && (done.hidden || !done.hasAttribute("data-complete"));
     get("practiceNotice").textContent = partial
       ? "「閲覧に戻る」で中断。編集でリセット。"
       : "実際の画面や選択肢は開きません。";
@@ -115,8 +129,17 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     return targetsByStep.findIndex((items, index) =>
       items.some(item => !pressed.has(item)) && body.children[index]?.querySelector(".reader-visual canvas"));
   }
+  function firstUnseenCheck() {
+    return targetsByStep.findIndex((items, index) => !items.length && !shownChecks.has(index) &&
+      body.children[index]?.querySelector(".reader-visual canvas"));
+  }
+  function returnsToResult() {
+    return current === draft.steps.length - 1 || (route === "check" && targets.length === 0);
+  }
   function startPractice() {
     route = "all";
+    pressed.clear();
+    shownChecks.clear();
     pressed.clear();
     targetsByStep.forEach((_, index) => markPracticed(index));
     showProgress();
@@ -160,11 +183,44 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     const section = body.children[current];
     const canvas = section?.querySelector(".reader-visual canvas");
     const target = targets[targetIndex];
-    const last = current === draft.steps.length - 1;
-    showNextAction(last, !!canvas && targets.some(item => !pressed.has(item)));
-    const fallback = last ? "「結果を見る」を押してください。" : "「次へ」を押してください。";
+    const result = returnsToResult();
+    const missing = missingImage(current);
+    const loading = !target && !!canvas && !canvas.parentElement.dataset.painted;
+    if (canvas && !loading && !targets.length && !section.hidden) shownChecks.add(current);
+    const waiting = result && loading;
+    const checking = !loading && needsFinalCheck(current);
+    showNextAction(result, !!canvas && targets.some(item => !pressed.has(item)));
+    next.disabled = waiting;
+    hint.toggleAttribute("data-final-check", checking);
+    const tally = pressed.size + " / " + progress.max + " か所";
+    count.textContent = checking ? "最終確認" : tally;
+    progress.hidden = checking || waiting || (missing && result);
+    if (loading) {
+      prompt.textContent = current === draft.steps.length - 1 ? "最後の画像を準備しています…" : "画像を準備しています…";
+      return;
+    }
+    if (missing && result) {
+      count.textContent = "画像なし";
+      prompt.textContent = "画像を表示できません。編集画面で確認してください。";
+      next.lastChild.textContent = "未確認で結果へ";
+      next.setAttribute("aria-label", next.lastChild.textContent);
+      next.setAttribute("aria-description", "画像を確認できなかったことを練習結果に表示します。");
+      next.setAttribute("data-skip", "");
+      return;
+    }
+    if (result && !target && pressed.size < progress.max) {
+      const remaining = "未練習" + (progress.max - pressed.size) + "か所。";
+      prompt.textContent = remaining + (firstRemainingStep() >= 0
+        ? "結果から残りの練習に戻れます。" : "結果で画像の状態を確認してください。");
+      next.setAttribute("aria-description", prompt.textContent);
+      next.setAttribute("data-skip", "");
+      return;
+    }
+    const fallback = result ? "「結果を見る」を押してください。" : "「次へ」を押してください。";
     if (!target || !canvas || section.hidden) {
-      prompt.textContent = "内容を確認して" + fallback;
+      prompt.textContent = checking
+        ? "操作は" + tally + "。最後の内容を確認して「結果を見る」へ。"
+        : "内容を確認して" + fallback;
       return;
     }
     if (!canvas.parentElement.dataset.painted) {
@@ -235,7 +291,10 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     showProgress();
     if (route === "remaining") {
       const pending = firstRemainingStep();
-      if (pending < 0) return finishPractice();
+      if (pending < 0) {
+        const last = draft.steps.length - 1;
+        return needsFinalCheck(last) ? go(last) : finishPractice();
+      }
       go(pending);
       return;
     }
@@ -248,11 +307,13 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
   }
   function advance() {
     if (beforeFirstStep()) return go(0);
+    if (exercising && returnsToResult()) return finishPractice();
     if (current < draft.steps.length - 1) return go(current + 1);
     finishPractice();
   }
   function finishPractice() {
     if (!exercising) return;
+    route = "all";
     lastPress = null;
     clearTarget();
     clearDetail();
@@ -263,22 +324,28 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     done.hidden = false;
     position.textContent = "練習結果";
     scroll.scrollTop = 0;
-    const complete = pressed.size === progress.max;
-    const missingImage = targetsByStep.some((items, index) =>
-      items.some(item => !pressed.has(item)) && !body.children[index]?.querySelector(".reader-visual canvas"));
+    const missing = draft.steps.findIndex((_, index) => missingImage(index));
+    const allPressed = pressed.size === progress.max;
+    const unseen = firstUnseenCheck();
+    const complete = allPressed && missing < 0 && unseen < 0;
     done.querySelector("span").hidden = !complete;
-    done.querySelector("h3").textContent = complete ? "すべての枠を押しました" : "まだ押していない枠が " + (progress.max - pressed.size) + " か所あります";
-    get("practiceResult").textContent = "練習した操作箇所 " + pressed.size + " / " + progress.max +
-      (missingImage ? "。画像を表示できない手順があります。編集画面で画像を確認してください。" : "。実際の画面や手順書に変更はありません。");
-    const pending = firstRemainingStep();
+    done.querySelector("h3").textContent = !allPressed ? "まだ押していない枠が " + (progress.max - pressed.size) + " か所あります"
+      : missing >= 0 ? "確認できない画像があります" : unseen >= 0 ? "まだ表示していない画像があります" : "すべての枠を押しました";
+    const resultText = missing >= 0 ? "手順" + (missing + 1) + "の画像を表示できません。編集画面で画像を確認してください。"
+      : unseen >= 0 ? "手順" + (unseen + 1) + "の画像をまだ表示していません。" : "実際の画面や手順書に変更はありません。";
+    get("practiceResult").textContent = "練習した操作箇所 " + pressed.size + " / " + progress.max + "。" + resultText;
+    const nextFrame = firstRemainingStep();
+    const pending = nextFrame >= 0 ? nextFrame : unseen;
     const summary = get("practicePending");
     summary.hidden = pending < 0;
     summary.querySelector("strong").textContent = pending < 0 ? "" : "次は手順" + (pending + 1) + "から";
     summary.querySelector("p").textContent = pending < 0 ? "" : contents.children[pending].firstElementChild.title;
     const resume = get("practiceResume");
     resume.hidden = pending < 0;
+    resume.lastChild.textContent = nextFrame >= 0 ? "残りの枠を練習" : "画像を確認";
     get("practiceRead").hidden = !complete;
     done.toggleAttribute("data-complete", complete);
+    showProgress();
     get("practiceReplay").classList.toggle("secondary", complete || !resume.hidden);
     done.querySelector("h3").focus({ preventScroll: true });
   }
@@ -294,9 +361,11 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     practice.toggleAttribute("data-resume", !active && !!pausedAt);
     const paused = get("practicePaused");
     paused.hidden = active || !pausedAt;
+    const remaining = progress.max - pressed.size;
     const pauseLabel = paused.hidden ? "" : pausedAt.view === "result"
-      ? "練習結果で中断　残り" + (progress.max - pressed.size) + "か所"
-      : "手順" + (pausedAt.step + 1) + "で中断　" + pressed.size + " / " + progress.max + " か所";
+      ? "練習結果で中断　" + (remaining > 0 ? "残り" + remaining + "か所" : "画像の確認が必要です")
+      : "手順" + (pausedAt.step + 1) + "で中断　" + pressed.size + " / " + progress.max + " か所"
+        + (needsFinalCheck(pausedAt.step) ? "　最終確認が残っています" : "");
     paused.textContent = pauseLabel && pauseLabel + "　編集に戻るとリセット";
     if (paused.hidden) practice.removeAttribute("aria-describedby");
     else practice.setAttribute("aria-describedby", paused.id);
@@ -411,7 +480,10 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
       canvas.parentElement.dataset.painted = "true";
       canvas.parentElement.nextElementSibling.disabled = false;
       if (keepHeading) alignStep(current);
-      if (Number(canvas.dataset.index) === current) { showTarget(); showDetail(); focusNextTarget(); }
+      if (Number(canvas.dataset.index) === current) {
+        showTarget(); showDetail(); focusNextTarget();
+        if (exercising) updateExplain();
+      }
     } catch {
       if (!currentRender()) return;
       observer.unobserve(canvas);
@@ -449,6 +521,10 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     if (!handles.has(canvas)) void paint(canvas);
   }
 
+  function instructionEnd(section) {
+    return section?.querySelector(".reader-context") || section?.querySelector("h3");
+  }
+
   // A long introduction can fill the entire viewport. Let the reader finish
   // it without making the first forward action skip the first instruction.
   function beforeFirstStep() {
@@ -457,7 +533,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     const section = body.firstElementChild;
     // A condition or warning may follow the heading. Once aligned (16px
     // inset plus rounding), allow even a very long instruction to advance.
-    const end = section.querySelector(".reader-context") || section.querySelector("h3");
+    const end = instructionEnd(section);
     return section.getBoundingClientRect().top > view.top + 18 &&
       end.getBoundingClientRect().bottom > view.bottom;
   }
@@ -591,7 +667,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     }
     const status = imageStatus(step);
     const screenshot = screenshotFor(step);
-    if (status !== "none" && (status !== "ready" || !screenshot)) {
+    if (expectsImage(step, status) && (status !== "ready" || !screenshot)) {
       const note = document.createElement("p");
       note.className = "reader-warning";
       note.textContent = imageLabel(step);
@@ -634,10 +710,22 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     if (!single) for (const section of body.children) section.hidden = false;
   }
   function updateExplain() {
-    const heading = body.children[current]?.querySelector("h3");
-    // Ignore a clipped border or a fractional pixel after a rotation.
+    const section = body.children[current];
+    const heading = section?.querySelector("h3");
+    const view = scroll.getBoundingClientRect();
+    // A short landscape screen can hide a condition below the last line.
+    // Use the same header slot for paging down, then for returning to the title.
+    const context = !targets.length && instructionEnd(section);
+    const more = !!context && context.getBoundingClientRect().bottom > view.bottom + 1;
+    if (more !== explain.hasAttribute("data-continue")) {
+      explain.toggleAttribute("data-continue", more);
+      explain.textContent = more ? "続きへ" : "説明へ";
+      explain.setAttribute("aria-label", more ? "続きへ。説明の続きを表示" : "この手順の説明へ戻る");
+      if (more) explain.removeAttribute("aria-keyshortcuts");
+      else explain.setAttribute("aria-keyshortcuts", "Home");
+    }
     explain.toggleAttribute("data-needed", !!heading && exercising && done.hidden &&
-      heading.getBoundingClientRect().top < scroll.getBoundingClientRect().top - 4);
+      (more || heading.getBoundingClientRect().top < view.top - 4));
   }
   function readInstruction() {
     const heading = body.children[current]?.querySelector("h3");
@@ -649,7 +737,15 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     scroll.scrollTop = 0;
     updateExplain();
   }
-  explain.addEventListener("click", readInstruction);
+  explain.addEventListener("click", () => {
+    if (!explain.hasAttribute("data-continue")) return readInstruction();
+    const context = instructionEnd(body.children[current]);
+    if (!context || !exercising || !done.hidden) return;
+    const view = scroll.getBoundingClientRect();
+    const rest = context.getBoundingClientRect().bottom - view.bottom;
+    scroll.scrollTop += Math.min(Math.max(32, view.height - 40), Math.max(0, rest + 16));
+    updateExplain();
+  });
   scroll.addEventListener("scroll", () => {
     if (exercising && done.hidden) updateExplain();
     else if (!frame && !single) frame = requestAnimationFrame(trackScroll);
@@ -673,8 +769,8 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
   mode.addEventListener("click", () => { setMode(!single); go(current); });
   function returnToReading() {
     // A confirmation screen with no target can follow the final click.
-    // Finish only when the reader has actually reached the result.
-    const canResume = done.hidden ? pressed.size > 0 || current > 0 : pressed.size < progress.max;
+    // Only a successful result ends the attempt. An image may still be missing.
+    const canResume = done.hidden ? pressed.size > 0 || current > 0 : !done.hasAttribute("data-complete");
     pausedAt = canResume
       ? { step: current, view: done.hidden ? "step" : "result" } : null;
     setPractice(false);
@@ -706,7 +802,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
   });
   get("practiceReplay").addEventListener("click", startPractice);
   get("practiceRead").addEventListener("click", () => {
-    if (!exercising || done.hidden || pressed.size !== progress.max) return;
+    if (!exercising || done.hidden || !done.hasAttribute("data-complete")) return;
     pausedAt = null;
     setPractice(false);
     setMode(false);
@@ -714,9 +810,10 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     scroll.focus({ preventScroll: true });
   });
   get("practiceResume").addEventListener("click", () => {
-    const pending = firstRemainingStep();
+    const nextFrame = firstRemainingStep();
+    const pending = nextFrame >= 0 ? nextFrame : firstUnseenCheck();
     if (pending < 0) return finishPractice();
-    route = "remaining";
+    route = nextFrame >= 0 ? "remaining" : "check";
     go(pending);
   });
   picker.addEventListener("change", () => go(picker.selectedIndex));
@@ -775,6 +872,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     targets = [];
     targetsByStep = [];
     pressed.clear();
+    shownChecks.clear();
     clearDetail();
     observer.disconnect();
     cancelAnimationFrame(frame);
@@ -805,11 +903,12 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     setMode(false);
     dialog.showModal();
     draft.steps.forEach(showStep);
-    // Copied steps can share one screenshot. Count each occurrence separately.
-    targetsByStep = draft.steps.map((step, index) => body.children[index].querySelector(".reader-visual")
-      ? validPracticeRectangles(screenshotFor(step)?.annotations).map(rect => ({ ...rect })) : []);
+    // Count every intended frame, even if its image failed before this preview
+    // opened. A missing image must not turn an unpressed frame into a success.
+    targetsByStep = draft.steps.map(step => imageStatus(step) === "none" ? []
+      : validPracticeRectangles(screenshotFor(step)?.annotations).map(rect => ({ ...rect })));
     const total = targetsByStep.reduce((count, items) => count + items.length, 0);
-    practice.hidden = !total;
+    practice.hidden = firstRemainingStep() < 0;
     progress.max = total || 1;
     showProgress();
     go(Math.max(0, draft.steps.findIndex((step) => step.id === selectedStepId)), { overview: true });

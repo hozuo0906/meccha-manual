@@ -534,7 +534,7 @@ function updateImageSummary() {
   progress.closest(".review-progress").dataset.complete = String(complete);
   const done = document.querySelector("#reviewDone");
   done.hidden = !complete;
-  done.textContent = complete ? (reviewed ? "確認完了" : "準備完了") : "";
+  done.textContent = complete ? (reviewed ? "目視で確認済み" : "準備完了") : "";
   progress.closest(".review-progress").hidden = !total;
   reviewButton.hidden = unresolved.length === 0 || (unresolved.length === 1 && unresolved[0].id === selectedStepId);
   reviewButton.disabled = imageDialog.open;
@@ -948,8 +948,9 @@ function syncImageReview(canvas) {
   const step = draft.steps.find((entry) => entry.id === canvas.dataset.stepId);
   if (!step) return;
   const waiting = hasPendingReplacement(step);
-  const inspect = area.querySelector("[data-inspect-image]");
-  if (inspect) inspect.disabled = waiting || canvas.dataset.previewRendered !== "true" || canvas.width < 2 || canvas.height < 2;
+  for (const inspect of area.querySelectorAll("[data-inspect-image], [data-inspect-natural]")) {
+    inspect.disabled = waiting || canvas.dataset.previewRendered !== "true" || canvas.width < 2 || canvas.height < 2;
+  }
   const guidance = area.querySelector("[data-review-guidance]");
   if (!guidance) return;
   const message = !waiting ? guidance.dataset.reviewGuidance : pendingImages.has(step.id)
@@ -1078,7 +1079,12 @@ function renderScreenshot(step) {
   } else {
     const placeholder = document.createElement("div"); placeholder.className = "image-state-placeholder"; placeholder.dataset.state = state;
     const heading = document.createElement("strong"); heading.textContent = imageLabel(step);
-    const explanation = document.createElement("p"); explanation.textContent = ["queued", "capturing"].includes(state) ? "説明の編集や、ほかの手順への移動を続けられます。" : state === "none" ? "この手順は、操作の説明だけで伝えます。" : "画像を追加するか、説明だけの手順に変更できます。";
+    const explanation = document.createElement("p");
+    explanation.textContent = ["queued", "capturing"].includes(state) ? "説明の編集や、ほかの手順への移動を続けられます。"
+      : state === "none" ? "この手順は、操作の説明だけで伝えます。"
+      : step.imageState?.reason === "screen_changed"
+        ? "記録中に画面が変わりました。同じ操作を繰り返さず、正しい画像を追加するか、説明だけの手順にしてください。"
+        : "画像を追加するか、説明だけの手順に変更できます。";
     placeholder.append(heading, explanation);
     const recovery = document.createElement("div"); recovery.className = "image-state-actions";
     if (!["queued", "capturing"].includes(state)) {
@@ -1109,14 +1115,15 @@ function renderScreenshot(step) {
   if (visibleImage) {
     const edit = button("画像を編集", () => openImageEditor(step), "image-edit-button quiet"); edit.setAttribute("aria-label", edit.textContent); edit.prepend(icon("edit")); edit.dataset.editorTrigger = screenshot.id; edit.disabled = pendingImages.has(step.id); actionRow.append(edit);
     const inspectLabel = validPracticeRectangles(screenshot.annotations).length ? "操作箇所を拡大" : "拡大して確認";
-    const inspect = button("", () => {
+    const inspectCurrent = trigger => {
       const current = draft.steps.find(item => item.id === selectedStepId);
       const canvas = area.querySelector(".screenshot-canvas");
       if (!current || current.id !== step.id || !canvas?.isConnected || canvas.dataset.previewRendered !== "true" ||
           hasPendingReplacement(current) || screenshotFor(current)?.id !== screenshot.id || document.querySelector("dialog[open]")) return;
       // Only enlarge the already-composited pixels of this mounted step.
-      openZoom(canvas, current, screenshot, inspect);
-    }, "inspect-image quiet");
+      openZoom(canvas, current, screenshot, trigger);
+    };
+    const inspect = button("", () => inspectCurrent(inspect), "inspect-image quiet");
     inspect.dataset.inspectImage = "";
     inspect.disabled = true;
     inspect.title = inspectLabel;
@@ -1128,6 +1135,7 @@ function renderScreenshot(step) {
     actionRow.append(inspect);
     const zoom = document.createElement("div"); zoom.className = "zoom-controls";
     const label = document.createElement("span"); label.textContent = `${Math.round(previewZoom * 100)}%`;
+    label.title = "全体表示を100%とした倍率";
     const updateZoom = (next) => {
       const wasFit = previewZoom === 1;
       previewZoom = Math.max(1, Math.min(3, next));
@@ -1153,7 +1161,13 @@ function renderScreenshot(step) {
     const plus = button("＋", () => updateZoom(previewZoom + .25)); plus.setAttribute("aria-label", "表示を拡大");
     const reset = button("全体表示", () => updateZoom(1), "quiet");
     minus.replaceChildren(icon("minus")); plus.replaceChildren(icon("plus"));
-    zoom.append(minus, label, plus, reset); actionRow.append(zoom);
+    const natural = button("原寸", () => inspectCurrent(natural), "quiet");
+    natural.dataset.inspectNatural = "";
+    natural.title = "画像を原寸で左上から確認";
+    natural.setAttribute("aria-label", natural.title);
+    natural.setAttribute("aria-haspopup", "dialog");
+    natural.disabled = true;
+    zoom.append(minus, label, plus, reset); actionRow.append(zoom, natural);
   }
   area.append(actionRow);
   if (["protected", "failed"].includes(state) && visibleImage) {
@@ -1165,21 +1179,23 @@ function renderScreenshot(step) {
     if (manualReview || uploadFailures.has(step.id)) {
       const keepOriginal = uploadFailures.has(step.id);
       const canAdvance = !keepOriginal && unresolvedSteps().some((other) => other.id !== step.id && other.screenshotId !== step.screenshotId);
-      const confirm = button(keepOriginal ? "元の画像を使う" : canAdvance ? "確認のみ" : "確認済みにする",
+      const confirm = button(keepOriginal ? "元の画像を使う" : "確認済みにする",
         () => confirmImage(step), canAdvance ? "confirm-current secondary" : "confirm-image");
       if (!canAdvance) confirm.prepend(icon("check"));
       confirm.dataset.confirmImage = "";
       confirm.disabled = true;
       const guidance = document.createElement("span");
-      guidance.textContent = keepOriginal ? "差し替え前の画像を表示中です。" : "個人情報や機密を確認";
+      guidance.textContent = keepOriginal ? "差し替え前の画像を表示中です。" : "原寸で個人情報や機密を確認";
       guidance.dataset.reviewGuidance = guidance.textContent;
       guidance.setAttribute("role", "status");
       const actions = document.createElement("div");
       actions.className = "review-actions";
       actions.append(confirm);
       if (canAdvance) {
-        const advance = button("確認して次へ", () => confirmImage(step, true), "confirm-image");
-        advance.append(icon("next"));
+        const advance = button("", () => confirmImage(step, true), "confirm-image");
+        const label = document.createElement("span");
+        label.append("確認して", document.createElement("wbr"), "次へ");
+        advance.append(label, icon("next"));
         advance.dataset.confirmNext = "";
         advance.disabled = true;
         actions.prepend(advance);

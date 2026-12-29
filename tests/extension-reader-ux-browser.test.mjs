@@ -6,7 +6,7 @@ import { chromium, assertPracticeControl, assertPracticeSlice } from "./support/
 
 // Real editor modules and local draft store, with a synthetic two-frame
 // exercise. Fulfill requests in memory instead of starting a remote service.
-async function withReader(run, { overlap = false, wide = false, stepCount = 3, finalCheck = false, cropped = false, description = "", firstHeading = "" } = {}) {
+async function withReader(run, { overlap = false, wide = false, stepCount = 3, finalCheck = false, finalImage = "ready", cropped = false, description = "", firstHeading = "", lastInstruction = "" } = {}) {
   const root = fileURLToPath(new URL("../apps/extension/", import.meta.url));
   const base = "http://127.0.0.1:17041";
   const context = await chromium.launchPersistentContext("", {
@@ -29,7 +29,7 @@ async function withReader(run, { overlap = false, wide = false, stepCount = 3, f
       return route.fulfill({ path });
     });
     await page.goto(base + "/seed");
-    await page.evaluate(async ({ overlap, wide, stepCount, finalCheck, cropped, description, firstHeading }) => {
+    await page.evaluate(async ({ overlap, wide, stepCount, finalCheck, finalImage, cropped, description, firstHeading, lastInstruction }) => {
       const { draftStore } = await import("/storage/draft-store.js");
       const sheet = document.createElement("canvas");
       const heading = cropped ? "「予約を更新しました。」と、予約名の横の「確定」を確認します。" : "日付と状態を確認します。";
@@ -48,9 +48,11 @@ async function withReader(run, { overlap = false, wide = false, stepCount = 3, f
         steps: [
           { id: "step-1", order: 1, instruction: (firstHeading || heading) + "\nまだ変更は保存されていません。", screenshotId: "screen" },
           ...Array.from({ length: stepCount - 2 }, (_, i) => ({
-            id: "step-" + (i + 2), order: i + 2, instruction: "説明を読みます。"
+            id: "step-" + (i + 2), order: i + 2, instruction: "説明を読みます。",
+            ...(finalImage === "deferredMiddle" ? { screenshotId: "result" } : {})
           })),
-          { id: "step-" + stepCount, order: stepCount, instruction: "最後にもう一度確認します。", screenshotId: finalCheck ? "result" : "screen" }
+          { id: "step-" + stepCount, order: stepCount, instruction: lastInstruction || "最後にもう一度確認します。", screenshotId: finalCheck ? "result" : "screen",
+            ...(finalImage === "failed" ? { imageState: { status: "failed", version: 1 } } : {}) }
         ].slice(0, stepCount),
         screenshots: [{
           id: "screen", dataUrl: sheet.toDataURL(),
@@ -58,13 +60,21 @@ async function withReader(run, { overlap = false, wide = false, stepCount = 3, f
             [{ id: "mask", x: .82, y: .71, width: .07, height: .07 }],
           annotations: [wide ? { ...frame, id: "field", x: .035, y: .82, width: .91, height: .072 } : { ...frame, id: "first", x: .04, y: .1 },
             { ...frame, id: "second", x: overlap ? .041 : .79, y: overlap ? .101 : .7 }]
-        }, ...(finalCheck ? [{ id: "result", dataUrl: sheet.toDataURL(), masks: [], annotations: [] }] : [])]
+        }, ...(finalCheck || finalImage === "deferredMiddle" ? [{ id: "result", dataUrl: sheet.toDataURL("image/jpeg"), masks: [], annotations: [] }] : [])]
       });
-    }, { overlap, wide, stepCount, finalCheck, cropped, description, firstHeading });
+    }, { overlap, wide, stepCount, finalCheck, finalImage, cropped, description, firstHeading, lastInstruction });
     await page.goto(base + "/editor/editor.html#reader-ux");
     await page.locator(".step-article").waitFor();
     const read = () => page.evaluate(async () => (await import("/storage/draft-store.js")).draftStore.get("reader-ux"));
     const saved = await read();
+    if (finalImage === "deferred" || finalImage === "deferredMiddle") await page.evaluate(() => {
+      const gate = new Promise(resolve => { window.finishImage = resolve; });
+      const decode = HTMLImageElement.prototype.decode;
+      HTMLImageElement.prototype.decode = async function () {
+        if (this.src.startsWith("data:image/jpeg") && !await gate) throw new Error("synthetic image unavailable");
+        return decode.call(this);
+      };
+    });
     await page.locator("#previewManual").click();
     const start = page.locator("#readerPractice");
     await assertPracticeEntry(start);
@@ -869,18 +879,180 @@ test("pause retains the final visual check after the last target was pressed", {
     await hit.press("Enter");
     assert.equal(await position.innerText(), "手順 2 / 2");
     assert.equal(await page.locator("#readerNext").innerText(), "結果を見る");
+    await page.locator("#practiceHint[data-final-check]").waitFor();
+    const prompt = page.locator("#practicePrompt");
+    const count = page.locator("#practiceCount");
+    const progress = page.locator("#practiceProgress");
+    assert.equal(await count.innerText(), "最終確認");
+    assert.match(await prompt.innerText(), /2 \/ 2 か所.*最後の内容を確認.*結果を見る/);
+    assert.equal(await progress.isVisible(), false, "a full bar could be mistaken for the result");
+    assert.equal(await progress.evaluate(p => p.value), 2);
+    assert.equal(await page.locator("#practiceDone").isVisible(), false);
+    for (const [width, height] of [[1366, 768], [844, 390], [320, 480], [320, 680]]) {
+      await page.setViewportSize({ width, height });
+      assert.ok(await page.locator("#practiceHint").evaluate(n => n.scrollWidth <= n.clientWidth + 1));
+    }
     await page.keyboard.press("Escape");
     assert.equal(await practice.getAttribute("aria-label"), "練習を再開");
-    assert.match(await page.locator("#practicePaused").innerText(), /手順2で中断.*2 \/ 2/);
+    assert.match(await page.locator("#practicePaused").innerText(), /手順2で中断.*2 \/ 2.*最終確認が残っています/);
     await page.locator("#readerPicker").selectOption({ index: 0 });
     await practice.press("Enter");
     assert.equal(await position.innerText(), "手順 2 / 2");
     assert.equal(await hit.count(), 0);
+    await page.locator("#practiceHint[data-final-check]").waitFor();
+    assert.equal(await count.innerText(), "最終確認");
+    await page.locator("#readerPrev").press("Enter");
+    assert.equal(await progress.isVisible(), true);
+    assert.equal(await count.innerText(), "2 / 2 か所");
+    await page.locator("#readerNext").press("Enter");
+    await page.locator("#practiceHint[data-final-check]").waitFor();
+    assert.equal(await count.innerText(), "最終確認");
     await page.locator("#readerNext").press("Enter");
     assert.equal(await page.locator("#practiceDone[data-complete]").isVisible(), true);
     await page.keyboard.press("Escape");
     assert.equal(await practice.getAttribute("aria-label"), "操作を練習");
     assert.equal(await page.locator("#practicePaused").isVisible(), false);
+  }, { stepCount: 2, finalCheck: true });
+});
+
+test("the last visual check waits for its image and reports a failed decode instead of awarding completion", { timeout: 35_000 }, async () => {
+  for (const ready of [false, true]) {
+    await withReader(async page => {
+      const hit = page.locator(".reader-target");
+      const next = page.locator("#readerNext");
+      await hit.press("Enter");
+      await hit.press("Enter");
+      assert.match(await page.locator("#practicePrompt").innerText(), /最後の画像を準備/);
+      assert.equal(await next.isDisabled(), true);
+      await next.evaluate(button => button.click());
+      assert.equal(await page.locator("#practiceDone").isVisible(), false);
+      await page.evaluate(value => window.finishImage(value), ready);
+      await page.locator("#readerNext:enabled").waitFor();
+      if (ready) {
+        assert.equal(await page.locator("#practiceCount").innerText(), "最終確認");
+        await page.locator("#readerSteps section:visible [data-painted]").waitFor();
+      } else {
+        assert.equal(await page.locator("#practiceCount").innerText(), "画像なし");
+        assert.equal(await next.innerText(), "未確認で結果へ");
+        assert.match(await page.locator("#practicePrompt").innerText(), /画像を表示できません/);
+      }
+      await next.press("Enter");
+      assert.equal(await page.locator("#practiceDone[data-complete]").isVisible(), ready);
+      assert.equal(await page.locator("#practiceDone > span").isVisible(), ready);
+      assert.equal(await page.locator("#backToEdit[aria-description]").count(), ready ? 0 : 1);
+      if (!ready) {
+        assert.match(await page.locator("#practiceDone h3").innerText(), /確認できない画像/);
+        assert.match(await page.locator("#practiceResult").innerText(), /2 \/ 2.*手順2の画像/);
+        assert.equal(await page.locator("#practiceRead").isVisible(), false);
+        await page.keyboard.press("Escape");
+        const pause = await page.locator("#practicePaused").innerText();
+        assert.match(pause, /練習結果で中断.*画像の確認/);
+        assert.doesNotMatch(pause, /残り0/);
+        const resume = page.locator("#readerPractice");
+        assert.equal(await resume.getAttribute("aria-label"), "練習を再開");
+        await resume.press("Enter");
+        assert.equal(await page.locator("#practiceDone h3:focus").isVisible(), true);
+        assert.equal(await page.locator("#practiceDone[data-complete]").isVisible(), false);
+        assert.match(await page.locator("#practiceResult").innerText(), /2 \/ 2.*手順2の画像/);
+      }
+    }, { stepCount: 2, finalCheck: true, finalImage: "deferred" });
+  }
+});
+
+test("a failed final replacement keeps its two intended targets in the denominator and never exposes the old image", { timeout: 25_000 }, async () => {
+  await withReader(async page => {
+    const hit = page.locator(".reader-target");
+    await hit.press("Enter");
+    await hit.press("Enter");
+    assert.equal(await page.locator("#practiceCount").innerText(), "画像なし");
+    assert.equal(await page.locator("#readerSteps section:visible canvas, .reader-target").count(), 0);
+    await page.locator("#readerNext").press("Enter");
+    assert.equal(await page.locator("#practiceDone[data-complete]").count(), 0);
+    assert.match(await page.locator("#practiceResult").innerText(), /2 \/ 4.*手順2の画像/);
+    assert.equal(await page.locator("#practiceResume").isVisible(), false);
+  }, { stepCount: 2, finalImage: "failed" });
+});
+
+test("moving past a loading illustration cannot complete an unseen step, even when every marked action was pressed", { timeout: 35_000 }, async () => {
+  for (const ready of [false, true]) {
+    await withReader(async page => {
+      const hit = page.locator(".reader-target");
+      const next = page.locator("#readerNext");
+      for (let i = 0; i < 2; i++) await hit.press("Enter");
+      assert.equal(await page.locator("#readerPosition").innerText(), "手順 2 / 3");
+      assert.equal(await page.locator("#readerSteps section:visible .reader-visual:not([data-painted]) canvas").count(), 1);
+      await next.press("Enter");
+      await page.evaluate(value => window.finishImage(value), ready);
+      for (let i = 0; i < 2; i++) await hit.press("Enter");
+      const done = page.locator("#practiceDone");
+      assert.equal(await done.isVisible(), true);
+      assert.equal(await done.getAttribute("data-complete"), null);
+      assert.match(await page.locator("#practiceResult").innerText(), /4 \/ 4.*手順2.*表示/);
+      const resume = page.locator("#practiceResume");
+      assert.match(await resume.innerText(), /画像を確認/);
+      await resume.press("Enter");
+      assert.equal(await page.locator("#readerPosition").innerText(), "手順 2 / 3");
+      await page.locator(ready ? "#readerSteps section:visible [data-painted]" : "#readerSteps section:visible .reader-warning").waitFor();
+      assert.equal(await next.innerText(), ready ? "結果を見る" : "未確認で結果へ");
+      await next.press("Enter");
+      assert.equal(await page.locator("#practiceDone[data-complete]").isVisible(), ready);
+      assert.equal(await resume.isVisible(), false);
+      if (!ready) assert.match(await page.locator("#practiceResult").innerText(), /手順2の画像を表示できません/);
+    }, { finalImage: "deferredMiddle" });
+  }
+});
+
+test("the last long instruction in a short window reveals the continuation without counting another action", { timeout: 35_000 }, async () => {
+  const text = "更新通知と「確定」を確認します。\n更新の通知と予約名の横の「確定」の両方を確認します。片方でも欠けたら再更新せず、一覧を「確定」で絞って日時・顧客・担当者を照合します。一致する予約が1件なら終了。該当なし・複数・判断できない場合は担当者に確認します。";
+  for (const lastInstruction of [text, text.replace("\n", "")]) {
+    await withReader(async page => {
+      await page.locator(".reader-target").press("Enter");
+      await page.locator(".reader-target").press("Enter");
+      await page.locator("#practiceHint[data-final-check]").waitFor({ timeout: 5000 });
+      await page.setViewportSize({ width: 480, height: 320 });
+      const more = page.locator("#readerExplain");
+      await page.locator("#readerExplain[data-continue]").waitFor({ timeout: 3000 });
+      assert.equal(await more.innerText(), "続きへ");
+      assert.match(await more.getAttribute("aria-label"), /説明の続き/);
+      for (let tries = 0; tries < 5 && await more.getAttribute("data-continue") !== null; tries++) {
+        await more.press("Enter");
+      }
+      assert.equal(await page.locator("#practiceDone").isVisible(), false);
+      assert.equal(await page.locator("#practiceProgress").evaluate(el => el.value), 2);
+      assert.equal(await more.innerText(), "説明へ");
+      const tail = lastInstruction.includes("\n") ? ".reader-context" : "h3";
+      assert.equal(await page.locator("#readerSteps section:visible " + tail).evaluate(el =>
+        el.getBoundingClientRect().bottom <= el.closest("#readerScroll").getBoundingClientRect().bottom + 1), true);
+      await more.press("Enter");
+      await page.locator("#readerExplain[data-continue]").waitFor({ timeout: 3000 });
+      assert.equal(await page.locator("#readerSteps section:visible h3:focus").count(), 1);
+    }, { stepCount: 2, finalCheck: true, lastInstruction });
+  }
+});
+
+test("recovering a skipped target still leads to the final unmarked check", { timeout: 25_000 }, async () => {
+  await withReader(async page => {
+    const hit = page.locator(".reader-target");
+    const next = page.locator("#readerNext");
+    await hit.press("Enter");
+    await next.press("Enter");
+    await page.locator("#readerNext:enabled").waitFor();
+    assert.equal(await page.locator("#practiceCount").innerText(), "1 / 2 か所");
+    assert.match(await page.locator("#practicePrompt").innerText(), /未練習1か所.*結果.*戻れ/);
+    assert.equal(await next.getAttribute("data-skip"), "");
+    assert.match(await next.getAttribute("aria-description"), /未練習1か所/);
+    await page.keyboard.press("Escape");
+    assert.doesNotMatch(await page.locator("#practicePaused").innerText(), /最終確認/);
+    await page.locator("#readerPractice").press("Enter");
+    await page.locator("#readerNext:enabled").waitFor();
+    await next.press("Enter");
+    await page.locator("#practiceResume").click();
+    await hit.press("Enter");
+    await page.locator("#practiceHint[data-final-check]").waitFor();
+    assert.equal(await page.locator("#readerPosition").innerText(), "手順 2 / 2");
+    assert.equal(await page.locator("#practiceDone").isVisible(), false);
+    await next.press("Enter");
+    assert.equal(await page.locator("#practiceDone[data-complete]").isVisible(), true);
   }, { stepCount: 2, finalCheck: true });
 });
 
@@ -896,6 +1068,9 @@ test("rehearsal distinguishes skipped frames, pressed steps and completion witho
     assert.match(await next.innerText(), /飛ばして次へ/);
     await next.tap();
     assert.equal(await next.innerText(), "次へ");
+    const textOnly = page.locator("#readerSteps section").nth(1);
+    assert.match(await textOnly.innerText(), /説明を読みます/);
+    assert.equal(await textOnly.locator(".reader-warning, .reader-visual").count(), 0);
     await toggle.click();
     assert.equal(await toggle.getAttribute("aria-label"), "練習を再開");
     assert.match(await page.locator("#practicePaused").innerText(), /手順2で中断.*0 \/ 4/);
