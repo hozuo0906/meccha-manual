@@ -173,6 +173,12 @@ button:disabled {opacity:.5;cursor:not-allowed}
 .share-brand .share-mascot {margin-left:auto;width:52px;height:52px}
 .share-shell:has(#share-content:not([hidden])) .share-mascot {display:none}
 #share-message {color:var(--muted);font-size:15px;max-width:470px;margin:6dvh auto 12px}
+#share-message:is([data-kind=expired],[data-kind=unavailable]) {
+  max-width:540px;padding:clamp(20px,4vw,32px);background:#fff;
+  border:1px solid var(--line);border-top:4px solid var(--teal);border-radius:14px;
+  line-height:1.8;overflow-wrap:anywhere
+}
+#share-message strong {display:block;font-size:clamp(18px,2.2vw,22px);line-height:1.55;text-wrap:balance;word-break:auto-phrase;color:var(--ink);margin-bottom:10px}
 #share-message[data-kind=ready],#share-message[data-kind=hint],.reader-only {
   position:absolute;width:1px;height:1px;overflow:hidden;margin:0;padding:0;clip-path:inset(50%);white-space:nowrap;
 }
@@ -533,7 +539,12 @@ const SHARE_JS = `(() => {
   function endAccess(expired) {
     accessEpoch++; authEpoch++; accessController?.abort(); clearTimeout(expiryTimer); clearReader(); grant = ''; token = ''; passcode.value = ''; auth.hidden = true;
     setState(expired ? 'expired' : 'unavailable');
-    setMessage(expired ? '閲覧の有効期限が切れました。元の共有リンクから開き直してください。再表示できない場合は共有元に確認してください。' : '共有が停止されたか、閲覧権限を確認できません。元の共有リンクから開き直してください。再表示できない場合は共有元に確認してください。');
+    const reason = document.createElement('strong');
+    reason.textContent = expired ? '閲覧の有効期限が切れました。' : '共有が停止されたか、閲覧権限を確認できません。';
+    message.dataset.kind = expired ? 'expired' : 'unavailable';
+    message.replaceChildren(reason, expired
+      ? '元の共有リンクから開き直してください。開けない場合は共有元に最新版のリンクを確認してください。'
+      : '作業を止め、共有元に最新版のリンクを確認してください。');
   }
   function armExpiry(value) {
     const parsed = Date.parse(value);

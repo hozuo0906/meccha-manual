@@ -393,6 +393,11 @@ test("HTTP共有viewerはresolve→contentを通し、draft編集後もsnapshot�
     const viewer = await request("/s/");
     assert.equal(viewer?.status, 200);
     assert.match(await viewer.text(), /id="share-viewer"/u);
+    const viewerScript = await request("/s/assets/share.js");
+    assert.equal(viewerScript.status, 200);
+    const readerSource = await viewerScript.text();
+    assert.match(readerSource, /function attachPractice\(/u);
+    assert.doesNotThrow(() => new Function(readerSource), "配布時の閲覧・練習用コードをまとめて構文検査する");
     const viewerCss = await request("/s/assets/share.css");
     assert.match(await viewerCss.text(), /#share-auth\[hidden\].*display:none/u);
     const legacyCookieAppEnv = {
