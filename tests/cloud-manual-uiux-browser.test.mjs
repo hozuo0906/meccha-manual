@@ -233,6 +233,231 @@ test("cloud library, step navigation, edit history, delayed save and complete pr
   } finally { held.resolve(); await browser.close(); }
 });
 
+test("TSM 原稿の説明を修正すると、自動見出しだけが手順一覧・保存・印刷に追従する", {timeout: 60_000}, async () => {
+  const origin = "https://manual.test", api = "/api/workspaces/training/manuals";
+  const manual = {id:"tsm", title:"TSMで明日の仮予約を確定する"};
+  const draft = {id:"draft", title:manual.title, description:"研修用", updatedAt:"v1", contentVersion:"a".repeat(32)};
+  const steps = Array.from({ length: 8 }, (_, index) => {
+    const title = index === 6 ? "予約を更新します。" : index === 7 ? "最後の確認" : "操作 " + (index + 1);
+    return {id:"s" + index, position:index + 1, type:"action", title,
+      instruction:index === 7 ? "通知と確定を照合します。" : title + "\r\n確認してください。",
+      actionType:null, targetText:null, url:null, annotations:[]};
+  });
+  const browser = await chromium.launch({ channel:"chromium", headless:true });
+  try {
+    const page = await browser.newPage({viewport:{width:1366,height:800}, locale:"ja-JP", reducedMotion:"reduce"});
+    page.setDefaultTimeout(7000);
+    const writes = [], errors = [];
+    let hold = null;
+    async function delay(stage) {
+      if (hold?.stage !== stage) return;
+      hold.reached.resolve();
+      await hold.release.promise;
+    }
+    page.on("pageerror", e => errors.push(e.message));
+    await page.route("**/*", async route => {
+      const request = route.request(), url = new URL(request.url());
+      if (url.origin !== origin) return route.abort();
+      const path = url.pathname;
+      if (path === "/manuals") return route.fulfill({contentType:"text/html",body:renderCloudManualsPage({workspaceId:"training"})});
+      if (path === "/assets/cloud-manual.css") return route.fulfill({contentType:"text/css",body:CLOUD_MANUAL_CSS});
+      if (path === "/assets/cloud-manual.js") return route.fulfill({contentType:"application/javascript",body:CLOUD_MANUAL_JS});
+      if (path === "/assets/editor-tools.js") return route.fulfill({contentType:"application/javascript",body:EDITOR_TOOLS_JS});
+      if (path === api) return route.fulfill({json:{manuals:[manual]}});
+      if (path === api + "/tsm") await delay("confirm");
+      if (path === api + "/tsm") return route.fulfill({json:{manual,draft,steps,permissions:{canEdit:true}}});
+      if (path === api + "/tsm/share-links") return route.fulfill({json:{share:null}});
+      if (path === api + "/tsm/draft" && request.method() === "PATCH") {
+        const payload = request.postDataJSON();
+        writes.push(payload);
+        steps.splice(0, steps.length, ...payload.steps.map((step, index) => ({
+          ...step, id:step.id || "inserted-" + index, position:index + 1
+        })));
+        draft.updatedAt = "v" + (writes.length + 1);
+        await delay("write");
+        return route.fulfill({json:{updatedAt:draft.updatedAt}});
+      }
+      return route.fulfill({status:404});
+    });
+    await page.goto(origin + "/manuals");
+    const button = name => page.getByRole("button", {name,exact:true});
+    const open = async () => {
+      await button(manual.title).click();
+      await page.locator('.manual-step-nav [data-step-key="s6"]').click();
+    };
+    await open();
+    const instruction = page.getByLabel("手順 7の説明", {exact:true});
+    const heading = page.getByLabel("手順 7のタイトル", {exact:true});
+    const outline = page.locator(".manual-step-nav [aria-current=step] .manual-step-label");
+    const first = "「予約を更新」は確認後に一度だけ押します。";
+    const corrected = first + "\n通知がなければ再更新しません。";
+    assert.match(await heading.getAttribute("aria-description"), /1行目/);
+    await instruction.fill(corrected);
+    assert.equal(await heading.inputValue(), first);
+    assert.equal(await outline.innerText(), first);
+    assert.ok(await instruction.evaluate(el => document.activeElement === el && el.selectionStart === el.value.length));
+    await button("取り消す").click();
+    assert.equal(await heading.inputValue(), "予約を更新します。");
+    assert.match(await instruction.inputValue(), /^予約を更新します。/u);
+    await button("やり直す").click();
+    assert.equal(await heading.inputValue(), first);
+    await heading.fill("原稿ごとの注意");
+    await instruction.fill("確認後に一回だけ押します。\n担当者を確認します。");
+    assert.equal(await outline.innerText(), "原稿ごとの注意");
+    await button("1行目を見出しに").click();
+    assert.equal(await heading.inputValue(), "確認後に一回だけ押します。");
+    await button("取り消す").click();
+    assert.equal(await heading.inputValue(), "原稿ごとの注意");
+    await button("やり直す").click();
+    const long = "𠮷".repeat(127) + "野";
+    await instruction.fill("　" + long + "様の予約を確認\n一致する予約を開きます。");
+    assert.equal(await heading.inputValue(), long, "128文字はサロゲートペアの途中で切らない");
+    await instruction.fill(corrected);
+    await button("次の手順").click();
+    const lastText = page.getByLabel("手順 8の説明", {exact:true});
+    const lastTitle = page.getByLabel("手順 8のタイトル", {exact:true});
+    await lastText.fill("最後の確認");
+    await page.keyboard.insertText("では通知と確定を照合します。");
+    assert.equal(await lastTitle.inputValue(), "最後の確認", "説明の入力途中に一致しても自動連動を再開しない");
+    await lastText.fill("最後の確認");
+    await button("前の手順").click();
+    await button("次の手順").click();
+    await lastText.fill("最後の確認です。");
+    assert.equal(await lastTitle.inputValue(), "最後の確認", "手順を移動しても個別の見出しを維持する");
+    await lastText.fill("");
+    const inputSession = await page.context().newCDPSession(page);
+    const compose = text => inputSession.send("Input.imeSetComposition", {
+      text, selectionStart:text.length, selectionEnd:text.length
+    });
+    try {
+      await compose("さいごのかくにん");
+      await compose("最後の確認");
+      await inputSession.send("Input.insertText", {text:"最後の確認"});
+      await compose("ではつうち");
+      await compose("");
+      assert.equal(await lastText.inputValue(), "最後の確認", "未確定の続きが取り消される");
+      await page.keyboard.insertText("では通知と確定を照合します。");
+      assert.equal(await lastTitle.inputValue(), "最後の確認");
+      await button("前の手順").click();
+      await instruction.focus();
+      await instruction.evaluate(el => el.setSelectionRange(0,0));
+      await compose("仮入力");
+      assert.equal(await heading.inputValue(), first, "変換中の文を自動見出しに出さない");
+      await compose("");
+      assert.equal(await instruction.inputValue(), corrected);
+      assert.equal(await heading.inputValue(), first);
+      await button("次の手順").click();
+    } finally { await inputSession.detach(); }
+    assert.equal(await outline.innerText(), "最後の確認", "保存済みの独自見出しは上書きしない");
+    await button("変更を保存").click();
+    await page.locator('.cloud-save-state[data-state="saved"]').waitFor();
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].steps[6].title, first);
+    assert.equal(writes[0].steps[6].instruction, corrected);
+    assert.equal(writes[0].steps[7].title, "最後の確認");
+    assert.equal(writes[0].steps[7].instruction, "最後の確認では通知と確定を照合します。");
+    assert.deepEqual(Object.keys(writes[0].steps[6]).sort(), Object.keys(steps[0]).filter(k => k !== "position").sort());
+    await page.reload(); await open();
+    assert.equal(await heading.inputValue(), first);
+    const search = page.locator(".manual-step-nav input[type=search]");
+    await search.fill("予約を更新します");
+    assert.equal(await page.locator(".manual-step-nav li:visible").count(), 0);
+    await search.fill("一度だけ");
+    assert.equal(await page.locator(".manual-step-nav li:visible").count(), 1);
+    await search.clear();
+    await button("PDF・印刷プレビュー").click();
+    await page.locator('.manual-print-preview[data-print-ready="true"]').waitFor();
+    const print = page.locator(".manual-print-step").nth(6);
+    assert.ok((await print.locator("h2").textContent()).includes(first));
+    assert.equal(await print.locator("p").textContent(), "通知がなければ再更新しません。");
+    await page.keyboard.press("Escape");
+    for (const width of [320,390,568,760,761,1024]) {
+      await page.setViewportSize({width,height:568});
+      assert.ok(await page.locator(".manual-instruction-row, .manual-heading-editor").evaluateAll(nodes =>
+        nodes.length === 2 && nodes.every(n => n.scrollWidth <= n.clientWidth + 1)));
+    }
+    await page.setViewportSize({ width:1366, height:800 });
+    const composition = await page.context().newCDPSession(page);
+    const convert = text => composition.send("Input.imeSetComposition", {
+      text, selectionStart:text.length, selectionEnd:text.length
+    });
+    try {
+      // A save replaces the form after both the write and the follow-up read.
+      // The in-progress composition must survive either response.
+      for (const [stage, field] of [["write", instruction], ["confirm", heading]]) {
+        const before = await field.inputValue();
+        await field.fill(before + "追記");
+        const frozen = before + "追記";
+        const titleBefore = await heading.inputValue();
+        const count = writes.length;
+        hold = { stage, reached:Promise.withResolvers(), release:Promise.withResolvers() };
+        await button("変更を保存").click();
+        await hold.reached.promise;
+        await field.focus();
+        await field.evaluate(el => el.setSelectionRange(0, 0));
+        await convert("へんかん");
+        hold.release.resolve();
+        await page.locator('.cloud-save-state:not([data-state="saving"])').waitFor();
+        assert.ok(await field.evaluate(el => el === document.activeElement), stage + " 中の変換フォーカス");
+        assert.equal(await field.inputValue(), "へんかん" + frozen);
+        assert.equal(await outline.innerText(), titleBefore);
+        assert.equal(writes.length, count + 1);
+        assert.equal(writes.at(-1).steps[6].title, titleBefore);
+        if (stage === "confirm") {
+          await convert("");
+          assert.equal(await heading.inputValue(), frozen);
+        } else {
+          await composition.send("Input.insertText", { text:"変換" });
+          assert.equal(await instruction.inputValue(), "変換" + frozen);
+          assert.equal(await heading.inputValue(), "変換" + titleBefore);
+        }
+        hold = null;
+      }
+      await button("変更を保存").click();
+      await page.locator('.cloud-save-state[data-state="saved"]').waitFor();
+      assert.equal(writes.at(-1).steps[6].title, "変換" + first + "追記");
+      assert.equal(writes.at(-1).steps[6].instruction, "変換" + corrected + "追記");
+      // New steps receive an id while this form is still mounted.
+      // Keep inserting after the selected row, even during reconciliation.
+      for (const [stage, index] of [["write", 7], ["confirm", 8]]) {
+        if (stage === "write") await button("手順を追加").click();
+        const inserted = page.getByLabel("手順 " + (index + 1) + "の説明", {exact:true});
+        const short = "挿入 " + index;
+        await inserted.fill(short);
+        const key = await page.locator(".manual-step-nav [aria-current=step]").getAttribute("data-step-key");
+        assert.match(key, /^local-/);
+        hold = { stage, reached:Promise.withResolvers(), release:Promise.withResolvers() };
+        await button("変更を保存").click();
+        await hold.reached.promise;
+        await inserted.focus();
+        await inserted.evaluate(el => el.setSelectionRange(0, 0));
+        await convert("みかくてい");
+        hold.release.resolve();
+        await page.locator('.cloud-save-state:not([data-state="saving"])').waitFor();
+        assert.equal(await inserted.inputValue(), "みかくてい" + short);
+        await composition.send("Input.insertText", { text:"確認 " });
+        assert.equal(await inserted.inputValue(), "確認 " + short);
+        assert.equal(await page.locator(".manual-step-nav [aria-current=step]").getAttribute("data-step-key"), key);
+        hold = null;
+        await button("手順を追加").click();
+        assert.equal(await page.locator(".manual-step-nav [aria-current=step]").evaluate(row =>
+          [...row.closest("ol,ul").querySelectorAll("[data-step-key]")].indexOf(row)), index + 1,
+          "保存したばかりの手順の直後へ挿入");
+      }
+      await page.getByLabel("手順 10の説明", {exact:true}).fill("最終確認");
+      await button("変更を保存").click();
+      await page.locator('.cloud-save-state[data-state="saved"]').waitFor();
+      assert.deepEqual(writes.at(-1).steps.slice(7,10).map(step => step.instruction), ["確認 挿入 7","確認 挿入 8","最終確認"]);
+      assert.deepEqual(writes.at(-1).steps.slice(7,9).map(step => step.id), ["inserted-7","inserted-8"]);
+      assert.equal(writes.at(-1).steps[10].id, "s7");
+    } finally {
+      hold?.release.resolve();
+      await composition.detach();
+    }
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});
+
 test("published-only manuals can print after both access checks, but a changed or missing revision blocks printing", {timeout: 60_000}, async () => {
   const origin = "https://manual.test";
   const api = "/api/workspaces/workspace-preview/manuals";

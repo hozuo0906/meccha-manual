@@ -71,6 +71,9 @@ button.danger:enabled:hover {color:#922c25;background:#fff1ee;border-color:#b647
 .share-reference {display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;font-size:13px;color:var(--manual-muted)}
 .share-reference span {user-select:all;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .manual-share-drawer .share-reference button {min-height:44px;padding:5px 10px;font-size:13px}
+.share-reference .receipt-status {flex:1 0 100%;font-size:13px;color:var(--manual-teal);line-height:1.55;margin:0}
+.share-reference .receipt-status:empty {display:none}
+.share-reference .receipt-status[data-kind=warning] {color:#874208}
 .manual-list-handover {display:block;margin-top:4px;font-size:13px;font-weight:600;color:#874208}
 
 .cloud-shell:not(.is-editing) .cloud-panel:has(#cloud-detail),.cloud-shell:not(.is-editing) .manual-library-close {display:none}
@@ -285,11 +288,26 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
 @media(max-width:760px) {.manual-title-wrap {grid-row:1;grid-column:2/-1}}
 @media(max-width:910px) {.manual-title-wrap .manual-icon {display:none}}
 .manual-step-heading {display:flex;align-items:center;gap:12px;margin-bottom:12px}
-.manual-step-heading>input,.manual-step-heading>h2 {
+.manual-heading-editor input,.manual-step-heading>h2 {
   flex:1;min-width:0;font-weight:700;font-size:clamp(19px,1.5vw,23px);line-height:1.5;margin:0;
   overflow-wrap:anywhere;color:var(--manual-ink);
 }
-.manual-step-heading>input {border-color:transparent;background:transparent;min-height:46px;text-overflow:ellipsis;margin-left:-8px;padding:8px}
+.manual-heading-editor {display:flex;align-items:center;gap:6px;min-width:0;flex:1}
+.manual-heading-editor .manual-icon {width:16px;height:16px;color:var(--manual-muted)}
+.manual-heading-editor input {border-color:transparent;background:transparent;min-height:46px;text-overflow:ellipsis;padding:8px 4px}
+.manual-instruction {display:grid;gap:4px;min-width:0}
+.manual-instruction-row {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0 8px;min-height:44px}
+.manual-heading-sync,.manual-instruction-row button.manual-heading-use {
+  display:inline-flex;align-items:center;gap:6px;font-weight:600;color:var(--manual-teal);font-size:13px
+}
+.manual-heading-sync {min-height:28px;padding:3px 8px;background:var(--manual-mint);border-radius:6px}
+.manual-instruction-row button.manual-heading-use {min-height:44px;padding:4px 8px;background:transparent;border:1px solid transparent}
+.manual-instruction-row button.manual-heading-use:is(:hover,:focus-visible) {border-color:var(--manual-control);background:white}
+.manual-instruction-row .manual-icon {height:16px;width:16px}
+@media (prefers-reduced-motion:no-preference) and (forced-colors:none) {
+  .manual-heading-sync {animation:manual-link-in 160ms cubic-bezier(.33,0,.1,1)}
+  @keyframes manual-link-in {from {opacity:.72;transform:translateY(2px)}}
+}
 .manual-step-paging {display:flex;align-items:center;gap:12px}
 .manual-step-paging button.secondary {padding:6px 10px;min-width:44px;gap:4px;white-space:nowrap;color:var(--manual-teal)}
 .manual-step-paging button.secondary:last-child {border-color:var(--manual-teal);background:var(--manual-mint)}
@@ -312,6 +330,9 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
 .cloud-image-empty {margin-bottom:14px}
 .cloud-step label {display:grid;gap:8px;font-size:14px;font-weight:700}
 .cloud-step textarea {width:100%;min-height:100px;font-size:16px;font-weight:400;padding:12px 14px}
+@supports (field-sizing:content) {
+  .cloud-step textarea {field-sizing:content;max-height:clamp(152px,38dvh,400px);min-width:0}
+}
 .cloud-step-actions {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px}
 .cloud-step-order {display:grid;grid-template-columns:auto auto auto;gap:6px;align-items:center}
 .cloud-step-order span {color:var(--manual-muted);font-size:13px;font-weight:600;margin-right:4px}
@@ -533,7 +554,8 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
   .cloud-step-order {grid-template-columns:auto auto}
   .cloud-step-order span {grid-column:1/-1}
   .manual-step-heading {display:flex;flex-direction:column-reverse;align-items:stretch;margin-bottom:8px;gap:4px}
-  .manual-step-heading input {width:calc(100% + 8px)}
+  .manual-step-heading input {width:100%}
+  .manual-instruction-row {column-gap:4px}
   .manual-step-paging {justify-content:space-between}
   .manual-step-paging button.secondary {padding:6px 10px}
   .manual-description summary span {display:none}
@@ -563,6 +585,13 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
   .manual-context-tools .cloud-image-tools {grid-template-columns:repeat(4,minmax(0,1fr))}
 }
 @media(max-height:400px) {
+  /* A single text step has no navigation and no image to describe. Keep
+     the input above the action bar on short, narrow screens. */
+  .manual-step-center:has(.cloud-step[data-only-step] > .cloud-image-empty) {padding-block-start:3px}
+  .cloud-step[data-only-step]:has(> .cloud-image-empty) .manual-step-heading {margin-bottom:0}
+  .cloud-step[data-only-step] .cloud-image-empty {display:none}
+  .cloud-step[data-only-step] .manual-heading-editor input {min-height:44px;padding-block:4px}
+  .cloud-step[data-only-step] .manual-instruction {gap:0}
   .is-editing>.cloud-message:has(.sample-tips) {padding-block:4px}
   .sample-tips {display:none}
   .manual-step-nav[data-panel-open=true] {height:100dvh;max-height:100dvh}
@@ -570,7 +599,7 @@ button.secondary.manual-sample-import {color:var(--manual-teal);background:trans
   .manual-step-nav h2,.manual-step-nav ol,.manual-step-nav .manual-find {margin-bottom:4px}
 }
 @media(max-width:559px) and (max-height:400px) {
-  .manual-toolbar {padding-block:4px}
+  .manual-toolbar {padding-block:4px;row-gap:0}
   .manual-mobile-actions {padding-block:4px max(4px,env(safe-area-inset-bottom))}
   .cloud-step label {gap:4px}
   .cloud-step textarea {min-height:96px;padding:6px 10px;line-height:1.55}
@@ -687,13 +716,19 @@ export const CLOUD_MANUAL_JS = `(() => {
   const pdfRequest = consumePdfReturn();
   // All business requests, including future callers, pass this mode boundary.
   function requireCloudWrite() { if (!mode.canWrite) throw new Error("サンプルでは保存・共有できません。"); }
-  function initializeEditor(data) {
+  function initializeEditor(data, saved) {
     detailData = data;
     editorState = {
       title: data.draft?.title || data.manual?.title || "",
       description: data.draft?.description || "",
       steps: Array.isArray(data.steps) ? clone(data.steps).sort((a, b) => (a.position ?? 0) - (b.position ?? 0)) : []
     };
+    // Only reuse the editing choice after a matched save of this draft.
+    // stepForSave sends title and instruction, not local editing preferences.
+    if (saved) editorState.steps.forEach((step, index) => {
+      const local = saved.steps[index];
+      if (typeof local?.useFirstLine === "boolean" && (!local.id || local.id === step.id)) step.useFirstLine = local.useFirstLine;
+    });
   }
   let sampleImportState = "idle";
   let manuals = [];
@@ -960,6 +995,7 @@ export const CLOUD_MANUAL_JS = `(() => {
     down: "M12 4v16m-7-7 7 7 7-7",
     add: "M12 4v16M4 12h16",
     edit: "M4 20l1-5L17 3l4 4L9 19zM14 6l4 4",
+    linked: "M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2",
     crop: "M7 3v14h14M3 7h14v14",
     image: "M3 4h18v16H3zM3 16l5-5 4 4 3-3 6 6M16 8a1 1 0 1 0 0 .1",
     mask: "M3 4h18v16H3zM7 10h10v4H7zM8 12h8",
@@ -1267,20 +1303,27 @@ export const CLOUD_MANUAL_JS = `(() => {
     const copy = make("button", "控え番号をコピー", "secondary");
     copy.type = "button";
     copy.disabled = disabled;
+    const feedback = make("p", "", "receipt-status");
+    feedback.setAttribute("role", "status");
+    const announce = (text, kind) => {
+      feedback.dataset.kind = kind;
+      feedback.textContent = text;
+      feedback.scrollIntoView({ block: "nearest" });
+    };
     const available = () => reference.isConnected && shareOpen && !shareBusy && active();
     copy.addEventListener("click", async () => {
       if (!available()) return;
       try {
         await navigator.clipboard.writeText(linkId);
-        if (available()) setMessage("控え番号をコピーしました。管理者は「配布リンクの管理」でこの番号を検索できます。", "success");
+        if (available()) announce("コピーしました。管理者は「配布リンクの管理」で番号を検索できます。", "success");
       } catch {
         if (!available()) return;
         const selection = window.getSelection();
         selection?.selectAllChildren(number);
-        setMessage("控え番号を選択しました。番号だけコピーして管理者に伝えてください。", "warning");
+        announce("控え番号を選択しました。番号だけコピーして管理者に伝えてください。", "warning");
       }
     });
-    reference.append(number, copy);
+    reference.append(number, copy, feedback);
     return reference;
   }
   function renderSharePanel(data, canEdit, expireShare) {
@@ -1561,7 +1604,90 @@ export const CLOUD_MANUAL_JS = `(() => {
     } catch(error) {cloudImageBusy=false;setMessage(error.message||"画像を準備できませんでした。","error");}
     finally {if(!activeCloudImageEditor)cloudImageBusy=false;}
   }
-  function stepKey(step) { return step.id || step.clientKey; }
+  // Use the same first line and Unicode limit as claimManualForWeb.
+  // A custom heading is independent until the author explicitly replaces it.
+  function instructionHeading(text) {
+    const first = String(text || "").trim().split(/\\r?\\n/u)[0].trim();
+    return Array.from(first).slice(0, 128).join("");
+  }
+  function connectStepText(step, index, heading, instruction, updateOutline) {
+    const row = make("div", "", "manual-instruction-row");
+    const label = make("label", "手順 " + (index + 1) + "の説明");
+    instruction.id = "step-instruction-" + index;
+    label.htmlFor = instruction.id;
+    const sync = make("span", "", "manual-heading-sync");
+    const useLine = action("1行目を見出しに", "up", "manual-heading-use");
+    useLine.title = "見出しを説明の1行目に置き換えます。取り消すことができます。";
+    row.append(label, sync, useLine);
+    const derived = () => instructionHeading(step.instruction);
+    let follows = step.useFirstLine ?? (derived() ? step.title === derived()
+      : !step.id && step.title === "新しい手順");
+    const showMode = () => {
+      const line = derived();
+      useLine.hidden = follows || !line;
+      sync.hidden = !useLine.hidden;
+      const hint = follows ? (line ? "見出しと1行目が連動" : "1行目を見出しに反映") : "見出しは別に編集";
+      if (sync.textContent !== hint) sync.replaceChildren(icon(follows ? "linked" : "edit"), hint);
+      const description = follows ? "説明の1行目を128文字まで見出しに反映します。見出しを別の内容に編集すると連動が解除されます。" :
+        "見出しは説明と別に編集できます。";
+      heading.setAttribute("aria-description", description);
+      instruction.setAttribute("aria-description", description);
+      sync.title = description;
+    };
+    const refresh = () => {
+      step.useFirstLine = follows;
+      updateOutline();
+      showMode();
+      markChanged();
+    };
+    for (const [field, property] of [[heading, "title"], [instruction, "instruction"]]) {
+      let firstEdit = true, composing = false;
+      field.addEventListener("focus", () => { firstEdit = true; });
+      const commit = () => {
+        if (field.value === step[property]) return;
+        if (firstEdit) { checkpointEditor(); firstEdit = false; }
+        step[property] = field.value;
+        // Matching a custom title halfway through typing must never relink it.
+        if (property === "title") follows = false;
+        else if (follows && derived()) heading.value = step.title = derived();
+        refresh();
+      };
+      // An outstanding save may finish before the IME commits any text.
+      // Invalidate its redraw right away, but keep the draft and undo stack
+      // at the last committed value until compositionend.
+      field.addEventListener("compositionstart", () => {
+        composing = true;
+        field.dataset.stepComposing = "";
+        editVersion += 1;
+      });
+      field.addEventListener("compositionend", () => {
+        composing = false;
+        delete field.dataset.stepComposing;
+        if (field.isConnected) commit();
+      });
+      field.addEventListener("input", event => {
+        if (composing || event.isComposing) { editVersion += 1; return; }
+        if (field.isConnected) commit();
+      });
+    }
+    useLine.addEventListener("click", () => {
+      const line = derived();
+      if (!line || follows) return;
+      checkpointEditor();
+      heading.value = step.title = line;
+      follows = true;
+      refresh();
+      instruction.focus({ preventScroll: true });
+      setMessage("説明の1行目を見出しにしました。「取り消す」で元に戻せます。", "success");
+    });
+    showMode();
+    const field = make("div", "", "manual-instruction");
+    field.append(row, instruction);
+    return field;
+  }
+  // A late server id is for persistence. The currently mounted row, its
+  // selection and undo history keep the local identity until a fresh render.
+  function stepKey(step) { return step.clientKey || step.id; }
   function checkpointEditor() { undoStack.push({ state: clone(editorState), selectedStepKey }); if (undoStack.length > 40) undoStack.shift(); redoStack = []; }
   function restoreEditorHistory(from, to) {
     if (!mode.canEdit || detailData?.permissions?.canEdit === false || !from.length || saveInFlight || activeCloudImageEditor || cloudImageBusy || !editorState) return;
@@ -1993,15 +2119,22 @@ export const CLOUD_MANUAL_JS = `(() => {
         previous.addEventListener("click", () => go(-1)); next.addEventListener("click", () => go(1));
         paging.append(previous, position, next);
         const stepTitle = document.createElement("input"); stepTitle.dataset.codePointMax = "128"; stepTitle.value = step.title || ""; stepTitle.disabled = !canEdit; stepTitle.setAttribute("aria-label", "手順 " + (index + 1) + "のタイトル");
-        stepHeader.append(canEdit ? stepTitle : make("h2", stepTitle.value));
+        if (canEdit) {
+          const editor = make("div", "", "manual-heading-editor");
+          editor.append(icon("edit"), stepTitle);
+          stepHeader.append(editor);
+        } else stepHeader.append(make("h2", stepTitle.value));
         if (!onlyStep) stepHeader.append(paging);
         item.append(stepHeader);
         const imageUrl = imageUrlFor(step); if (imageUrl) appendCloudImageCard(item, imageUrl, index, step.annotations || []); else item.append(make("p", "説明のみの手順", "cloud-image-empty"));
-        const instructionLabel = make("label", "手順 " + (index + 1) + "の説明"); const instruction = document.createElement("textarea"); instruction.dataset.codePointMax = "4000"; instruction.value = step.instruction || ""; instruction.disabled = !canEdit; instructionLabel.append(instruction);
-        for (const [field, property] of [[stepTitle, "title"], [instruction, "instruction"]]) {
-          field.addEventListener("focus", () => { field.__before = field.value; });
-          field.addEventListener("input", () => { if (!canEdit) return; if (field.__before !== undefined) { const current = step[property]; step[property] = field.__before; checkpointEditor(); step[property] = current; field.__before = undefined; } step[property] = field.value; if (property === "title") { label.textContent = field.value || "新しい手順"; choose.title = label.textContent; } if (stepSearch.value.trim()) filterSteps(); markChanged(); });
-        }
+        const instruction = document.createElement("textarea");
+        instruction.dataset.codePointMax = "4000";
+        instruction.value = step.instruction || "";
+        const instructionLabel = canEdit && connectStepText(step, index, stepTitle, instruction, () => {
+          label.textContent = step.title || "新しい手順";
+          choose.title = label.textContent;
+          if (stepSearch.value.trim()) filterSteps();
+        });
         const actions = make("div", "", "cloud-step-actions");
         const reorder = make("div", "", "cloud-step-order");
         reorder.setAttribute("role", "group");
@@ -2274,6 +2407,10 @@ export const CLOUD_MANUAL_JS = `(() => {
   async function saveManual(manualId, saveButton) {
     if (!mode.canWrite || stopInProgress()) return;
     if (!editorState || saveInFlight || detailData?.permissions?.canEdit === false) return;
+    if (detail.querySelector("[data-step-composing]")) {
+      setMessage("文字の変換を確定してから保存してください。", "warning");
+      return;
+    }
     if (activeCloudImageEditor || cloudImageBusy || pendingImageJobs.size) { setMessage("画像の編集・保存を完了してから手順書を保存してください。", "warning"); return; }
     const snapshot = clone(editorState);
     const validationMessage = validateSnapshot(snapshot);
@@ -2441,7 +2578,7 @@ export const CLOUD_MANUAL_JS = `(() => {
     const selectedIndex = editorState?.steps.findIndex((step) => stepKey(step) === selectedStepKey) ?? 0;
     const serial = ++requestSerial;
     const version = editVersion;
-    const preserveDetailIf = () => version !== editVersion || options.preserveDetailIf?.();
+    const preserveDetailIf = () => version !== editVersion || detail.querySelector("[data-step-composing]") || options.preserveDetailIf?.();
     if (options.fromSwitcher) pendingSwitch = serial;
     const cancelled = () => options.fromSwitcher && pendingSwitch !== serial;
     setMessage("手順書を読み込んでいます…");
@@ -2461,16 +2598,14 @@ export const CLOUD_MANUAL_JS = `(() => {
       if (preserveDetailIf()) {
         if (sameManual && options.expectedSnapshot) {
           detailData = data;
-          const selectedStep = editorState.steps.find(step => stepKey(step) === selectedStepKey);
           mergeServerStepIds(options.expectedSnapshot, data);
-          if (selectedStep) selectedStepKey = stepKey(selectedStep);
           syncManualListTitle(id, data.draft.title, data.draft.updatedAt);
         }
         renderList();
         setMessage("編集中の内容を保持しています。", "warning");
         return "preserved";
       }
-      initializeEditor(data);
+      initializeEditor(data, options.expectedUpdatedAt ? options.expectedSnapshot : null);
       selected = candidate;
       if (!sameManual) { selectedStepKey = stepKey(editorState.steps[0] || {}); undoStack = []; redoStack = []; shareOpen = new URLSearchParams(location.search).get("shareManualId") === id; }
       else if (!editorState.steps.some((step) => stepKey(step) === selectedStepKey)) selectedStepKey = stepKey(editorState.steps[Math.max(0, selectedIndex)] || editorState.steps[0] || {});

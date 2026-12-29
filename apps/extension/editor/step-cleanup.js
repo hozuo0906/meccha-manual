@@ -304,8 +304,11 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
   let expanded = false;
   let omitted = new Set();
   const rows = new Map();
+  const composing = new Set();
+  // Re-rendering a different control must not turn the active IME
+  // candidate into an instruction or an option in a new draft.
   const instructionsFor = (ids) => suggested
-    ? proposedInstructions(draft.steps, ids, omitted, wording.checked, (id) => rows.get(id)?.option?.value.trim())
+    ? proposedInstructions(draft.steps, ids, omitted, wording.checked, (id) => rows.get(id)?.committed)
     : new Map();
   const prompts = () => [...list.querySelectorAll(".copy-prompt:not([hidden]) input")];
   const choices = () => new Set([...list.querySelectorAll("input[type=checkbox]:checked")].map((control) => control.value));
@@ -396,6 +399,7 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
     expanded = false;
     omitted = summary ? proposedSteps(draft.steps, screenshotFor, imageStatus) : new Set();
     rows.clear();
+    composing.clear();
     dialog.dataset.summary = String(summary);
     byId("copyTitle").textContent = summary ? "手順をまとめる" : "手順を選んで複製";
     if (summary) {
@@ -476,8 +480,11 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
           field.prepend(view);
         }
         option.setAttribute("aria-describedby", hint.id);
-        const previewOption = (event) => {
-          if (event.isComposing || !box.checked) return;
+        const previewOption = () => {
+          const row = rows.get(step.id);
+          if (row?.option !== option || composing.has(option)) return;
+          row.committed = option.value.trim();
+          if (!box.checked) return;
           // Leave the other controls and the live selection count untouched while typing.
           const selected = choices();
           const order = [...selected].indexOf(step.id) + 1;
@@ -486,11 +493,18 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
           // A longer preview can wrap onto another line just above the active field.
           if (document.activeElement === option) option.scrollIntoView({ block: "nearest" });
         };
-        option.addEventListener("input", previewOption);
-        option.addEventListener("compositionend", previewOption);
+        option.addEventListener("compositionstart", () => composing.add(option));
+        option.addEventListener("input", event => {
+          if (event.isComposing) return;
+          previewOption();
+        });
+        option.addEventListener("compositionend", () => {
+          composing.delete(option);
+          previewOption();
+        });
         item.append(field);
       }
-      rows.set(step.id, { caption, option, subject });
+      rows.set(step.id, { caption, option, subject, committed: "" });
       list.append(item);
     });
     update();
@@ -542,7 +556,9 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
     const id = missingSteps(choices())[0]?.id;
     if (id) leave(id);
   });
-  name.addEventListener("input", update);
+  name.addEventListener("compositionstart", () => composing.add(name));
+  name.addEventListener("compositionend", () => { composing.delete(name); update(); });
+  name.addEventListener("input", event => { if (!event.isComposing && !composing.has(name)) update(); });
   byId("cancelCopy").addEventListener("click", () => leave());
   byId("closeCopy").addEventListener("click", () => dialog.close());
   link.addEventListener("click", () => dialog.close());
@@ -553,6 +569,7 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
     if (dialog.open || !rows.size) return;
     list.replaceChildren();
     rows.clear();
+    composing.clear();
     if (sourceId) {
       showSource(sourceId);
       sourceId = undefined;
@@ -564,7 +581,7 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
   });
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (!dialog.open || saving || form.hidden || submit.disabled) return;
+    if (composing.size || !dialog.open || saving || form.hidden || submit.disabled) return;
     if (isBusy()) {
       error.textContent = "元の下書きの保存を確認してから、もう一度お試しください。";
       error.hidden = false;

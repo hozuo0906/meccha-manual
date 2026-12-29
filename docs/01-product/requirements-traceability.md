@@ -2,6 +2,12 @@
 
 Status: Accepted
 
+## 2026-12-29 確定した操作文と練習の読み返し（DEC-130）
+
+| 要件 | 使う場面と契約 | 回帰検査 |
+|---|---|---|
+| FR-005、012、022、AC-067・068 | [拡張 0.2.5](../05-api/extension-recording-and-review.md) の操作文には確定した文字だけを使う。原稿の保存中に入力した手順の位置を保ち、配布版で説明末尾の補足を読める | extension-editor-browser、cloud-manual-uiux-browser、share-viewer-browser |
+
 ## 2026-12-29 研修の引き継ぎと出力（DEC-128）
 
 | 要件 | 使う場面と契約 | 回帰検査 |
@@ -132,14 +138,14 @@ Chrome拡張first、guest-first onboarding、PC/スマホ/タブレットrespons
 | FR-002 | 認証後はPersonal Workspace自動準備 | `POST /api/onboarding/bootstrap` | workspaces, workspace_members, identities, profiles | ADR-0028, ADR-0032 | MVP-AC-008, 009 | Extension MVP / EPIC-02 |
 | FR-003 | Team設定・管理責任者移管 | workspace member APIs、POST owner-transfer | workspace_members、workspace_owner_transfer_permits、audit_logs | ADR-0028, ADR-0025, DEC-114 | AC-007, AC-008, AC-009, AC-014、d1-workspace / m3-http-d1 / d1-binding / app-auth | メンバー管理・standard workspaceのowner移管をローカル実装・検証済み（[報告書](../09-delivery/owner-transfer-2026-11-08.md)）。remote D1適用・CI・正式Review未実施 / EPIC-02 |
 | FR-004 | Manual editor | manual APIs | manuals, manual_revisions, manual_steps | ADR-0028, ADR-0005, ADR-0035, ADR-0036, ADR-0038, ADR-0042, DEC-117 | AC-010, AC-011, AC-017、Phase2 manual tests、archive/restore・専用読み取りSQL／API／UI回帰（レガシー専用入口はDEC-117、D1側は未決）、画像中心editor／保存状態UI、画像編集dialog回帰 | EPIC-06 |
-| FR-005 | Manual editor | manual step APIs | manual_steps | ADR-0028, ADR-0005, ADR-0035, ADR-0036, ADR-0038 | manual edit/reorder tests、画像欠落時の再記録案内、注釈・mask編集回帰 | EPIC-06 |
+| FR-005 | Manual editor | manual step APIs | manual_steps | ADR-0028, ADR-0005, ADR-0035, ADR-0036, ADR-0038, DEC-130 | AC-067、`tests/cloud-manual-uiux-browser.test.mjs`、 manual edit/reorder tests、画像欠落時の再記録案内、注釈・mask編集回帰 | EPIC-06 |
 | FR-006 | Manual editor | local deterministic suggestion | - | ADR-0009 | manual instruction template tests | EPIC-06 |
 | FR-007 | Chrome Extension | extension local capture + 認証後claim API | guest local capture state, 認証後manual | ADR-0031 | MVP-AC-002, 016 | Extension MVP / EPIC-05 |
 | FR-008 | Chrome Extension | local event normalization | guest local event state | ADR-0031 | MVP-AC-002, 004, 005 | Extension MVP / EPIC-05 |
 | FR-009 | Chrome Extension + Manual | 認証後asset upload / Worker proxy read | local guest assets, private R2 after claim | ADR-0006, ADR-0011, ADR-0031, ADR-0032 | MVP-AC-005, 010, 011 | Extension MVP / EPIC-05 |
 | FR-010 | Chrome Extension | local normalization / claim validation | - | ADR-0031 | MVP-AC-004 | Extension MVP / EPIC-05 |
 | FR-011 | Chrome Extension editor | local draft generator / claim | guest local draft, manual_revisions after claim | ADR-0009, ADR-0031, ADR-0032, ADR-0035, ADR-0036, ADR-0038 | MVP-AC-005, 006, 010、`tests/extension-editor-browser.test.mjs`、`tests/extension-image-annotations.test.mjs`、`tests/extension-release-blockers.test.mjs`の終了結果不明・復元優先案内、保存成功後の編集画面／下書き一覧二重障害からの再表示案内、ブランド／保存状態／reduced-motion確認 | Extension MVP / EPIC-05/06 |
-| FR-012 | Output gate / Share / 担当交代 | `POST/GET/DELETE /api/workspaces/{workspaceId}/manuals/{manualId}/share-links` after auth+claim; explicit expiry/passcode and immutable snapshot CAS、`POST /api/workspaces/{workspaceId}/share-links/search` | `share_links`, `share_grants`, published `manual_revisions` | ADR-0005, ADR-0008, ADR-0028, ADR-0034, DEC-129 | MVP-AC-012, AC-030, AC-031, AC-066, `tests/share-link-backend.test.mjs`, `tests/product-auth-browser.test.mjs`, `tests/cloud-manual-sharing-ui.test.mjs`, `tests/cloud-manual-sharing-failure-browser.test.mjs` | MVP / EPIC-08 |
+| FR-012 | Output gate / Share / 担当交代 | `POST/GET/DELETE /api/workspaces/{workspaceId}/manuals/{manualId}/share-links` after auth+claim; explicit expiry/passcode and immutable snapshot CAS、`POST /api/workspaces/{workspaceId}/share-links/search` | `share_links`, `share_grants`, published `manual_revisions` | ADR-0005, ADR-0008, ADR-0028, ADR-0034, DEC-129, DEC-130 | MVP-AC-012, AC-030, AC-031, AC-066, AC-068, `tests/share-viewer-browser.test.mjs`, `tests/share-link-backend.test.mjs`, `tests/product-auth-browser.test.mjs`, `tests/cloud-manual-sharing-ui.test.mjs`, `tests/cloud-manual-sharing-failure-browser.test.mjs` | MVP / EPIC-08 |
 | FR-013 | Public share viewer / 20手順の位置復帰・前後移動・囲み枠の拡大と切り替え・共有画面の操作練習 | `POST /s/api/resolve`, `POST /s/api/content`, `GET /s/api/assets/{assetId}` under narrow `/s/` prefix; visibility/pageshowで再検証、再読込は元リンクから再認証 | `share_links`, `share_grants`, private R2 proxy; opaque published step UUIDと手順indexのみ端末へ保持 | ADR-0005, ADR-0006, ADR-0008, ADR-0034, DEC-123 | AC-030, AC-031, `tests/share-link-backend.test.mjs`, `tests/share-viewer-browser.test.mjs`（mock API、実認可とは別） | MVP / EPIC-08 |
 | FR-014 | Output gate / PDF | PDF export API after auth+claim | 確定した手順書と画像を再取得、PDF 保存先は利用者が印刷画面で選ぶ | ADR-0032, ADR-0033, DEC-120 | MVP-AC-007, 013, 019、office-auth-runtime-browser、onboarding-share-browser | MVP / EPIC-08 |
 | FR-015 | Guide Me | replay APIs | - | - | AC-040 | DEFERRED / EPIC-08 |

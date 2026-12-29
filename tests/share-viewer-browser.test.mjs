@@ -961,7 +961,7 @@ test("practice keeps a focused mark inside the scroll area after a height change
     const launched = await launchPage(); context = launched.context; const page = launched.page;
     await page.route("**/s/api/content", async route => {
       const response = await route.fetch(), data = await response.json();
-      data.steps[0].instruction = "更新の通知と予約名の横の「確定」を順に確認します。".repeat(6);
+      data.steps[0].instruction = "更新の通知と予約名の横の「確定」を順に確認します。".repeat(14);
       await route.fulfill({ response, json: data });
     });
     const resize = async (width, height) => {
@@ -976,11 +976,57 @@ test("practice keeps a focused mark inside the scroll area after a height change
     await resize(320, 480);
     assert.equal(await page.locator(".practice-body").evaluate(el => el.scrollTop), 0);
     assert.equal(await page.locator(".practice-caption:focus").count(), 1);
-    await resize(320, 800);
+    await resize(568, 320);
+    const position = page.locator(".practice-position");
+    await page.locator('.practice-position[data-reading-cue="説明の続き ↓"]').waitFor();
+    // Line height and scrollbar width differ by platform. Simulate a page
+    // break between the end of the note and its action cue.
+    await page.locator(".practice-body").evaluate(body => {
+      const end = body.querySelector(".practice-note").getBoundingClientRect().bottom;
+      body.scrollTop += end - body.getBoundingClientRect().bottom + 2;
+    });
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    assert.equal(await position.getAttribute("data-reading-cue"), "説明の続き ↓", "操作の補足が隠れていれば先頭に戻らない");
+    for (let pageNumber = 0; pageNumber < 12 && await position.getAttribute("data-reading-cue") === "説明の続き ↓"; pageNumber++) {
+      const before = await page.locator(".practice-body").evaluate(el => el.scrollTop);
+      await position.click();
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      assert.ok(await page.locator(".practice-body").evaluate((el, start) => el.scrollTop > start, before));
+      assert.equal(await page.locator(".practice-progress").evaluate(el => el.value), 0);
+    }
+    assert.equal(await position.getAttribute("data-reading-cue"), "説明へ ↑");
+    assert.ok(await page.locator(".practice-note").evaluate(el =>
+      el.getBoundingClientRect().bottom <= el.closest(".practice-body").getBoundingClientRect().bottom + 1));
+    assert.ok(await page.locator(".practice-prompt").evaluate(el =>
+      el.getBoundingClientRect().bottom <= el.closest(".practice-body").getBoundingClientRect().bottom + 1),
+      "短い補足も説明の末尾と一緒に読める");
+    await position.click();
+    assert.equal(await page.locator(".practice-body").evaluate(el => el.scrollTop), 0);
+    assert.equal(await page.locator(".practice-caption:focus").count(), 1);
+    await resize(320, 480);
     const target = page.locator(".reader-target");
+    for (let i = 0; i < 12 && await position.getAttribute("data-reading-cue") === "説明の続き ↓"; i++) {
+      await position.click();
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    }
+    assert.equal(await position.getAttribute("data-reading-cue"), "枠を表示 ↓");
+    await position.click();
+    assert.equal(await target.evaluate(el => el === document.activeElement), true);
+    assert.equal(await page.locator(".practice-progress").evaluate(el => el.value), 0, "枠を見るだけでは進まない");
+    await resize(320, 800);
     await target.press("Enter");
-    for (const [w, h] of [[320, 480], [844, 390], [320, 568]]) {
+    for (const [w, h] of [[320, 480], [568, 320], [844, 390], [320, 568]]) {
       await resize(w, h);
+      assert.match(await page.locator(".practice-title").innerText(), /次は2枠目/);
+      assert.ok(await page.locator(".shared-practice").evaluate(el => {
+        const bounds = el.getBoundingClientRect();
+        const available = document.documentElement.clientWidth;
+        return bounds.left >= -1 && bounds.right <= available + 1 && el.scrollWidth <= el.clientWidth + 1 &&
+          [...el.querySelectorAll(".practice-header button, .practice-footer button")].every(b => {
+            const r = b.getBoundingClientRect();
+            return !r.width || (r.left >= 3 && r.right <= available - 3 && r.height >= 44);
+          });
+      }), "画面右側に操作ボタンとフォーカス枠が収まる " + w + "×" + h);
       assert.match(await target.getAttribute("aria-label"), /2\s*\/\s*2/);
       assert.equal(await page.locator(".practice-progress").evaluate(el => el.value), 1);
       assert.ok(await target.evaluate(el => {
@@ -1540,7 +1586,9 @@ test('reader refuses cached content after tab-return revocation or offline reval
     assert.equal(await page.locator('.reader-image-dialog').count(), 0);
     assert.equal(await page.locator(".reader-print-heading").count(), 0);
     assert.match(await page.locator('#share-message').innerText(), /共有が停止されたか/);
-    assert.doesNotMatch(await page.locator('#share-message').innerText(), /表示しています/);
+    assert.doesNotMatch(await page.locator('#share-message').innerText(), /表示しています|元の共有リンクから|再試行/);
+    assert.match(await page.locator('#share-message').innerText(), /作業を止め.*共有元に最新版/);
+    assert.equal(await page.locator(".reader-access-retry, .reader-practice, .shared-practice").count(), 0);
   } finally { await context?.close(); server.closeAllConnections?.(); await new Promise(resolve => server.close(resolve)); }
 });
 

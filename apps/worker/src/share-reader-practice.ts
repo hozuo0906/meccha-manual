@@ -78,10 +78,40 @@ export const SHARE_PRACTICE_JS = `
       if (rect.top < available.top + edge) body.scrollTop -= available.top + edge - rect.top;
       else if (rect.bottom > available.bottom - edge) body.scrollTop += rect.bottom - available.bottom + edge;
     }
+    // Keep the return / continue action in the stationary footer. On a
+    // short landscape screen the image can stay visible beside several
+    // screens of notes. Moving through those notes must not advance a mark.
+    let cueFrame = 0;
+    function readCue() {
+      if (!dialog.open || body.hidden || !body.clientHeight) return "";
+      const bounds = body.getBoundingClientRect();
+      const top = caption.getBoundingClientRect();
+      // Paging and the footer use the same endpoint, even when the last
+      // line of text just fits and the action cue starts on the next page.
+      if (prompt.getBoundingClientRect().bottom > bounds.bottom + 1) return "説明の続き ↓";
+      const hit = marker?.hit.getBoundingClientRect();
+      if (hit?.height && hit.bottom > bounds.bottom + 1) return "枠を表示 ↓";
+      return top.top < bounds.top - 1 ? "説明へ ↑" : "";
+    }
+    function refreshCue() {
+      if (cueFrame) return;
+      cueFrame = requestAnimationFrame(() => {
+        cueFrame = 0;
+        if (!dialog.open || body.hidden) return;
+        const cue = readCue();
+        if (cue) position.dataset.readingCue = cue;
+        else delete position.dataset.readingCue;
+        position.title = cue === "説明の続き ↓" ? "説明の続きを表示"
+          : cue === "枠を表示 ↓" ? "次に押す枠を表示" : "この手順の先頭に戻る";
+        position.setAttribute("aria-label", position.textContent + "。" + position.title);
+      });
+    }
+    body.addEventListener("scroll", refreshCue, { passive: true });
     // Image coordinates are recalculated on resize. Only keep the actual
     // keyboard target in view, without pulling readers past the instructions.
     let revealFrame = 0;
     const resize = new ResizeObserver(() => {
+      refreshCue();
       cancelAnimationFrame(revealFrame);
       const focused = document.activeElement;
       if (!marker || ![marker.hit, detail, viewSwitch].includes(focused)) return;
@@ -198,6 +228,7 @@ export const SHARE_PRACTICE_JS = `
       note.hidden = !note.textContent;
       position.textContent = '手順 ' + number + ' / ' + steps.length;
       position.setAttribute('aria-label', position.textContent + '。この手順の先頭に戻る');
+      refreshCue();
       previous.disabled = index === 0;
       next.textContent = number === steps.length ? '結果を見る' : '次へ';
       next.removeAttribute('aria-description');
@@ -229,6 +260,10 @@ export const SHARE_PRACTICE_JS = `
         next.setAttribute('aria-description', '押していない枠は結果画面から練習できます。');
       }
       const target = marks[targetIndex];
+      if (marks.length > 1 && pending >= 0) {
+        const accessible = element('span', 'reader-only', '操作の練習　');
+        title.replaceChildren(accessible, '次は' + (targetIndex + 1) + '枠目');
+      }
       const suffix = marks.length > 1 ? '（' + (targetIndex + 1) + ' / ' + marks.length + '）' : '';
       const bounds = readerDetailBounds(width, height, target, { practice: true });
       const wide = !!bounds?.views;
@@ -271,6 +306,7 @@ export const SHARE_PRACTICE_JS = `
     }
     function detach() {
       resize.disconnect(); cancelAnimationFrame(revealFrame);
+      cancelAnimationFrame(cueFrame); cueFrame = 0;
       clearPicture();
       document.body.classList.remove('reader-practice-open');
       dialog.remove();
@@ -303,8 +339,18 @@ export const SHARE_PRACTICE_JS = `
     next.addEventListener('click', advance);
     position.addEventListener('click', () => {
       if (!active()) return;
-      body.scrollTop = 0;
-      caption.focus({ preventScroll: true });
+      const cue = readCue();
+      if (cue === "枠を表示 ↓" && marker) {
+        revealWithinBody(marker.hit, 8);
+        marker.hit.focus({ preventScroll: true });
+      } else if (cue === "説明の続き ↓") {
+        const distance = prompt.getBoundingClientRect().bottom - body.getBoundingClientRect().bottom + 12;
+        body.scrollTop += Math.min(distance, Math.max(20, body.clientHeight - 40));
+      } else {
+        body.scrollTop = 0;
+        caption.focus({ preventScroll: true });
+      }
+      refreshCue();
     });
     replay.addEventListener('click', () => { route = 'all'; pressed.clear(); show(0); });
     resume.addEventListener('click', () => { route = 'remaining'; remaining(); });
@@ -320,6 +366,7 @@ export const SHARE_PRACTICE_JS = `
       document.body.append(dialog); dialog.showModal();
       document.body.classList.add('reader-practice-open');
       resize.observe(body); resize.observe(sheet); resize.observe(copy);
+      resize.observe(caption); resize.observe(note); resize.observe(prompt);
       if (result.hidden) show(index);
       else finish();
     });
@@ -377,18 +424,18 @@ export const SHARE_PRACTICE_CSS = `
 .reader-practice::before {content:"";display:inline-block;margin-right:8px;border:5px solid transparent;border-left:8px solid currentColor;border-right:0}
 .reader-practice-open {overflow:hidden}
 .shared-practice {
-  width:min(1100px,calc(100vw - 24px));height:min(900px,calc(100dvh - 24px));max-width:none;max-height:none;
+  width:min(1100px,calc(100% - 24px));height:min(900px,calc(100dvh - 24px));max-width:100%;max-height:none;
   padding:0;border:1px solid var(--line);border-radius:16px;background:white;color:var(--ink);overflow-wrap:anywhere;
 }
 /* Keep interactive controls stationary while the practice sheet opens. */
-.shared-practice[open] {display:grid;grid-template-rows:auto minmax(0,1fr) auto;animation:practice-reveal 160ms ease-out}
+.shared-practice[open] {display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;animation:practice-reveal 160ms ease-out}
 @keyframes practice-reveal {from{opacity:.7}}
 .shared-practice::backdrop {background:#14262bcb}
 .shared-practice [hidden] {display:none!important}
 .shared-practice :is(h2,h3,p) {margin:0}
 .practice-header,.practice-footer {display:flex;gap:12px;align-items:center;justify-content:space-between;padding:12px 22px}
 .practice-header {position:relative}
-.practice-info {display:flex;flex-wrap:wrap;align-items:center;gap:0 16px;margin-right:auto}
+.practice-info {display:flex;min-width:0;flex-wrap:wrap;align-items:center;gap:0 16px;margin-right:auto}
 .practice-zoom,.practice-close {flex:none}
 .practice-success {display:grid;place-items:center;flex:none;background:#e2f5ed;color:var(--teal);border-radius:50%;font-weight:700;width:60px;height:60px;font-size:32px}
 @media(prefers-reduced-motion:no-preference) {.practice-success {animation:reader-reveal 160ms ease-out}}
@@ -397,6 +444,17 @@ export const SHARE_PRACTICE_CSS = `
 .practice-count {border-radius:6px;background:var(--mint);padding:1px 8px}
 .practice-position {padding:6px;border-color:transparent}
 .practice-position::after {content:"";display:inline-block;margin:0 2px 0 8px;width:6px;height:6px;border:solid currentColor;border-width:2px 2px 0 0;transform:rotate(-45deg)}
+.practice-footer .practice-position[data-reading-cue] {
+  display:grid;align-content:center;justify-items:center;min-height:44px;line-height:1.3;
+  padding-block:2px;background:var(--mint);color:var(--teal)
+}
+.practice-position[data-reading-cue]::after {
+  content:attr(data-reading-cue);display:block;transform:none;border:0;
+  width:auto;height:auto;margin:0;font-size:12px;line-height:1.4;white-space:nowrap
+}
+@media (prefers-reduced-motion:no-preference) and (forced-colors:none) {
+  .practice-position {transition:background-color 140ms ease-out}
+}
 .practice-progress {position:absolute;bottom:0;left:0;width:100%;height:4px;appearance:none;border:0;background:#e6f1f0;accent-color:var(--teal)}
 .practice-progress::-webkit-progress-bar {background:#e6f1f0}
 .practice-progress::-webkit-progress-value {background:var(--teal)}
@@ -528,7 +586,7 @@ export const SHARE_PRACTICE_CSS = `
 }
 @media(max-width:640px) {
   .reader-practice {font-size:14px;padding-inline:12px}
-  .shared-practice {width:100vw;height:100dvh;border-radius:0;border:0}
+  .shared-practice {width:100%;height:100dvh;border-radius:0;border:0}
   .practice-header,.practice-footer {gap:6px;padding:8px 12px}
   .practice-info {flex-direction:column;align-items:start;line-height:1.4}
   .practice-zoom {padding-inline:10px;font-size:13px}
@@ -547,7 +605,7 @@ export const SHARE_PRACTICE_CSS = `
   .practice-next,.practice-prev {padding:6px 12px}
 }
 @media(min-width:470px) and (max-height:500px) {
-  .shared-practice {width:100vw;height:100dvh;border-radius:0;border:0}
+  .shared-practice {width:100%;height:100dvh;border-radius:0;border:0}
   .practice-header,.practice-footer {gap:8px;padding:6px 12px}
   .practice-footer {padding-bottom:max(8px,env(safe-area-inset-bottom))}
   .practice-notice {font-size:13px;line-height:1.5;flex:1}

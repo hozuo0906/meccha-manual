@@ -66,7 +66,7 @@ test("cloud manual sharing requires confirmation, keeps token in memory, and sto
     await page.goto(`${baseUrl}/manuals`);
     await page.getByRole("button", { name: "共有テスト" }).click();
     const audience = page.locator("#manual-save-audience");
-    for (const [width, height] of [[320, 568], [480, 320], [390, 844]]) {
+    for (const [width, height] of [[320, 568], [430, 320], [480, 320], [530, 320], [568, 320], [390, 844]]) {
       await page.setViewportSize({ width, height });
       assert.match(await audience.innerText(), /メンバーも閲覧可.*配布版は変わりません/u);
       assert.equal(await page.locator(".manual-step-paging:visible, .cloud-step-order:visible").count(), 0);
@@ -219,15 +219,21 @@ test("cloud manual sharing requires confirmation, keeps token in memory, and sto
     assert.match(await drawer.locator(".edition-note").innerText(), /リンク作成時点の内容.*反映されません/u);
     assert.equal(await drawer.locator(".saved-source").textContent(), "保存済みの原稿共有テスト");
     const referenceCopy = drawer.getByRole("button", { name: "控え番号をコピー", exact: true });
+    await page.setViewportSize({width:320,height:568});
     await page.evaluate(() => { globalThis.__collectReceipt = true; });
     await referenceCopy.click();
     assert.equal(await page.evaluate(() => globalThis.__testReceipt === "share-1"), true, "入力欄やURLを含めず番号だけを渡す");
     await drawer.getByText(/配布リンクの管理.*検索/).waitFor();
+    assert.ok(await drawer.locator(".receipt-status").evaluate(el => {
+      const bounds = el.getBoundingClientRect();
+      return bounds.bottom <= innerHeight && bounds.top > 0 && el.closest(".share-reference")?.contains(el.previousElementSibling);
+    }), "管理者の検索方法がコピー操作の近くに収まる");
     await page.evaluate(() => { globalThis.__denyCopy = true; });
     await referenceCopy.click();
     await drawer.getByText(/控え番号を選択しました/).waitFor();
     assert.equal(await page.evaluate(() => String(window.getSelection())), "share-1");
     await page.evaluate(() => { globalThis.__collectReceipt = false; globalThis.__denyCopy = false; globalThis.__copies = 0; });
+    await page.setViewportSize({width:390,height:844});
     const deadline = await drawer.locator(".share-deadline").innerText();
     assert.match(deadline, /\d{1,2}:\d{2}.*まで/u);
     let confirmation;
