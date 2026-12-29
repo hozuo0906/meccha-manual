@@ -455,6 +455,24 @@ test("shared highlights magnify only the painted output, follow the selected fra
           b.right <= original.left && original.width > 300 && original.height > 100;
       }) && frames[1].getBoundingClientRect().top >= frames[0].getBoundingClientRect().bottom;
     }, painted), "配布版の2か所を上下に並べ、同じ加工済み画像の右側に全体表示を置く");
+    // Move to the neighboring preview after native focus restoration but
+    // before the queued close event. Enter must open the new choice.
+    await previews.nth(0).press("Enter");
+    assert.ok(await pointInView(marks[0]));
+    const retained = await previews.nth(1).evaluate(next => {
+      const dialog = document.querySelector(".reader-image-dialog");
+      const done = new Promise(resolve => {
+        dialog.addEventListener("close", () => resolve(document.activeElement === next), { once: true });
+      });
+      dialog.close();
+      next.focus({ preventScroll: true });
+      return done;
+    });
+    assert.ok(retained, "the close event must not steal focus from the next preview");
+    await page.keyboard.press("Enter");
+    assert.ok(await pointInView(marks[1]), "Enter opens the newly focused second preview");
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => !document.body.classList.contains("reader-zoom-open"));
     for (const index of [1, 0, 1]) {
       const button = previews.nth(index);
       await button.press("Enter");

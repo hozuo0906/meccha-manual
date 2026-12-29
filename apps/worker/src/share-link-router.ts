@@ -964,8 +964,13 @@ const SHARE_JS = `(() => {
     dialog.addEventListener('close', () => {
       if (dialog.open || epoch !== renderEpoch) return;
       const back = zoomTrigger?.closest('.reader-spots') ? zoomSpots?.zoomButton() : zoomTrigger;
+      // Native focus restoration can precede the queued close event.
+      // A newer choice made by the reader takes precedence.
+      const focused = document.activeElement;
+      const restore = focused === document.body || focused === zoomTrigger || focused === back || dialog.contains(focused);
+      zoomTrigger = null;
       document.body.classList.remove('reader-zoom-open'); enlargedImage.removeAttribute('src'); zoomSource = null; zoomSpots = null; drag = null; zoomView = null;
-      if (!content.hidden && back?.isConnected) {
+      if (restore && !content.hidden && back?.isConnected) {
         back.focus({ preventScroll:true });
         if (back.closest('.reader-spots')) revealControl(back);
       }

@@ -278,6 +278,186 @@ test("cloud library, step navigation, edit history, delayed save and complete pr
   } finally { held.resolve(); slowImage.resolve(); await browser.close(); }
 });
 
+test("TSM 原稿の読者表示は編集中の手順を保ち、画像の注釈、遅延、再試行と権限切れを扱う", {timeout:60_000}, async () => {
+  const origin = "https://manual.test";
+  const prefix = "/api/workspaces/training";
+  const api = prefix + "/manuals";
+  const assetUrl = prefix + "/assets/demo";
+  const manual = {id:"tsm", title:"予約の照合"};
+  const draft = {id:"draft", title:manual.title, description:"練習用です。", updatedAt:"v1"};
+  const area = x => ({id:"rect"+Math.round(100*x),type:"rectangle", color:"#dc2626", strokeWidth:4, x, y:.3, width:.09, height:.1});
+  const steps = ["更新する","最後の確認","再更新しない"].map((title,index) => ({
+    id:"s"+index, position:index+1, type:"action", title,
+    instruction:index === 1 ? title + "を行います。" : title,
+    annotations:index ? [area(.3),area(.7)] : [area(.1)],
+    assetId:index === 2 ? null : "demo", assetUrl:index === 2 ? null : assetUrl
+  }));
+  const image = '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="340">' +
+    '<rect width="800" height="340" fill="white"/><rect x="320" y="200" width="140" height="30" fill="#111827"/></svg>';
+  const browser = await chromium.launch({channel:"chromium",headless:true});
+  let delay, revoke;
+  try {
+    const page = await browser.newPage({viewport:{width:1366,height:800},locale:"ja-JP",reducedMotion:"reduce"});
+    page.setDefaultTimeout(6000);
+    const errors = [], reads = [], writes = [];
+    let status = 200;
+    page.on("pageerror", error => errors.push(error.message));
+    await page.route("**/*", async route => {
+      const request = route.request(), url = new URL(request.url()), path = url.pathname;
+      if (request.method() !== "GET" || url.origin !== origin) {
+        writes.push(request.method());
+        return route.abort();
+      }
+      if (path === "/manuals") return route.fulfill({contentType:"text/html",body:renderCloudManualsPage({workspaceId:"training"})});
+      if (path === "/assets/cloud-manual.css") return route.fulfill({contentType:"text/css",body:CLOUD_MANUAL_CSS});
+      if (path === "/assets/cloud-manual.js") return route.fulfill({contentType:"application/javascript",body:CLOUD_MANUAL_JS});
+      if (path === "/assets/editor-tools.js") return route.fulfill({contentType:"application/javascript",body:EDITOR_TOOLS_JS});
+      if (path === api) return route.fulfill({json:{manuals:[manual]}});
+      if (path === api + "/tsm" && revoke) {
+        revoke.ready.resolve();
+        await revoke.release.promise;
+        return route.fulfill({json:{manual,steps:[],permissions:{canEdit:false}}});
+      }
+      if (path === api + "/tsm") return route.fulfill({json:{manual,draft,steps,permissions:{canEdit:true}}});
+      if (path === api + "/tsm/share-links") return route.fulfill({json:{share:null}});
+      if (path === assetUrl) {
+        reads.push(request.resourceType());
+        const gate = delay;
+        if (gate) {
+          gate.ready.resolve();
+          await gate.release.promise;
+          await route.fulfill({status:403,body:""}).catch(() => {});
+          gate.done.resolve();
+          return;
+        }
+        return route.fulfill({status,contentType:"image/svg+xml",body:status === 200 ? image : ""});
+      }
+      return route.fulfill({status:404});
+    });
+    await page.goto(origin + "/manuals");
+    await page.locator("#cloud-list button").first().click();
+    await page.locator(".cloud-step-image:visible").waitFor();
+    const launch = page.locator(".manual-step-center .draft-open");
+    const modal = page.getByRole("dialog",{name:"原稿の読者表示"});
+    const field = page.locator(".cloud-step textarea");
+    const photo = modal.locator(".draft-reader-media > img");
+    const button = name => modal.getByRole("button",{name,exact:true});
+    const values = () => field.evaluate(e => [e.value,e.selectionStart,e.selectionEnd,e.selectionDirection,e.scrollTop]);
+    const text = "更新は一度だけ。\n\n" + "通知がなくても再更新せず照合します。\n".repeat(35);
+    await field.fill(text);
+    await field.evaluate(e => { e.setSelectionRange(4,15,"backward"); e.scrollTop = 16; });
+    const before = await values();
+    await launch.click();
+    await photo.waitFor();
+    assert.deepEqual(reads,["image"],"reuse the already annotated current step");
+    assert.match(await modal.locator(".draft-reader-status").innerText(),/未保存/);
+    assert.equal(await modal.locator(".draft-reader-copy h2").innerText(),"更新は一度だけ。");
+    assert.equal(await modal.locator(".draft-reader-copy p").textContent(),text.split("\n").slice(2).join("\n"));
+    assert.ok(await button("前の手順").isDisabled());
+    await page.keyboard.press("Shift+Tab");
+    assert.ok(await button("次の手順").evaluate(e=>e===document.activeElement));
+    await page.keyboard.press("Tab");
+    assert.ok(await button("編集に戻る").evaluate(e=>e===document.activeElement));
+    await page.keyboard.press("Control+z");
+    await page.keyboard.press("Control+s");
+    assert.equal(await modal.locator("article").evaluate(e=>getComputedStyle(e).animationName),"none");
+    const inspect = () => photo.evaluate(async e => {
+      const decoder = new ImageDecoder({type:"image/png",data:Uint8Array.from(atob(e.src.split(",")[1]), c=>c.charCodeAt(0))});
+      const {image} = await decoder.decode({frameIndex:0});
+      try {
+        const pixel = async (x,y) => {
+          const rgba = new Uint8Array(4);
+          await image.copyTo(rgba,{format:"RGBA",rect:{x,y,width:1,height:1}});
+          return [...rgba];
+        };
+        return [await pixel(98,102),await pixel(256,102),await pixel(370,214)];
+      } finally { image.close(); decoder.close(); }
+    });
+    const checkPixels = async i => {
+      const pixels = await inspect();
+      assert.ok(pixels[i][0] > 185 && pixels[i][1] < 85, "only the active annotation is red");
+      assert.ok(pixels[1-i].every(n => n >= 254));
+      assert.ok(pixels[2][3] === 255 && pixels[2].every((v,k)=>Math.abs([17,24,39,255][k]-v)<=1), "redaction persists");
+    };
+    await checkPixels(0);
+    delay = {ready:Promise.withResolvers(),release:Promise.withResolvers(),done:Promise.withResolvers()};
+    await page.keyboard.press("ArrowRight");
+    await delay.ready.promise;
+    await button("次の手順").click();
+    delay.release.resolve();
+    await delay.done.promise;
+    delay = null;
+    assert.equal(await modal.locator(".draft-reader-media").count(),0);
+    assert.equal(await button("次の手順").isDisabled(),true);
+    assert.equal(await modal.locator(".draft-reader-copy h2").innerText(),"再更新しない");
+    assert.equal(await modal.locator(".draft-reader-copy p").count(),0);
+    status = 503;
+    await page.setViewportSize({width:320,height:568});
+    await button("前の手順").click();
+    await button("画像を再読み込み").waitFor();
+    assert.equal(await photo.count(),0,"do not fall back to the first step's picture after an error");
+    status = 200;
+    await button("画像を再読み込み").click();
+    await photo.waitFor();
+    await checkPixels(1);
+    assert.equal(await modal.locator(".draft-reader-copy p").innerText(),"最後の確認を行います。");
+    await page.setViewportSize({width:280,height:568});
+    const fits = await modal.evaluate(dialog => {
+      dialog.style.letterSpacing = ".12em";
+      dialog.style.wordSpacing = ".16em";
+      const valid = [dialog,...dialog.querySelectorAll("header,footer,.draft-reader-page,button:enabled")].every(element =>
+        !element.getClientRects().length || element.scrollWidth <= element.clientWidth + 1);
+      dialog.style.letterSpacing = "";
+      dialog.style.wordSpacing = "";
+      return valid;
+    });
+    assert.ok(fits,"注意文と戻るボタンは、文字間隔を広げた画面の内側に収まる");
+    await page.setViewportSize({width:320,height:568});
+    await button("次の箇所 2/2").click();
+    await button("注目箇所1へ").waitFor();
+    await modal.getByRole("img",{name:"注目箇所 2 / 2の拡大図"}).waitFor();
+    await button("画像を拡大して確認").click();
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("Escape");
+    await modal.locator("dialog").waitFor({state:"hidden"});
+    assert.equal(await modal.locator("footer span").textContent(),"2 / 3");
+    await button("手順1の編集に戻る").click();
+    assert.ok(await launch.evaluate(e => e === document.activeElement));
+    await page.setViewportSize({width:1366,height:800});
+    assert.deepEqual((await values()).slice(0,4),before.slice(0,4));
+    await launch.click();
+    await page.keyboard.press("Escape");
+    assert.deepEqual(await values(),before);
+    assert.equal(await page.locator(".manual-step-nav [aria-current=step]").getAttribute("data-step-key"),"s0");
+    assert.equal(await page.locator("[data-history=undo]").isDisabled(),false);
+    await launch.click();
+    status = 403;
+    await button("次の手順").click();
+    await page.getByRole("button",{name:"画面を更新する"}).waitFor();
+    assert.equal(await page.locator(".draft-reader,.manual-editor,.cloud-step-image").count(),0);
+    assert.match(await page.locator("#cloud-message").textContent(),/未保存の変更は残っていません/);
+    status = 200;
+    await page.reload();
+    await page.locator("#cloud-list button").first().click();
+    await page.locator(".cloud-step-image:visible").waitFor();
+    revoke = {ready:Promise.withResolvers(),release:Promise.withResolvers()};
+    await page.getByRole("button",{name:"最新の内容を読み込む",exact:true}).click();
+    await revoke.ready.promise;
+    await field.fill("読込中の追加入力");
+    assert.equal(await launch.isDisabled(),true);
+    revoke.release.resolve();
+    await page.getByRole("button",{name:"画面を更新する"}).waitFor();
+    assert.match(await page.locator("#cloud-message").textContent(),/編集権限が変わった/);
+    assert.equal(await page.locator(".draft-open,.manual-editor,.cloud-step-image").count(),0);
+    assert.deepEqual(writes,[]);
+    assert.deepEqual(errors,[]);
+  } finally {
+    delay?.release.resolve();
+    revoke?.release.resolve();
+    await browser.close();
+  }
+});
+
 test("TSM 原稿の説明を修正すると、自動見出しだけが手順一覧・保存・印刷に追従する", {timeout: 60_000}, async () => {
   const origin = "https://manual.test", api = "/api/workspaces/training/manuals";
   const manual = {id:"tsm", title:"TSMで明日の仮予約を確定する"};
@@ -452,6 +632,7 @@ test("TSM 原稿の説明を修正すると、自動見出しだけが手順一�
         await button("変更を保存").click();
         await hold.reached.promise;
         const saving = button("変更を保存");
+        assert.ok(await page.locator(".manual-step-center .draft-open").isDisabled(),stage + " 中は読者表示を開かない");
         assert.ok(await saving.evaluate(el => el === document.activeElement && el.getAttribute("aria-disabled") === "true"),
           "書き込み中と確認中はフォーカスを残して再送を防ぐ");
         await page.keyboard.press("Enter");
