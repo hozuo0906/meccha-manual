@@ -224,14 +224,19 @@ function openWorkspaceShares(workspace, opener) {
   app.append(dialog);
 
   let page = null, serial = 0, selectedLink = null, pending = false;
-  let copying = false;
+  let copying = false, copySequence = 0;
   function clearCopyResults() {
     for (const note of results.querySelectorAll(".inventory-copy-result")) {
       note.textContent = "";
       note.removeAttribute("data-error");
     }
   }
-  dialog.addEventListener("copy", clearCopyResults);
+  dialog.addEventListener("copy", () => {
+    // A native copy may finish before writeText for a different row settles.
+    // Ignore both stale success text and the fallback text selection.
+    copySequence++;
+    clearCopyResults();
+  });
   let receipt = checks.get(workspace.id) || null, suspended = false;
   function checked() {
     if (receipt && checks.get(workspace.id) === receipt) checks.delete(workspace.id);
@@ -323,17 +328,18 @@ function openWorkspaceShares(workspace, opener) {
     const copy = action("控え番号をコピー", "copy", async () => {
       if (!current() || copying) return;
       copying = true;
+      const attempt = ++copySequence;
       clearCopyResults();
       for (const button of results.querySelectorAll("button.copy")) button.setAttribute("aria-disabled", "true");
       try {
         await navigator.clipboard.writeText(identifier);
-        if (!current()) return;
+        if (attempt !== copySequence || !current()) return;
         updateDeadlines();
         const expires = Date.parse(entry.expiresAt);
         feedback.textContent = "控え番号だけをコピーしました。" + (expires > Date.now()
           ? "" : Number.isFinite(expires) ? "閲覧期限は切れています。照合用にお使いください。" : "閲覧期限を確認してください。");
       } catch {
-        if (!current()) return;
+        if (attempt !== copySequence || !current()) return;
         window.getSelection()?.selectAllChildren(row.querySelector(".inventory-id span"));
         feedback.dataset.error = "";
         feedback.textContent = "コピーできませんでした。控え番号を選び、手動でコピーしてください。";

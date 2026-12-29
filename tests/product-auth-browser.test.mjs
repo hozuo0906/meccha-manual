@@ -140,6 +140,11 @@ test("配布リンクの管理は選択先だけを明示検索し、停止後�
     await page.addInitScript(() => {
       globalThis.__receipts = [];
       Object.defineProperty(navigator, "clipboard", { configurable:true, value:{ writeText:async text => {
+        if (globalThis.__pendingCopy) {
+          const success = await new Promise(resolve => { globalThis.__settleCopy = resolve; });
+          if (!success) throw new DOMException("blocked", "NotAllowedError");
+          return;
+        }
         if (globalThis.__blocked) throw new DOMException("blocked", "NotAllowedError");
         globalThis.__receipts.push(text);
       } } });
@@ -301,6 +306,24 @@ test("配布リンクの管理は選択先だけを明示検索し、停止後�
     assert.deepEqual(await page.evaluate(() => globalThis.__receipts), [old.shareLinkId, old.shareLinkId, replacement.shareLinkId]);
     await item.first().locator(".inventory-id span").dispatchEvent("copy", { bubbles:true });
     assert.equal(await item.nth(1).locator(".inventory-copy-result").textContent(), "");
+    for (const success of [true, false]) {
+      await page.evaluate(() => { globalThis.__pendingCopy = true; globalThis.__settleCopy = null; });
+      await copy.first().tap();
+      await page.waitForFunction(() => !!globalThis.__settleCopy);
+      await item.nth(1).locator(".inventory-id span").evaluate(el => {
+        window.getSelection().selectAllChildren(el);
+        el.dispatchEvent(new Event("copy", { bubbles:true }));
+      });
+      await page.evaluate(result => globalThis.__settleCopy(result), success);
+      await page.waitForFunction(() => !document.querySelector(".inventory-item .copy[aria-disabled=true]"));
+      assert.deepEqual(await item.locator(".inventory-copy-result").allTextContents(), ["", ""],
+        "手動コピー前の応答で古い番号の結果を表示しない");
+      assert.equal(await page.evaluate(() => window.getSelection().toString()), replacement.shareLinkId,
+        "遅れて失敗した番号へ選択範囲を戻さない");
+    }
+    await page.evaluate(() => { globalThis.__pendingCopy = false; });
+    await copy.nth(1).tap();
+    await item.nth(1).locator(".inventory-copy-result").filter({hasText:"コピーしました"}).waitFor();
     assert.equal(stops.length, 0);
     await query.fill(old.shareLinkId);
     await query.press("Enter");
