@@ -424,46 +424,64 @@ async function createNoisePng(page, width = 384, height = 384) {
   }, { width, height });
 }
 
-async function decodeSelectedPixels(page, base64) {
-  return page.evaluate(async (encoded) => {
-    const bytes = Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0));
-    const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
-    try {
-      const canvas = document.createElement("canvas");
-      canvas.width = bitmap.width;
-      canvas.height = bitmap.height;
-      const context = canvas.getContext("2d", { willReadFrequently: true });
-      context.drawImage(bitmap, 0, 0);
-      return {
-        size: [bitmap.width, bitmap.height],
-        pixels: [[95, 96], [96, 96], [192, 96], [96, 192]].map(([x, y]) => Array.from(context.getImageData(x, y, 1, 1).data))
-      };
-    } finally {
-      bitmap.close();
+// Inspect the transferred PNG itself. A second canvas readback can change
+// otherwise identical channel values and make unchanged annotations look different.
+async function assertTransferredPng(page, source, output, width, height, mask, regions) {
+  const result = await page.evaluate(async ({ source, output, width, height, mask, regions }) => {
+    async function decode(encoded) {
+      const data = Uint8Array.from(atob(encoded), char => char.charCodeAt(0));
+      const decoder = new ImageDecoder({ type: "image/png", data });
+      try {
+        const { image } = await decoder.decode({ frameIndex: 0 });
+        try {
+          if (image.displayWidth !== width || image.displayHeight !== height) throw new Error("unexpected image dimensions");
+          const rgba = new Uint8Array(width * height * 4);
+          await image.copyTo(rgba, { format: "RGBA" });
+          return rgba;
+        } finally { image.close(); }
+      } finally { decoder.close(); }
     }
-  }, base64);
-}
-
-async function decodePixelRegion(page, base64, x, y, width, height) {
-  return page.evaluate(async ({ encoded, x, y, width, height }) => {
-    const bytes = Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0));
-    const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
-    try {
-      const canvas = document.createElement("canvas");
-      canvas.width = bitmap.width;
-      canvas.height = bitmap.height;
-      const context = canvas.getContext("2d", { willReadFrequently: true });
-      context.drawImage(bitmap, 0, 0);
-      return Array.from(context.getImageData(x, y, width, height).data).reduce((pixels, value, index) => {
-        const pixel = Math.floor(index / 4);
-        if (index % 4 === 0) pixels.push([value, 0, 0, 0]);
-        else pixels[pixel][index % 4] = value;
-        return pixels;
-      }, []);
-    } finally {
-      bitmap.close();
+    const before = await decode(source);
+    const after = await decode(output);
+    const { left, top, right, bottom } = mask;
+    let covered = 0, unchanged = 0;
+    const matches = (x, y) => {
+      const i = (y * width + x) * 4;
+      return before[i] === after[i] && before[i + 1] === after[i + 1] &&
+        before[i + 2] === after[i + 2] && before[i + 3] === after[i + 3];
+    };
+    for (let y = top; y < bottom; y++) {
+      for (let x = left; x < right; x++) {
+        const i = (y * width + x) * 4;
+        if (after[i] === 17 && after[i + 1] === 24 && after[i + 2] === 39 && after[i + 3] === 255) covered++;
+      }
+      if (matches(left - 1, y)) unchanged++;
+      if (matches(right, y)) unchanged++;
     }
-  }, { encoded: base64, x, y, width, height });
+    for (let x = left; x < right; x++) {
+      if (matches(x, top - 1)) unchanged++;
+      if (matches(x, bottom)) unchanged++;
+    }
+    const drawn = regions.map(({ x, y, w, h }) => {
+      let changed = 0;
+      for (let row = y; row < y + h; row++) {
+        for (let col = x; col < x + w; col++) {
+          const i = (row * width + col) * 4;
+          if (Math.abs(after[i] - before[i]) > 16 || Math.abs(after[i + 1] - before[i + 1]) > 16 ||
+              Math.abs(after[i + 2] - before[i + 2]) > 16) changed++;
+        }
+      }
+      return changed;
+    });
+    return { covered, unchanged, drawn };
+  }, { source, output, width, height, mask, regions });
+  const w = mask.right - mask.left;
+  const h = mask.bottom - mask.top;
+  assert.equal(result.covered, w * h, "every masked pixel has the exact opaque mask color");
+  assert.equal(result.unchanged, 2 * (w + h), "the four strips immediately outside the mask match the original PNG");
+  regions.forEach(({ label }, index) => {
+    assert.ok(result.drawn[index] > 16, "masked export burns " + label + " annotations into the image");
+  });
 }
 
 test("MV3 cloud claim survives worker restart and TTL recovery while preserving masks/CAS/chunk boundaries", { timeout: 90_000 }, async () => {
@@ -570,19 +588,11 @@ test("MV3 cloud claim survives worker restart and TTL recovery while preserving 
     await secondTab.close();
     const encoded = Buffer.concat(chunks.map((chunk) => Buffer.from(chunk, "base64"))).toString("base64");
     assert.equal(Buffer.from(encoded, "base64").byteLength, started.byteLength);
-    const pixels = await decodeSelectedPixels(page, encoded);
-    assert.deepEqual(pixels.size, [width, height]);
-    assert.deepEqual(pixels.pixels[0], [240, 1, 2, 255]);
-    assert.deepEqual(pixels.pixels[1], [17, 24, 39, 255], "mask begins at floor(x * width), floor(y * height)");
-    assert.deepEqual(pixels.pixels[2], [5, 6, 240, 255], "mask ends before ceil((x + width) * imageWidth)");
-    assert.deepEqual(pixels.pixels[3], [7, 8, 240, 255], "mask end boundary is exclusive");
     const sourceEncoded = dataUrl.slice(dataUrl.indexOf(",") + 1);
-    const sourceRectanglePixels = await decodePixelRegion(page, sourceEncoded, 12, 12, 80, 80);
-    const rectanglePixels = await decodePixelRegion(page, encoded, 12, 12, 80, 80);
-    assert.notDeepEqual(rectanglePixels, sourceRectanglePixels, "masked export burns rectangle annotations into the image");
-    const sourceTextPixels = await decodePixelRegion(page, sourceEncoded, 192, 192, 80, 70);
-    const textPixels = await decodePixelRegion(page, encoded, 192, 192, 80, 70);
-    assert.notDeepEqual(textPixels, sourceTextPixels, "masked export burns text annotations into the image");
+    await assertTransferredPng(page, sourceEncoded, encoded, width, height, { left:96, top:96, right:192, bottom:192 }, [
+      { label:"rectangle", x:12, y:12, w:80, h:80 },
+      { label:"text", x:192, y:192, w:80, h:70 }
+    ]);
 
     const secondStarted = await sendExternal(page, extensionId, { schema: "meccha-manual/cloud-claim-v2", type: "handoff.asset.start", handoffId, action: "save", assetSlot: 1 });
     assert.equal(secondStarted.ok, true);
@@ -593,12 +603,11 @@ test("MV3 cloud claim survives worker restart and TTL recovery while preserving 
       secondChunks.push(result.chunk);
     }
     const secondEncoded = Buffer.concat(secondChunks.map((chunk) => Buffer.from(chunk, "base64"))).toString("base64");
-    const sourceEllipsePixels = await decodePixelRegion(page, sourceEncoded, 180, 0, 130, 130);
-    const ellipsePixels = await decodePixelRegion(page, secondEncoded, 180, 0, 130, 130);
-    assert.notDeepEqual(ellipsePixels, sourceEllipsePixels, "masked export burns ellipse annotations into the image");
-    const sourceArrowPixels = await decodePixelRegion(page, sourceEncoded, 24, 210, 160, 130);
-    const arrowPixels = await decodePixelRegion(page, secondEncoded, 24, 210, 160, 130);
-    assert.notDeepEqual(arrowPixels, sourceArrowPixels, "masked export burns arrow annotations into the image");
+    // 0.7 * 384 = 268.8 and 0.9 * 384 = 345.6. Both fractional edges round outwards.
+    await assertTransferredPng(page, sourceEncoded, secondEncoded, width, height, { left:268, top:268, right:346, bottom:346 }, [
+      { label:"ellipse", x:180, y:0, w:130, h:130 },
+      { label:"arrow", x:24, y:210, w:160, h:130 }
+    ]);
     const artifactPath = resolve(".artifacts/editor-image-workspace/annotated-export-draft.json");
     await mkdir(resolve(".artifacts/editor-image-workspace"), { recursive: true });
     await writeFile(artifactPath, JSON.stringify({
