@@ -31,7 +31,7 @@ export const SHARE_PRACTICE_JS = `
     const progress = element('progress', 'practice-progress');
     progress.max = total; progress.value = 0; progress.setAttribute('aria-label', '押した操作箇所');
     const info = element('div', 'practice-info'); info.append(title, count);
-    const zoom = button('画像を拡大', 'practice-zoom'); zoom.setAttribute('aria-haspopup', 'dialog');
+    const zoom = button('拡大して見る', 'practice-zoom'); zoom.setAttribute('aria-haspopup', 'dialog');
     header.append(info, zoom, close, progress);
 
     const body = element('div', 'practice-body');
@@ -43,7 +43,7 @@ export const SHARE_PRACTICE_JS = `
     const views = element('div', 'practice-views');
     const viewSwitch = button('', 'practice-view-switch');
     const crop = document.createElement('canvas'); crop.setAttribute('aria-hidden', 'true');
-    detail.append(crop, '練習でここを押す');
+    detail.append(crop, element('span', 'practice-action', 'ここを押して進む'));
     copy.append(caption, note, prompt, detail);
     const picture = element('div', 'practice-picture');
     const sheet = document.createElement('canvas'); sheet.setAttribute('role', 'img');
@@ -152,7 +152,7 @@ export const SHARE_PRACTICE_JS = `
         const context = crop.getContext('2d');
         if (!context) return false;
         context.drawImage(image, view?.x ?? bounds.x, y, w, h, 0, 0, crop.width, crop.height);
-        const action = view ? view.name + 'の拡大図で進む' : '練習でここを押す';
+        const action = view ? view.name + 'の拡大図で進む' : 'ここを押して進む';
         detail.lastChild.textContent = action;
         detail.setAttribute('aria-label', action + '、' + label);
         if (view) {
@@ -252,12 +252,13 @@ export const SHARE_PRACTICE_JS = `
       sheet.width = Math.max(1, Math.round(width * scale));
       sheet.height = Math.max(1, Math.round(height * scale));
       sheet.setAttribute('aria-label', '手順 ' + number + ' の画像');
+      picture.style.setProperty('--practice-ratio', String(sheet.width / sheet.height));
       const ctx = sheet.getContext('2d');
       if (!ctx) return;
       ctx.drawImage(image, 0, 0, sheet.width, sheet.height);
       picture.hidden = false; picture.dataset.painted = 'true';
       zoom.hidden = false;
-      zoom.setAttribute('aria-label', '手順 ' + number + ' の画像を拡大');
+      zoom.setAttribute('aria-label', '手順 ' + number + ' の画像を拡大して見る');
       if (!marks.length) return;
       const pending = marks.findIndex(mark => !pressed.has(mark));
       targetIndex = Math.max(0, pending);
@@ -268,14 +269,13 @@ export const SHARE_PRACTICE_JS = `
       }
       const target = marks[targetIndex];
       if (marks.length > 1 && pending >= 0) {
-        const accessible = element('span', 'reader-only', '操作の練習　');
-        title.replaceChildren(accessible, '次は' + (targetIndex + 1) + '枠目');
+        title.textContent = '練習・' + (targetIndex + 1) + '枠目';
       }
       const suffix = marks.length > 1 ? '（' + (targetIndex + 1) + ' / ' + marks.length + '）' : '';
       const bounds = readerDetailBounds(width, height, target, { practice: true });
       const wide = !!bounds?.views;
       const describedBy = caption.id + (wide ? ' ' + prompt.id : '');
-      prompt.textContent = wide ? '練習で枠の位置を押す' : '二重枠を押す';
+      prompt.textContent = wide ? '枠の位置を押す' : '二重枠を押す';
       if (!wide) prompt.append(element('span', 'practice-next-hint', 'と進みます'));
       if (suffix) prompt.append(element('span', 'practice-order', suffix));
       if (wide) {
@@ -296,7 +296,7 @@ export const SHARE_PRACTICE_JS = `
       }
       // Lay out the detail above the canvas before positioning or focusing the next hit area.
       const from = index;
-      marker = placePracticeTarget(sheet, target, label, () => {
+      marker = placePracticeTarget(sheet, target, label + 'を押して進む', () => {
         if (!active()) return;
         const focused = document.activeElement === marker.hit || document.activeElement === detail;
         pressed.add(target); showCount();
@@ -313,6 +313,15 @@ export const SHARE_PRACTICE_JS = `
       });
       if (currentDetail) marker.showView(bounds.views[currentDetail.at]);
       marker.hit.setAttribute('aria-describedby', describedBy);
+      // The number belongs to the painted rectangle, not the larger touch
+      // target. Keep its decoration out of the accessible name and hit test.
+      const ring = marker.hit.querySelector('span');
+      ring.dataset.number = String(targetIndex + 1);
+      ring.toggleAttribute('data-end', target.x + target.width / 2 > .5);
+      ring.toggleAttribute('data-above', target.y + target.height / 2 > .5);
+      // Keep a second mark out of the gap between vertically stacked checks.
+      if (marks.length > 1 && target.x + target.width <= .7) ring.dataset.aside = 'right';
+      else if (marks.length > 1 && target.x >= .3) ring.dataset.aside = 'left';
     }
     function detach() {
       resize.disconnect(); cancelAnimationFrame(revealFrame);
@@ -490,6 +499,17 @@ export const SHARE_PRACTICE_CSS = `
   box-shadow:0 0 0 2px white,0 0 0 5px #006d68,0 0 0 6px white,0 2px 11px 7px #003b3950
 }
 .practice-picture .reader-target:focus-visible {outline:3px dashed #1559b8;outline-offset:6px}
+.practice-picture .reader-target span::after {
+  content:attr(data-number);position:absolute;left:-4px;top:calc(100% + 8px);display:grid;place-items:center;
+  width:max-content;min-width:22px;height:22px;padding:0 4px;border-radius:12px;box-sizing:border-box;
+  font:700 13px/1 system-ui,sans-serif;font-variant-numeric:tabular-nums;color:white;background:#075e5b;
+  border:2px solid white;box-shadow:0 0 0 1px #092e35;pointer-events:none
+}
+.practice-picture .reader-target span[data-end]::after {left:auto;right:-4px}
+.practice-picture .reader-target span[data-above]::after {top:auto;bottom:calc(100% + 8px)}
+.practice-picture .reader-target span[data-aside]::after {top:50%;bottom:auto;transform:translateY(-50%)}
+.practice-picture .reader-target span[data-aside=right]::after {left:calc(100% + 9px);right:auto}
+.practice-picture .reader-target span[data-aside=left]::after {left:auto;right:calc(100% + 9px)}
 .practice-picture .reader-slice {
   display:none;
   position:absolute;top:-7px;height:6px;box-sizing:border-box;pointer-events:none;
@@ -502,13 +522,19 @@ export const SHARE_PRACTICE_CSS = `
 @media(prefers-reduced-motion:no-preference) and (forced-colors:none) {
   .practice-picture .reader-slice {transition:left 160ms ease-out,right 160ms ease-out}
 }
-@media(prefers-reduced-motion:no-preference) {
+@media(prefers-reduced-motion:no-preference) and (forced-colors:none) {
   .practice-picture .reader-target span::before {content:"";position:absolute;inset:-5px;border-radius:inherit;animation:practice-ring 160ms ease-out both}
   @keyframes practice-ring {from{box-shadow:0 0 0 7px #0867627a}to{box-shadow:0 0 0 0 transparent}}
   .practice-progress::-webkit-progress-value {transition:width .15s}
 }
 @media(forced-colors:active) {
-  .practice-picture .reader-target span {outline:4px double Highlight;outline-offset:2px}
+  /* Only the mark over image pixels needs a fixed pair of contrasting
+     edges. Keep the separate keyboard focus indicator in the system color. */
+  .practice-picture .reader-target span {
+    forced-color-adjust:none;outline:5px double #fff;outline-offset:1px;box-shadow:0 0 0 7px #000
+  }
+  .practice-picture .reader-target span::after {background:#000;color:#fff;border-color:#fff;box-shadow:0 0 0 1px #000}
+  .practice-picture .reader-target:focus-visible {outline:3px dashed Highlight;outline-offset:8px}
   .shared-practice .practice-detail,.shared-practice .practice-view-switch,.practice-position,.practice-count {border:1px solid ButtonText}
   .practice-progress {appearance:auto}
   .practice-picture .reader-slice {background:Highlight;border-color:Canvas;forced-color-adjust:none}
@@ -524,6 +550,16 @@ export const SHARE_PRACTICE_CSS = `
   border:1px solid #789099;color:var(--teal);font-size:13px
 }
 .practice-detail canvas {display:block;width:auto;height:auto;max-width:100%;max-height:112px;object-fit:contain;border-radius:4px}
+.practice-action {display:flex;align-items:center;justify-content:center;gap:8px;line-height:1.55;font-weight:700}
+.practice-action::after {
+  content:"";width:6px;height:6px;flex:none;border-top:2px solid currentColor;border-right:2px solid currentColor;
+  transform:rotate(45deg)
+}
+@media (prefers-reduced-motion:no-preference) and (forced-colors:none) {
+  .practice-detail,.practice-zoom {transition:background-color 150ms ease-out,border-color 150ms ease-out}
+  .practice-action::after {transition:transform 150ms cubic-bezier(.33,0,.1,1)}
+  .practice-detail:is(:hover,:focus-visible) .practice-action::after {transform:translateX(2px) rotate(45deg)}
+}
 .practice-footer {border-top:1px solid var(--line)}
 .practice-footer button {min-width:44px;min-height:46px}
 .practice-notice {font-size:14px;color:var(--muted);flex:1}
@@ -658,6 +694,15 @@ export const SHARE_PRACTICE_CSS = `
   .practice-body .practice-detail {padding:4px;gap:1px}
   .practice-body .practice-detail canvas {max-height:90px}
   .practice-picture {flex-basis:72px;min-height:72px}
+}
+@media (max-width:640px) and (min-height:501px) {
+  .practice-picture {max-height:calc((100vw - 28px) / var(--practice-ratio,1) + 36px)}
+  .practice-body {justify-content:safe center}
+}
+@media (max-width:640px) and (min-height:681px) {
+  .practice-copy .practice-detail canvas {width:100%;max-height:clamp(120px,20dvh,182px)}
+  .practice-copy .practice-detail {gap:6px;padding:10px}
+  .practice-copy .practice-action {font-size:15px}
 }
 @media print {
   .shared-practice[open],.shared-practice::backdrop {display:none!important}

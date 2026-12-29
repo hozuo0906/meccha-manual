@@ -161,6 +161,48 @@ test("share viewer presents readable multi-image steps on desktop and mobile", {
     assert.equal(state.assetAttempts, 2);
   } finally { await context?.close(); server.closeAllConnections?.(); await new Promise((resolve) => server.close(resolve)); }
 });
+
+test("shared highlights keep three digit positions and navigation apart under text spacing", { timeout: 30_000 }, async () => {
+  const marks = Array.from({ length:100 }, (_, i) => ({
+    id:"box-" + i, type:"rectangle", x:.1 + (i % 10) * .08, y:.1 + Math.floor(i / 10) * .08,
+    width:.04, height:.045, color:"#a14eba", strokeWidth:3
+  }));
+  const { baseUrl, server, state } = await startViewerServer({ multiImage:true, marks });
+  let context;
+  try {
+    const launched = await launchPage({ scrollbars:true }); context = launched.context; const page = launched.page;
+    await page.setViewportSize({width:320, height:568});
+    await openReader(page, baseUrl);
+    const group = page.locator("#reader-step-1 .reader-spots");
+    const change = group.locator(".reader-switch-spot");
+    await change.evaluate(el => {
+      for (let i = 0; i < 98; i++) el.click();
+      for (const item of el.closest(".reader-spots").querySelectorAll("*")) {
+        item.style.letterSpacing = ".12em";
+        item.style.wordSpacing = ".16em";
+        item.style.lineHeight = "1.5";
+      }
+    });
+    for (const number of [99, 100, 1]) {
+      assert.ok((await group.locator(".reader-spot-label").innerText()).endsWith(number + " / 100"));
+      for (const width of [280, 320, 360]) {
+        await page.setViewportSize({width, height:568});
+        assert.ok(await group.evaluate(el => {
+          const rect = node => node.getBoundingClientRect();
+          const next = rect(el.querySelector(".reader-switch-spot"));
+          const crop = rect(el.querySelector(".reader-crop"));
+          const range = document.createRange();
+          range.selectNodeContents(el.querySelector(".reader-spot-label"));
+          return next.height >= 44 && next.width >= 44 && next.right <= innerWidth &&
+            crop.width >= 145 && crop.top >= next.bottom && el.scrollWidth <= el.clientWidth + 1 &&
+            [...range.getClientRects()].every(r => r.right <= next.left || r.top >= next.bottom || r.bottom <= next.top);
+        }), "注目箇所と移動先の間隔を保つ " + width + "px " + number);
+      }
+      await change.press("Enter");
+    }
+    assert.equal(state.assetAttempts, 2);
+  } finally { await context?.close(); server.closeAllConnections?.(); await new Promise(resolve => server.close(resolve)); }
+});
 test("a short viewport starts at step one and prints only the ready edition with its heading", { timeout: 30_000 }, async () => {
   const { baseUrl, server, state } = await startViewerServer({ multiImage: true });
   let context;
@@ -302,6 +344,9 @@ test("shared highlights magnify only the painted output, follow the selected fra
     assert.ok(await crop.evaluate((node, url) => getComputedStyle(node).backgroundImage.includes(url), painted));
     assert.ok(await crop.evaluate(node => node.clientWidth >= 160 && node.clientHeight >= 70));
     assert.match(await spot.innerText(), /1\s*\/\s*2/u);
+    assert.match(await spot.innerText(), /注目箇所/);
+    assert.equal(await spot.getAttribute("aria-haspopup"), "dialog");
+    assert.equal(await page.locator("#reader-step-1 .reader-image-zoom").innerText(), "画像全体を拡大");
     const pointInView = point => page.locator(".reader-image-stage").evaluate((stage, p) => {
       const bounds = stage.getBoundingClientRect(), image = stage.querySelector("img").getBoundingClientRect();
       const x = image.left + (p.x + p.width / 2) * image.width - bounds.left;
@@ -353,6 +398,38 @@ test("shared highlights magnify only the painted output, follow the selected fra
         return el === document.activeElement && el.getBoundingClientRect().top >= top && bottom <= innerHeight;
       }), "切替後はボタンにフォーカスを残し、固定メニューの下に拡大図まで収める");
     }
+    for (const width of [280, 320]) {
+      await page.setViewportSize({width, height:568});
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const spaced = await page.evaluate(() => {
+        const previous = scrollY;
+        scrollTo({ top:document.documentElement.scrollHeight, behavior:"instant" });
+        const menu = document.querySelector(".reader-toc summary");
+        const label = document.querySelector(".reader-spot-label");
+        const dock = document.querySelector(".reader-dock");
+        menu.style.lineHeight = "1.5";
+        label.style.letterSpacing = ".12em";
+        label.style.wordSpacing = ".16em";
+        const text = document.createRange();
+        text.selectNodeContents(label);
+        const last = Math.max(...Array.from(text.getClientRects(), rect => rect.bottom));
+        const digits = document.createRange();
+        const leaf = label.lastChild;
+        const start = leaf.textContent.indexOf("1 / 2");
+        digits.setStart(leaf, start);
+        digits.setEnd(leaf, leaf.length);
+        const result = {
+          menu: menu.offsetHeight, gap: dock.getBoundingClientRect().top - menu.getBoundingClientRect().bottom,
+          singleRow: digits.getBoundingClientRect().height <= parseFloat(getComputedStyle(label).lineHeight) + 1,
+          contained: last <= label.getBoundingClientRect().bottom + 1
+        };
+        menu.style.lineHeight = label.style.letterSpacing = label.style.wordSpacing = "";
+        scrollTo({ top:previous, behavior:"instant" });
+        return result;
+      });
+      assert.ok(spaced.menu >= 44 && Math.abs(spaced.gap) <= 1, "文字間隔を広げても固定操作の間に本文を出さない " + JSON.stringify(spaced));
+      assert.ok(spaced.singleRow && spaced.contained, "番号の途中で改行しない " + JSON.stringify(spaced));
+    }
     await page.setViewportSize({ width: 844, height: 390 });
     // Width changes re-anchor the current step. Take both positions on the
     // same frame so the reader cannot scroll between the two measurements.
@@ -364,6 +441,77 @@ test("shared highlights magnify only the painted output, follow the selected fra
     assert.ok(landscape.gap >= 0 && landscape.offset <= 4, "keep the instruction alongside the image in landscape " + JSON.stringify(landscape));
     await page.setViewportSize({ width: 390, height: 844 });
     assert.match(await spot.innerText(), /1\s*\/\s*2/u);
+    await page.setViewportSize({ width: 1366, height: 830 });
+    const pair = page.locator("#reader-step-1 .reader-pair");
+    await pair.waitFor();
+    const previews = pair.getByRole("button");
+    assert.equal(await previews.count(), 2);
+    assert.ok(await pair.evaluate((el, url) => {
+      const original = el.closest(".share-step-image-card").querySelector(".reader-image-frame img").getBoundingClientRect();
+      const frames = [...el.querySelectorAll(".reader-crop")];
+      return frames.length === 2 && frames.every(crop => {
+        const b = crop.getBoundingClientRect();
+        return getComputedStyle(crop).backgroundImage.includes(url) && b.width >= 130 && b.height >= 100 &&
+          b.right <= original.left && original.width > 300 && original.height > 100;
+      }) && frames[1].getBoundingClientRect().top >= frames[0].getBoundingClientRect().bottom;
+    }, painted), "配布版の2か所を上下に並べ、同じ加工済み画像の右側に全体表示を置く");
+    for (const index of [1, 0, 1]) {
+      const button = previews.nth(index);
+      await button.press("Enter");
+      assert.equal(await pointInView(marks[index]), true);
+      assert.equal(await page.locator(".reader-zoom-more").innerText(), index ? "最初の箇所へ" : "次の箇所へ");
+      await page.keyboard.press("Escape");
+      await page.waitForFunction(() => document.activeElement?.closest(".reader-pair") !== null);
+      assert.ok(await button.evaluate(el => document.activeElement === el));
+    }
+    await page.setViewportSize({width:390, height:844});
+    await pair.waitFor({ state:"detached" });
+    assert.match(await spot.innerText(), /2\s*\/\s*2/u);
+    assert.equal(await change.getAttribute("aria-haspopup"), null);
+    assert.equal(await change.innerText(), "最初の箇所 1/2");
+    const focused = async locator => locator.evaluate(el => {
+      const b = el.getBoundingClientRect();
+      return el === document.activeElement && b.top >= 0 && b.bottom <= innerHeight &&
+        [b.top + 4, b.bottom - 4].every(y => el.contains(document.elementFromPoint(b.left + b.width / 2, y)));
+    });
+    const settled = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await settled();
+    assert.ok(await focused(spot), "2番目から狭くしても切替ではなく同じ箇所を再度開ける");
+    await page.setViewportSize({width:1366, height:830});
+    await pair.waitFor();
+    await settled();
+    assert.ok(await focused(change), "狭い表示で選んだ2番目の拡大図に戻る");
+    await page.keyboard.press("Enter");
+    assert.equal(await pointInView(marks[1]), true);
+    await page.setViewportSize({width:390,height:844});
+    await pair.waitFor({state:"detached"});
+    await page.keyboard.press("Escape");
+    await settled();
+    assert.ok(await focused(spot), "拡大中に向きを変えて閉じても同じ箇所に戻る");
+    await page.keyboard.press("Enter");
+    assert.equal(await pointInView(marks[1]), true);
+    await page.setViewportSize({width:1366,height:830});
+    await pair.waitFor();
+    await page.keyboard.press("Escape");
+    await settled();
+    assert.ok(await focused(change), "表示形式をまたいでも練習開始や画像全体へフォーカスを移さない");
+    // A keyboard user may move focus to a different preview without opening it.
+    for (const [key, index] of [["Shift+Tab", 0], ["Tab", 1]]) {
+      await page.keyboard.press(key);
+      assert.ok(await previews.nth(index).evaluate(el => el === document.activeElement));
+      await page.setViewportSize({width:390, height:844});
+      await pair.waitFor({state:"detached"});
+      await settled();
+      assert.ok(await focused(spot));
+      await page.keyboard.press("Enter");
+      assert.ok(await pointInView(marks[index]), "画面が狭まる直前に選んだほうの箇所を開く");
+      await page.keyboard.press("Escape");
+      await settled();
+      await page.setViewportSize({width:1366, height:830});
+      await pair.waitFor();
+      await settled();
+      assert.ok(await focused(previews.nth(index)));
+    }
     assert.equal(state.assetAttempts, 2, "only the two initial grant-authorized images");
     await page.emulateMedia({ media: "print" });
     assert.equal(await page.locator(".reader-spots").isVisible(), false);
@@ -372,6 +520,20 @@ test("shared highlights magnify only the painted output, follow the selected fra
     await spot.click();
     await page.evaluate(() => dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })));
     assert.equal(await page.locator(".reader-spots, .reader-image-dialog, #share-content img").count(), 0);
+    await page.setViewportSize({width:390,height:844});
+    await settled();
+    await page.setViewportSize({width:1366,height:830});
+    await settled();
+    assert.equal(await page.locator(".reader-spots, .reader-pair, .reader-crop, #share-content img").count(), 0);
+    state.contentStatus = 401;
+    await page.evaluate(() => dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+    await page.waitForFunction(() => document.querySelector("#share-content").dataset.accessState === "unavailable");
+    for (const width of [390, 1366]) {
+      await page.setViewportSize({width, height:830});
+      await settled();
+      assert.equal(await page.locator(".reader-spots, .reader-crop, .reader-image-dialog, #share-content img").count(), 0);
+    }
+    assert.equal(state.assetAttempts, 2, "再確認で停止済みと分かった画像を取り直さない");
     assert.ok(!await page.evaluate(() => document.body.classList.contains("reader-zoom-open")));
     assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
   } finally { await context?.close(); server.closeAllConnections?.(); await new Promise((resolve) => server.close(resolve)); }
@@ -663,6 +825,7 @@ test("shared practice is optional, operates on painted pixels only and resets wi
     assert.match(await exercise.innerText(), /まだ押していない/);
     await exercise.locator(".practice-resume").click();
     await assertPracticeControl(exercise.locator(".practice-detail"));
+    assert.match(await exercise.locator(".practice-detail").innerText(), /ここを押して進む/);
     await exercise.locator(".practice-detail").click();
     assert.match(await exercise.innerText(), /すべての枠を押しました/);
     assert.match(await exercise.innerText(), /2\s*\/\s*2/u);
@@ -942,10 +1105,18 @@ test("shared practice ignores a double tap on one detail and supports checking c
     assert.match(await page.locator(".practice-count").innerText(), /1\s*\/\s*2/u);
     assert.equal(state.assetAttempts, 2);
     await zoom.click();
+    await page.setViewportSize({width:1366, height:830});
+    await page.locator("#reader-step-1 .reader-pair").waitFor({state:"attached"});
     await page.clock.fastForward(61_000);
     await page.waitForFunction(() => document.querySelector("#share-content").dataset.accessState === "expired");
     assert.equal(await page.locator("#share-content > *, .reader-image-dialog, .shared-practice, canvas").count(), 0);
     assert.equal(await page.evaluate(() => document.body.classList.length), 0);
+    for (const width of [390, 1366]) {
+      await page.setViewportSize({width, height:830});
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.equal(await page.locator(".reader-pair, .reader-crop, .reader-image-dialog, #share-content img, canvas").count(), 0);
+    }
+    assert.equal(state.assetAttempts, 2);
   } finally { await context?.close(); server.closeAllConnections?.(); await new Promise(resolve => server.close(resolve)); }
 });
 
@@ -1056,7 +1227,7 @@ test("practice keeps a focused mark inside the scroll area after a height change
     await target.press("Enter");
     for (const [w, h] of [[320, 480], [568, 320], [844, 390], [320, 568]]) {
       await resize(w, h);
-      assert.match(await page.locator(".practice-title").innerText(), /次は2枠目/);
+      assert.match(await page.locator(".practice-title").innerText(), /練習・2枠目/);
       assert.ok(await page.locator(".shared-practice").evaluate(el => {
         const bounds = el.getBoundingClientRect();
         const available = document.documentElement.clientWidth;
@@ -1146,6 +1317,12 @@ test("practice keeps the current frame, keyboard focus and zoom position separat
     assert.match(await target.getAttribute("aria-label"), /2\s*\/\s*2/);
     await page.emulateMedia({ forcedColors: "active", reducedMotion: "reduce" });
     assert.equal(await target.evaluate(el => getComputedStyle(el.firstElementChild).outlineStyle), "double");
+    assert.ok(await target.evaluate(el => {
+      const ring = el.firstElementChild, style = getComputedStyle(ring);
+      return style.forcedColorAdjust === "none" && style.boxShadow.includes("rgb(0, 0, 0)") &&
+        style.outlineColor === "rgb(255, 255, 255)" && ring.dataset.number === "2" &&
+        getComputedStyle(ring, "::after").content.includes("2") && getComputedStyle(ring, "::after").pointerEvents === "none";
+    }), "暗い画像に白黒の二重枠と番号を重ね、押せる範囲を変えない");
     assert.equal(await page.locator(".shared-practice").evaluate(el =>
       [...el.querySelectorAll("button")].filter(b => b.getClientRects().length)
         .every(b => b.getBoundingClientRect().height >= 44 && b.getBoundingClientRect().width >= 44)), true);

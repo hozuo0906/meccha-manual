@@ -318,6 +318,11 @@ button:disabled {opacity:.5;cursor:not-allowed}
 .reader-crop {display:none}
 .reader-spots .reader-switch-spot {padding-inline:10px;border:1px solid var(--line);white-space:nowrap}
 .reader-image-zoom {display:block;margin:2px 6px 2px auto;font-size:13px;color:var(--teal);border-color:transparent}
+.reader-image-zoom {border-color:#91aaa8;font-weight:600}
+.reader-spot-label {font-weight:650;color:var(--teal)}
+@media (prefers-reduced-motion:no-preference) and (forced-colors:none) {
+  .reader-spots button,.reader-image-zoom {transition:background-color 150ms ease-out,border-color 150ms ease-out}
+}
 @media screen and (min-width:761px) and (min-height:501px) {
   .reader-spots,.reader-image-zoom {order:-1}
   .reader-spots {margin:4px 0 4px 6px;flex-wrap:wrap}
@@ -328,17 +333,50 @@ button:disabled {opacity:.5;cursor:not-allowed}
 }
 @media screen and (min-width:981px) and (min-height:501px) {
   .reader-spot {gap:16px}
-  .reader-crop {display:block;width:min(19vw,212px,calc(76px * var(--crop-ratio)));aspect-ratio:var(--crop-ratio);background-repeat:no-repeat;border-radius:6px;box-shadow:0 0 0 1px #678d89}
+  .reader-crop {display:block;width:min(21vw,242px,calc(106px * var(--crop-ratio)));aspect-ratio:var(--crop-ratio);background-repeat:no-repeat;border-radius:6px;box-shadow:0 0 0 1px #678d89}
+}
+@media screen and (min-width:1200px) and (min-height:650px) {
+  .reader-crop {width:min(24vw,316px,calc(clamp(126px,18dvh,152px) * var(--crop-ratio)))}
+}
+@media screen {
+  .share-step-image-card:has(.reader-pair) {
+    display:grid;grid-template-columns:minmax(244px,36%) minmax(0,1fr);
+    grid-template-rows:1fr auto;align-items:stretch;background:#f2f9f7
+  }
+  .reader-spots.reader-pair {
+    grid-area:1/1/3/2;display:grid;grid-template-columns:minmax(0,1fr);
+    gap:8px;margin:0;padding:12px;border-right:1px solid var(--line)
+  }
+  .reader-pair :is(.reader-spot,.reader-switch-spot) {
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;
+    color:var(--teal);background:white;border:1px solid #b5d0cb;padding:8px 10px
+  }
+  .reader-pair :is(.reader-spot,.reader-switch-spot):is(:hover,:focus-visible) {background:#e2f3ef;border-color:var(--teal)}
+  .reader-pair .reader-spot-label {align-self:flex-start;font-size:14px}
+  .reader-pair .reader-crop {display:block;width:min(100%,calc(142px * var(--crop-ratio)))}
+  .share-step-image-card:has(.reader-pair) .reader-image-frame {
+    grid-area:1/2;position:relative;aspect-ratio:auto;background:white;min-height:0
+  }
+  .share-step-image-card:has(.reader-pair) .reader-image-frame img {position:absolute;inset:0}
+  .share-step-image-card:has(.reader-pair) .reader-image-zoom {grid-area:2/2;margin:8px 12px 12px auto}
 }
 .reader-zoom-heading {display:flex;gap:6px;align-items:center}
 .reader-image-dialog [hidden] {display:none!important}
 .reader-zoom-toolbar .reader-zoom-spot {font-variant-numeric:tabular-nums}
 @media(max-width:599px),(max-width:760px) and (min-height:501px) {
-  .reader-spots {order:-1;width:100%;margin:0;position:relative;gap:0;background:#f2f9f7;border-bottom:1px solid var(--line)}
+  .reader-spots {order:-1;width:100%;margin:0;flex-wrap:wrap;gap:0;background:#f2f9f7;border-bottom:1px solid var(--line)}
   .reader-spots .reader-spot {width:100%;flex-direction:column;align-items:stretch;gap:0;padding:0 10px 10px}
-  .reader-spot-label {align-self:flex-start;min-height:48px;margin-left:6px}
-  .reader-spots:has(.reader-switch-spot:not([hidden])) .reader-spot-label {padding-right:106px}
-  .reader-spots .reader-switch-spot {position:absolute;top:2px;right:4px;min-height:44px;padding-inline:5px;font-variant-numeric:tabular-nums;background:transparent;border:0;text-decoration:underline;text-underline-offset:3px}
+  .reader-spot-label {align-self:flex-start;min-height:48px;margin-left:6px;text-wrap:balance;word-break:keep-all}
+  .reader-spots .reader-switch-spot {margin:2px 4px 0 auto;min-height:44px;padding-inline:5px;font-variant-numeric:tabular-nums;background:transparent;border:0;text-decoration:underline;text-underline-offset:3px}
+  /* Let the number of digits set the space for the switch. The crop
+     still occupies the full row. Older engines can wrap the switch. */
+  @supports (grid-template-columns:subgrid) {
+    .reader-spots {display:grid;grid-template-columns:minmax(0,1fr) auto}
+    .reader-spots .reader-spot {display:grid;grid-area:1/1/2/3;grid-template-columns:subgrid}
+    .reader-spot-label {grid-column:1}
+    .reader-spots .reader-switch-spot {position:relative;grid-area:1/2;align-self:start;margin-left:0}
+    .reader-spots .reader-crop {grid-column:1/-1;justify-self:center}
+  }
   .reader-spots button:focus-visible {outline-offset:-3px}
   .reader-crop {display:block;align-self:center;width:min(100%,calc(144px * var(--crop-ratio)));aspect-ratio:var(--crop-ratio);background-repeat:no-repeat;border-radius:6px;box-shadow:0 0 0 1px #183f3d1c}
   .reader-spots button {padding-inline:8px}
@@ -362,6 +400,7 @@ button:disabled {opacity:.5;cursor:not-allowed}
 .reader-image-dialog h2 {font-size:18px;margin:0}
 .reader-zoom-toolbar {display:flex;gap:8px;flex-wrap:wrap}
 .reader-zoom-close {margin-left:auto}
+.reader-zoom-toolbar .reader-zoom-more {min-inline-size:calc(6em + 22px)}
 .reader-zoom-toolbar button[aria-pressed=true] {background:var(--mint);border-color:var(--teal)}
 .reader-zoom-hint {font-size:14px;margin:0;color:var(--muted)}
 .reader-image-stage {flex:1;min-height:0;overflow:auto;background:#edf2f3;overscroll-behavior:contain}
@@ -382,7 +421,7 @@ button:disabled {opacity:.5;cursor:not-allowed}
   .reader-layout {display:block}
   .reader-outline {display:flex;align-items:center;position:sticky;top:0;z-index:5;background:white;border-radius:10px;margin:0 0 12px}
   .reader-toc {flex:1;position:static;max-height:none;overflow:visible}
-  .reader-toc summary {display:list-item;padding:0 14px;line-height:48px;font-size:14px;font-weight:650;color:var(--teal)}
+  .reader-toc summary {display:list-item;padding:0 14px;min-height:var(--sticky-top);align-content:center;line-height:1.5;font-size:14px;font-weight:650;color:var(--teal)}
   .reader-picture-jump {
     display:flex;align-items:center;gap:8px;margin-right:4px;min-height:44px;padding:6px 10px;
     font-size:14px;color:var(--teal);border-color:transparent;background:var(--mint)
@@ -458,6 +497,10 @@ button:disabled {opacity:.5;cursor:not-allowed}
 /* Retain the meaning of the first action when other next buttons use icons. */
 @container reader-tools (max-width:464px) {
   .reader-navigation .reader-next[data-start]::before {transform:rotate(135deg);margin-bottom:4px}
+}
+@media screen and (max-width:319px) {
+  .reader-spots:has(.reader-switch-spot:not([hidden])) .reader-spot-label {margin-left:0}
+  .reader-spots:has(.reader-switch-spot:not([hidden])) .reader-spot-label::before {display:none}
 }
 @media(max-width:365px) {
   .reader-zoom-toolbar {gap:4px}
@@ -666,6 +709,7 @@ const SHARE_JS = `(() => {
       },
       count: () => targets.length > 1 ? ' ' + (index + 1) + ' / ' + targets.length : '',
       nextLabel: () => (index + 1 === targets.length ? '最初の箇所 ' : '次の箇所 ') + ((index + 1) % targets.length + 1) + '/' + targets.length,
+      nextAction: () => index + 1 === targets.length ? '最初の箇所へ' : '次の箇所へ',
       multiple: targets.length > 1,
       forPractice: active => spotCursor(targets, active),
       advance() {
@@ -685,29 +729,71 @@ const SHARE_JS = `(() => {
     const change = document.createElement('button'); change.type = 'button'; change.className = 'reader-switch-spot';
     change.hidden = targets.length < 2;
     spot.append(label, crop); group.append(spot, change);
+    const width = image.naturalWidth, height = image.naturalHeight;
+    const boundsFor = target => MecchaImageTools.readerDetailBounds(width, height, target);
+    // Two checks can be compared without changing the crop. Keep the same
+    // two buttons and their focus when switching between wide and narrow views.
+    const pair = targets.length === 2 && width >= height * 1.6 && targets.every(boundsFor)
+      ? matchMedia('(min-width:1180px) and (min-height:650px)') : null;
+    const otherLabel = document.createElement('span'); otherLabel.className = 'reader-spot-label';
+    const otherCrop = crop.cloneNode(false);
+    const display = (control, text, preview, target, count) => {
+      const bounds = boundsFor(target);
+      text.textContent = '注目箇所' + count;
+      control.setAttribute('aria-label', '手順 ' + number + ' の' + text.textContent + 'を拡大');
+      control.setAttribute('aria-haspopup', 'dialog');
+      preview.hidden = !bounds;
+      if (!bounds) return;
+      const { x, y, w, h } = bounds;
+      preview.style.setProperty('--crop-ratio', String(w / h));
+      preview.style.backgroundImage = 'url("' + image.src + '")';
+      preview.style.backgroundSize = width / w * 100 + '% ' + height / h * 100 + '%';
+      preview.style.backgroundPosition = x / Math.max(1, width - w) * 100 + '% ' + y / Math.max(1, height - h) * 100 + '%';
+    };
     const show = () => {
-      const width = image.naturalWidth, height = image.naturalHeight;
-      const bounds = MecchaImageTools.readerDetailBounds(width, height, cursor.current());
-      label.textContent = (bounds ? '操作箇所を拡大' : '操作箇所を見る') + cursor.count();
-      spot.setAttribute('aria-label', '手順 ' + number + ' の' + label.textContent);
+      group.classList.toggle('reader-pair', !!pair?.matches);
+      if (pair?.matches) {
+        if (!change.contains(otherCrop)) change.replaceChildren(otherLabel, otherCrop);
+        display(spot, label, crop, targets[0], ' 1 / 2');
+        display(change, otherLabel, otherCrop, targets[1], ' 2 / 2');
+        return;
+      }
+      display(spot, label, crop, cursor.current(), cursor.count());
       if (cursor.multiple) {
+        change.removeAttribute('aria-haspopup');
         change.textContent = cursor.nextLabel();
         change.setAttribute('aria-label', change.textContent + '（手順 ' + number + '）');
       }
-      crop.hidden = !bounds;
-      if (!bounds) return;
-      const { x, y, w, h } = bounds;
-      crop.style.setProperty('--crop-ratio', String(w / h));
-      crop.style.backgroundImage = 'url("' + image.src + '")';
-      crop.style.backgroundSize = width / w * 100 + '% ' + height / h * 100 + '%';
-      crop.style.backgroundPosition = x / Math.max(1, width - w) * 100 + '% ' + y / Math.max(1, height - h) * 100 + '%';
     };
     const cursor = spotCursor(targets, 0, show);
+    cursor.zoomButton = () => pair?.matches && cursor.current() === targets[1] ? change : spot;
+    const showTarget = (button, index) => {
+      if (pair?.matches && cursor.current() !== targets[index]) cursor.advance();
+      if (button.isConnected) openZoom(button, 'spot');
+    };
     change.addEventListener('click', () => {
+      if (pair?.matches) return showTarget(change, 1);
       cursor.advance();
       if (change.isConnected) revealControl(change);
     });
-    spot.addEventListener('click', () => openZoom(spot, 'spot'));
+    spot.addEventListener('click', () => showTarget(spot, 0));
+    pair?.addEventListener('change', () => {
+      if (!group.isConnected) return;
+      if (deadline <= Date.now()) { endAccess(true); return; }
+      const focused = document.activeElement;
+      const wasOnCrop = focused === spot || focused === change;
+      // One narrow button changes the crop. Both wide buttons magnify.
+      // Track the selected crop, not the physical button at that position.
+      if (wasOnCrop && group.classList.contains('reader-pair') &&
+          cursor.current() !== targets[focused === change ? 1 : 0]) cursor.advance();
+      else show();
+      if (!wasOnCrop || !group.isConnected) return;
+      const next = cursor.zoomButton();
+      next.focus({ preventScroll:true });
+      requestAnimationFrame(() => {
+        if (next.isConnected && document.activeElement === next) revealControl(next);
+      });
+    }, {signal:imageController.signal});
     show(); image.parentElement.after(group);
     return cursor;
   }
@@ -794,7 +880,7 @@ const SHARE_JS = `(() => {
     const toolbar = document.createElement('div'); toolbar.className = 'reader-zoom-toolbar';
     const fit = button('全体表示', 'reader-zoom-fit'), enlarge = button('200%', 'reader-zoom-double');
     const actual = button('原寸表示', 'reader-zoom-actual'), close = button('閉じる', 'reader-zoom-close');
-    const spotZoom = button('操作箇所', 'reader-zoom-spot'), more = button('次の箇所', 'reader-zoom-more');
+    const spotZoom = button('注目箇所', 'reader-zoom-spot'), more = button('次の箇所', 'reader-zoom-more');
     const zoomHeading = document.createElement('div'); zoomHeading.className = 'reader-zoom-heading'; zoomHeading.append(dialogTitle, close);
     toolbar.append(fit, enlarge, actual, spotZoom, more);
     const hint = document.createElement('p'); hint.className = 'reader-zoom-hint'; hint.id = 'reader-zoom-hint';
@@ -809,7 +895,8 @@ const SHARE_JS = `(() => {
       let mode = requested;
       const target = zoomSpots?.current();
       spotZoom.hidden = !target; more.hidden = !zoomSpots?.multiple;
-      if (target) spotZoom.textContent = '操作箇所' + zoomSpots.count();
+      if (target) spotZoom.textContent = '注目箇所' + zoomSpots.count();
+      if (!more.hidden) more.textContent = zoomSpots.nextAction();
       hint.textContent = mode === 'fit' ? '画像の読みたい箇所を押すと拡大します' : 'スクロールや矢印キーで移動できます';
 
       // Practice opens at a readable scale. Keep the origin on axes where the
@@ -876,8 +963,12 @@ const SHARE_JS = `(() => {
     addEventListener('resize', resizeZoom, {signal:imageController.signal});
     dialog.addEventListener('close', () => {
       if (dialog.open || epoch !== renderEpoch) return;
+      const back = zoomTrigger?.closest('.reader-spots') ? zoomSpots?.zoomButton() : zoomTrigger;
       document.body.classList.remove('reader-zoom-open'); enlargedImage.removeAttribute('src'); zoomSource = null; zoomSpots = null; drag = null; zoomView = null;
-      if (!content.hidden && zoomTrigger?.isConnected) zoomTrigger.focus({ preventScroll: true });
+      if (!content.hidden && back?.isConnected) {
+        back.focus({ preventScroll:true });
+        if (back.closest('.reader-spots')) revealControl(back);
+      }
     });
     stage.addEventListener('pointerdown', event => { if (stage.dataset.zoom === 'fit' || event.button !== 0 || event.pointerType === 'touch') return; drag = { x: event.clientX, y: event.clientY, left: stage.scrollLeft, top: stage.scrollTop }; stage.setPointerCapture(event.pointerId); event.preventDefault(); stage.focus(); });
     stage.addEventListener('pointermove', event => { if (drag) { stage.scrollLeft = drag.left + drag.x - event.clientX; stage.scrollTop = drag.top + drag.y - event.clientY; } });
@@ -1118,7 +1209,8 @@ const SHARE_JS = `(() => {
         const status = document.createElement('p'); status.className = 'share-image-status'; status.textContent = '画像を読み込んでいます…';
         const error = document.createElement('p'); error.className = 'share-image-error'; error.hidden = true;
         const retry = button('画像をもう一度読み込む', 'share-image-retry'); retry.hidden = true;
-        const zoom = button('画像を拡大', 'reader-image-zoom'); zoom.disabled = true; zoom.setAttribute('aria-label', '手順 ' + (index + 1) + ' の画像を拡大');
+        const zoom = button('画像全体を拡大', 'reader-image-zoom'); zoom.disabled = true; zoom.setAttribute('aria-label', '手順 ' + (index + 1) + ' の画像全体を拡大');
+        zoom.setAttribute('aria-haspopup', 'dialog');
         const frame = document.createElement('div'); frame.className = 'reader-image-frame';
         const image = document.createElement('img'); image.alt = '手順 ' + number + ' の画像';
         image.addEventListener('click', () => zoom.click()); image.loading = 'eager'; frame.append(image);
