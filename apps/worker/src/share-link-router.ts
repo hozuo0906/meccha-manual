@@ -766,13 +766,16 @@ const SHARE_JS = `(() => {
       }
     };
     const cursor = spotCursor(targets, 0, show);
-    cursor.zoomButton = () => pair?.matches && cursor.current() === targets[1] ? change : spot;
+    // The live media query can change before its listener repaints the
+    // buttons. Until then their roles and the focus target use the same layout.
+    const showingPair = () => group.classList.contains('reader-pair');
+    cursor.zoomButton = () => showingPair() && cursor.current() === targets[1] ? change : spot;
     const showTarget = (button, index) => {
-      if (pair?.matches && cursor.current() !== targets[index]) cursor.advance();
+      if (showingPair() && cursor.current() !== targets[index]) cursor.advance();
       if (button.isConnected) openZoom(button, 'spot');
     };
     change.addEventListener('click', () => {
-      if (pair?.matches) return showTarget(change, 1);
+      if (showingPair()) return showTarget(change, 1);
       cursor.advance();
       if (change.isConnected) revealControl(change);
     });
@@ -784,7 +787,7 @@ const SHARE_JS = `(() => {
       const wasOnCrop = focused === spot || focused === change;
       // One narrow button changes the crop. Both wide buttons magnify.
       // Track the selected crop, not the physical button at that position.
-      if (wasOnCrop && group.classList.contains('reader-pair') &&
+      if (wasOnCrop && showingPair() &&
           cursor.current() !== targets[focused === change ? 1 : 0]) cursor.advance();
       else show();
       if (!wasOnCrop || !group.isConnected) return;

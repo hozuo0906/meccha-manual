@@ -473,6 +473,28 @@ test("shared highlights magnify only the painted output, follow the selected fra
     assert.ok(await pointInView(marks[1]), "Enter opens the newly focused second preview");
     await page.keyboard.press("Escape");
     await page.waitForFunction(() => !document.body.classList.contains("reader-zoom-open"));
+    // A dialog can close after the media query has changed but before the
+    // new button labels and roles are painted by the change listener.
+    await page.waitForFunction(() => !document.body.classList.contains("reader-zoom-open"));
+    await previews.nth(1).press("Enter");
+    const retainedWhileRotating = await previews.nth(1).evaluate(async second => {
+      const dialog = document.querySelector(".reader-image-dialog");
+      const prototype = MediaQueryList.prototype;
+      const original = Object.getOwnPropertyDescriptor(prototype, "matches");
+      const closed = new Promise(resolve => dialog.addEventListener("close", resolve, { once: true }));
+      try {
+        Object.defineProperty(prototype, "matches", {
+          configurable: true,
+          get() { return this.media.includes("1180px") ? false : original.get.call(this); }
+        });
+        dialog.close();
+        await closed;
+        return document.activeElement === second;
+      } finally {
+        Object.defineProperty(prototype, "matches", original);
+      }
+    });
+    assert.ok(retainedWhileRotating, "the second preview remains focused until the narrow layout is rendered");
     for (const index of [1, 0, 1]) {
       const button = previews.nth(index);
       await button.press("Enter");
