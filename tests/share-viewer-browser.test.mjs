@@ -206,6 +206,9 @@ test("a short viewport starts at step one and prints only the ready edition with
     });
     await page.emulateMedia({ media: "print" });
     assert.equal(await printed.isVisible(), true);
+    for (const node of await page.locator(".reader-print-heading, .reader-document h2, .share-step h3, .share-step p").all()) {
+      assert.match(await node.evaluate(el => getComputedStyle(el).fontFamily), /^"?BIZ UDPGothic/u, "use the Japanese print font for headings and instructions");
+    }
     assert.equal(await printed.getAttribute("data-heading"), name);
     assert.deepEqual(await printed.evaluate(el => {
       const style = getComputedStyle(el), sheet = getComputedStyle(el.parentElement);
@@ -841,6 +844,46 @@ test("shared practice identifies the last skip until every frame in the last ste
   }
 });
 
+async function assertFrameInView(stage, mark, description) {
+  const bounds = await stage.evaluate((node, rect) => {
+    const b = node.getBoundingClientRect();
+    const img = node.querySelector("img").getBoundingClientRect();
+    const left = img.left + img.width * rect.x - b.left - node.clientLeft;
+    const top = img.top + img.height * rect.y - b.top - node.clientTop;
+    return { left, top, right: node.clientWidth - left - img.width * rect.width,
+      bottom: node.clientHeight - top - img.height * rect.height };
+  }, mark);
+  assert.ok(Object.values(bounds).every(value => value >= -1), description + " " + JSON.stringify(bounds));
+}
+
+test("initial practice zoom keeps two neighboring checks together without shrinking the text", { timeout: 25_000 }, async () => {
+  const marks = [
+    { id: "notice", type: "rectangle", x: .49, y: .54, width: .18, height: .09, color: "#006766", strokeWidth: 3 },
+    { id: "state", type: "rectangle", x: .8, y: .7, width: .13, height: .1, color: "#006766", strokeWidth: 3 }
+  ];
+  const { baseUrl, server, state } = await startViewerServer({ multiImage: true, marks });
+  let context;
+  try {
+    const launched = await launchPage(); context = launched.context; const page = launched.page;
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openReader(page, baseUrl);
+    await page.locator(".reader-practice:enabled").click();
+    await page.locator(".practice-detail").press("Enter");
+    await page.locator(".practice-zoom").click();
+    const stage = page.locator(".reader-image-stage");
+    await assertFrameInView(stage, marks[1], "a narrow window prioritizes the active mark");
+    await page.setViewportSize({ width: 568, height: 320 });
+    await page.waitForFunction(() => document.querySelector(".reader-image-stage")?.clientWidth > 450);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await stage.getAttribute("data-zoom"), "actual");
+    for (const mark of marks) await assertFrameInView(stage, mark, mark.id);
+    assert.match(await page.locator(".reader-zoom-spot").innerText(), /2\s*\/\s*2/);
+    await page.keyboard.press("Escape");
+    assert.match(await page.locator(".practice-count").innerText(), /1\s*\/\s*2/);
+    assert.equal(state.assetAttempts, 2);
+  } finally { await context?.close(); server.closeAllConnections?.(); await new Promise(resolve => server.close(resolve)); }
+});
+
 test("shared practice ignores a double tap on one detail and supports checking context during practice", { timeout: 25_000 }, async () => {
   const marks = [
     { id: "field", type: "rectangle", x: .05, y: .2, width: .14, height: .1, color: "#a14eba", strokeWidth: 4 },
@@ -860,7 +903,7 @@ test("shared practice ignores a double tap on one detail and supports checking c
     const zoom = page.locator(".practice-zoom");
     await zoom.click();
     assert.equal(await page.locator(".reader-zoom-actual").getAttribute("aria-pressed"), "true", "small screens should start with legible text");
-    assert.equal(await page.locator(".reader-image-stage").evaluate(el => el.scrollLeft), 0);
+    await assertFrameInView(page.locator(".reader-image-stage"), marks[1], "initial zoom must include the current mark");
     assert.equal(await page.locator(".reader-zoom-image").getAttribute("src"), await page.locator("#reader-step-1 .reader-image-frame img").getAttribute("src"));
     await page.locator(".reader-zoom-actual").click();
     await page.keyboard.press("Escape");
@@ -988,8 +1031,15 @@ test("practice keeps the current frame, keyboard focus and zoom position separat
     await page.locator(".practice-zoom").click();
     const jump = page.locator(".reader-zoom-spot");
     assert.match(await jump.innerText(), /2\s*\/\s*2/);
-    await jump.click();
     const stage = page.locator(".reader-image-stage");
+    await assertFrameInView(stage, marks[1], "context opens on the second mark");
+    await page.setViewportSize({ width: 568, height: 320 });
+    await settle();
+    await assertFrameInView(stage, marks[1], "unmoved context follows the second mark on rotation");
+    assert.match(await jump.innerText(), /2\s*\/\s*2/);
+    await page.setViewportSize({ width: 844, height: 390 });
+    await settle();
+    await jump.click();
     assert.equal(await stage.evaluate(el => {
       const b = el.getBoundingClientRect(), image = el.firstElementChild.getBoundingClientRect();
       const x = image.left + .865 * image.width, y = image.top + .75 * image.height;
@@ -1446,12 +1496,21 @@ test('reader clears content and open zoom at the grant deadline (mock API)', { t
     const launched = await launchPage(); context = launched.context; const page = launched.page;
     await page.clock.install();
     state.expiresAt = new Date(Date.now() + 60_000).toISOString();
+    const fullTitle = "【第４版】手順書の窓口 training＠example.invalid";
+    await page.route("**/s/api/content", async route => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...await response.json(), title: fullTitle } });
+    });
     await openReader(page, baseUrl); await chooseStep(page, 17);
+    const runningTitle = page.locator(".reader-print-heading");
+    assert.equal(await page.locator(".reader-document-header h2").textContent(), fullTitle);
+    assert.equal(await runningTitle.getAttribute("data-heading"), "【第４版】手順書");
     await page.locator('#reader-step-17 .reader-image-zoom').click();
     await page.clock.fastForward(61_000);
     await page.waitForFunction(() => document.querySelector('#share-content').dataset.accessState === 'expired');
     assert.equal(await page.locator('.share-step').count(), 0);
     assert.equal(await page.locator('.reader-image-dialog').count(), 0);
+    assert.equal(await runningTitle.count(), 0);
     assert.match(await page.locator('#share-message').innerText(), /有効期限が切れました/);
     assert.equal(await page.locator('#share-content').isHidden(), true);
   } finally { await context?.close(); server.closeAllConnections?.(); await new Promise(resolve => server.close(resolve)); }
@@ -1479,6 +1538,7 @@ test('reader refuses cached content after tab-return revocation or offline reval
     await page.waitForFunction(() => document.querySelector('#share-content').dataset.accessState === 'unavailable');
     assert.equal(await page.locator('.share-step').count(), 0);
     assert.equal(await page.locator('.reader-image-dialog').count(), 0);
+    assert.equal(await page.locator(".reader-print-heading").count(), 0);
     assert.match(await page.locator('#share-message').innerText(), /共有が停止されたか/);
     assert.doesNotMatch(await page.locator('#share-message').innerText(), /表示しています/);
   } finally { await context?.close(); server.closeAllConnections?.(); await new Promise(resolve => server.close(resolve)); }

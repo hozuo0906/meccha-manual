@@ -2,6 +2,14 @@
 
 Status: Accepted
 
+## 2026-12-29 研修の引き継ぎと出力（DEC-128）
+
+| 要件 | 使う場面と契約 | 回帰検査 |
+|---|---|---|
+| FR-004、005、013、016、022、NFR-004、006、007、AC-013、030、031 | [拡張の練習](../05-api/extension-recording-and-review.md) と [配布版の閲覧](../05-api/api-contracts.md)。複数枠・回転・拡大後に説明と操作箇所を読み直す。未完了の枠、読み上げ名、フォーカス、失効時の消去 | extension-reader-ux-browser、share-viewer-browser |
+| FR-004、013、014、022、NFR-001、006、007、AC-011、064、065、ADR-0040 | [印刷](../05-api/api-contracts.md) と [編集可能な教材](../05-api/manual-local-office-export-api.md)。出力する版の再確認、題名の省略、ページ番号、ロゴの有無、補足の改行、画像の寸法と加工済み画素 | cloud-manual-uiux-browser、share-viewer-browser、cloud-office-export-browser、office-export、extension-office-wiring |
+| FR-005、022、DEC-126 | 限定配布候補 0.2.4。端末の下書きと認証後の復帰を維持する | extension-sidepanel、extension-cloud-claim |
+
 ## 2026-12-28 原稿と配布版の取り違えを防ぐ（DEC-127）
 
 | 要求／判断 | 操作と条件 | 検証 |

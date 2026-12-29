@@ -13,6 +13,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
   const contents = get("readerToc");
   const picker = get("readerPicker");
   const body = get("readerSteps");
+  const explain = get("readerExplain");
   const prev = get("readerPrev");
   const next = get("readerNext");
   const mode = get("readerMode");
@@ -92,7 +93,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     count.textContent = pressed.size + " / " + progress.max + " か所";
     const partial = pressed.size > 0 && (done.hidden || pressed.size < progress.max);
     get("practiceNotice").textContent = partial
-      ? "「閲覧に戻る」か Esc で中断。編集でリセット。"
+      ? "「閲覧に戻る」で中断。編集でリセット。"
       : "実際の画面や選択肢は開きません。";
     for (const exit of [get("backToEdit"), get("editFromPreview")]) {
       if (partial) exit.setAttribute("aria-description", "編集に戻ると練習は最初からになります。");
@@ -135,7 +136,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     const active = document.activeElement;
     let message = marker.bounds?.views ? "枠を押す（選択不要）" : withDetail ? "拡大図か二重枠を押す" : "二重枠を押すと進みます";
     if (active?.matches(":focus-visible")) {
-      if (active === scroll) message = "Tab で枠へ";
+      if (active === scroll || active.matches("h3")) message = "Tab で枠へ";
       if (active === marker.hit || active === detailAction) message = "Enter で押す";
     }
     const text = message + targetOrder();
@@ -177,18 +178,48 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     marker.hit.setAttribute("aria-describedby", "reader-heading-" + current + (marker.bounds?.views ? " practiceHint" : ""));
     updatePracticePrompt();
   }
-  function focusNextTarget() {
+  // Reflow can insert a detail above the focused mark or move "enlarge"
+  // below the fixed footer. Only adjust the inner reader, never the page or
+  // an instruction that the reader is still scrolling through.
+  let focusFrame = 0;
+  function revealFocusedControl() {
+    if (focusFrame) return;
+    focusFrame = requestAnimationFrame(() => {
+      focusFrame = 0;
+      if (!dialog.open || !single || !done.hidden || document.querySelector("#readerZoom[open]")) return;
+      const active = document.activeElement;
+      // ResizeObserver may still have the marker coordinates from the last
+      // viewport when the compact close-up has just been inserted above it.
+      if (active === marker?.hit) marker.align();
+      if (!body.children[current]?.contains(active) || !active.matches(".reader-target,.reader-detail-action,.reader-view-switch,.reader-enlarge")) return;
+      const view = scroll.getBoundingClientRect();
+      const rect = active.getBoundingClientRect();
+      if (rect.top >= view.top && rect.bottom <= view.bottom) return;
+      const gap = Math.min(8, Math.max(0, (view.height - rect.height) / 2));
+      const alignStart = rect.top < view.top || rect.height > view.height;
+      scroll.scrollTop += alignStart ? rect.top - view.top - gap : rect.bottom - view.bottom + gap;
+    });
+  }
+  function focusNextTarget(previous = null) {
     if (!followTarget || !marker) return;
     followTarget = false;
     // Don't skip a long instruction or steal focus after an asynchronous paint.
     if (document.activeElement !== scroll) return;
+    if (previous) {
+      // A second check in the same step should use the same input surface.
+      const nextControl = previous === detailAction && detailAction.isConnected ? detailAction : marker.hit;
+      nextControl.focus({ preventScroll: true });
+      revealFocusedControl();
+      return;
+    }
     const viewport = scroll.getBoundingClientRect();
     const rect = marker.hit.getBoundingClientRect();
     if (rect.top >= viewport.top && rect.bottom <= viewport.bottom) marker.hit.focus({ preventScroll: true });
   }
   function pressTarget() {
     if (!marker || !exercising || !dialog.open) return;
-    followTarget = document.activeElement === marker.hit || document.activeElement === detailAction;
+    const previous = document.activeElement;
+    followTarget = previous === marker.hit || previous === detailAction;
     pressed.add(targets[targetIndex]);
     markPracticed(current);
     showProgress();
@@ -202,7 +233,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
       targetIndex++;
       showTarget();
       showDetail();
-      focusNextTarget();
+      focusNextTarget(previous);
     } else advance();
   }
   function advance() {
@@ -217,6 +248,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     clearDetail();
     followTarget = false;
     body.hidden = hint.hidden = true;
+    explain.removeAttribute("data-needed");
     watchPracticeCanvas(null);
     done.hidden = false;
     position.textContent = "練習結果";
@@ -245,6 +277,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     if (!active) watchPracticeCanvas(null);
     lastPress = null;
     followTarget = false;
+    explain.removeAttribute("data-needed");
     if (pressed.size) targetsByStep.forEach((_, index) => markPracticed(index));
     practice.setAttribute("aria-pressed", String(active));
     const label = active ? "閲覧に戻る" : pausedAt ? "練習を再開" : "操作を練習";
@@ -333,7 +366,8 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     const focused = detail.contains(document.activeElement) ? document.activeElement : null;
     updatePracticePrompt();
     showDetail();
-    if (focused && marker) (focused.isConnected ? focused : marker.hit).focus();
+    if (focused && marker) (focused.isConnected ? focused : marker.hit).focus({ preventScroll: true });
+    if (single) revealFocusedControl();
   }
   compact.addEventListener("change", refreshDetail);
   landscape.addEventListener("change", refreshDetail);
@@ -472,6 +506,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     showTarget();
     showDetail();
     alignStep(index, overview);
+    if (exercising) updateExplain();
     focusNextTarget();
   }
   // A cropped image above this section can become shorter when it loads.
@@ -533,6 +568,7 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     section.dataset.index = index;
     const label = document.createElement("h3");
     label.id = "reader-heading-" + index;
+    label.tabIndex = -1;
     const number = document.createElement("span");
     number.textContent = index + 1;
     label.append(number, heading);
@@ -587,8 +623,26 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     dialog.dataset.single = String(single);
     if (!single) for (const section of body.children) section.hidden = false;
   }
+  function updateExplain() {
+    const heading = body.children[current]?.querySelector("h3");
+    // Ignore a clipped border or a fractional pixel after a rotation.
+    explain.toggleAttribute("data-needed", !!heading && exercising && done.hidden &&
+      heading.getBoundingClientRect().top < scroll.getBoundingClientRect().top - 4);
+  }
+  function readInstruction() {
+    const heading = body.children[current]?.querySelector("h3");
+    if (!heading || !exercising || !done.hidden) return;
+    // Keep the pending target, crop and count. Re-entering the step would
+    // rebuild the marker and could move focus back down to the image.
+    followTarget = false;
+    heading.focus({ preventScroll: true });
+    scroll.scrollTop = 0;
+    updateExplain();
+  }
+  explain.addEventListener("click", readInstruction);
   scroll.addEventListener("scroll", () => {
-    if (!frame && !single) frame = requestAnimationFrame(trackScroll);
+    if (exercising && done.hidden) updateExplain();
+    else if (!frame && !single) frame = requestAnimationFrame(trackScroll);
   }, { passive: true });
   // In full text the same scroll offset can point many steps away after
   // reflow. Re-anchor before the queued scroll event can change the picker.
@@ -596,7 +650,8 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
   window.addEventListener("resize", () => {
     const reflow = readingWidth !== innerWidth;
     readingWidth = innerWidth;
-    if (!dialog.open || single || !body.children[current]) return;
+    if (!dialog.open || !body.children[current]) return;
+    if (single) { if (exercising) updateExplain(); revealFocusedControl(); return; }
     if (reflow && (explicitPosition || current > 0)) {
       alignStep(current);
       if (body.contains(document.activeElement)) {
@@ -683,6 +738,11 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
       overviewKey = event.key;
     }
     if (exercising && event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
+    if (exercising && done.hidden && event.key === "Home" && (event.target === scroll || body.contains(event.target))) {
+      event.preventDefault();
+      readInstruction();
+      return;
+    }
     const row = contents.contains(event.target) && event.target.closest("li");
     const from = row ? Array.from(contents.children).indexOf(row) : current;
     let destination;
@@ -709,6 +769,8 @@ export function createManualPreview({ draft, screenshotFor, imageStatus, imageLa
     observer.disconnect();
     cancelAnimationFrame(frame);
     frame = 0;
+    cancelAnimationFrame(focusFrame);
+    focusFrame = 0;
     explicitPosition = null;
     body.querySelectorAll("canvas").forEach(release);
     body.replaceChildren();

@@ -21,6 +21,9 @@ const REL_HYPERLINK = "http://schemas.openxmlformats.org/officeDocument/2006/rel
 const REL_PACKAGE = "http://schemas.openxmlformats.org/package/2006/relationships";
 const REL_DOCX_NUMBERING = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering";
 const REL_DOCX_STYLES = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
+const REL_DOCX_FOOTER = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer";
+const DOCX_PAGE_WIDTH = 11906;
+const DOCX_SIDE_MARGIN = 1160;
 const EMU_PER_INCH = 914400;
 const EMU_PER_PIXEL = EMU_PER_INCH / 96;
 export const OFFICE_IMAGE_BYTES_LIMIT = 64 * 1024 * 1024;
@@ -303,7 +306,49 @@ function fitImageDimensions(image, maxWidthInches, maxHeightInches) {
 
 function docxContentTypes(images) {
   const defaults = `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/>`;
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">${defaults}<Override PartName="/word/document.xml" ContentType="${DOCX_CONTENT_TYPE}"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>`;
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">${defaults}<Override PartName="/word/document.xml" ContentType="${DOCX_CONTENT_TYPE}"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/></Types>`;
+}
+
+export function repeatedPrintTitle(title) {
+  const line = String(title ?? "").replace(/\p{Bidi_Control}/gu, "").replace(/\s+/gu, " ").trim();
+  // Do not amplify obvious contact details, links or a 32-byte share token
+  // on every sheet. The original editable title stays in the document body.
+  const check = line.normalize("NFKC");
+  const contactOrLink = /@|https?:|www\.|\/s\/|(?:\d[ ()-]*){10}/iu;
+  const shareToken = /(?:^|[^A-Za-z0-9_-])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/u;
+  if (!line || contactOrLink.test(check) || shareToken.test(check)) {
+    return (line.match(/^【第[0-9０-９]{1,6}版】/u)?.[0] ?? "") + "手順書";
+  }
+  // Leave space for the right-aligned fields, even with full-width text.
+  let prefix = "";
+  let count = 0;
+  for (const { segment } of new Intl.Segmenter("ja", { granularity: "grapheme" }).segment(line)) {
+    if (count === 34) return prefix.replace(/[\s\p{Ps}\p{Pi}]+$/u, "") + "…";
+    prefix += segment;
+    count++;
+  }
+  return line;
+}
+
+function docxFooter(title) {
+  const rightTab = DOCX_PAGE_WIDTH - 2 * DOCX_SIDE_MARGIN;
+  const run = (content) => `<w:r><w:rPr><w:color w:val="506369"/><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr>${content}</w:r>`;
+  // Pagination belongs to Word. A reader without field support must not
+  // display an invented page count based on steps or explicit breaks.
+  const field = (name) => [
+    run('<w:fldChar w:fldCharType="begin" w:dirty="true"/>'),
+    run(`<w:instrText xml:space="preserve"> ${name} </w:instrText>`),
+    run('<w:fldChar w:fldCharType="separate"/>'),
+    run("<w:t>–</w:t>"),
+    run('<w:fldChar w:fldCharType="end"/>')
+  ].join("");
+  return [
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p>`,
+    `<w:pPr><w:tabs><w:tab w:val="right" w:pos="${rightTab}"/></w:tabs><w:kinsoku/><w:spacing w:before="0" w:after="0" w:line="260" w:lineRule="atLeast"/></w:pPr>`,
+    run(`<w:t>${xmlText(repeatedPrintTitle(title))}</w:t><w:tab/>`),
+    run('<w:t xml:space="preserve">ページ </w:t>'), field("PAGE"),
+    "</w:p></w:ftr>"
+  ].join("");
 }
 
 function docxDocument(manual, imageIds) {
@@ -334,7 +379,7 @@ function docxDocument(manual, imageIds) {
       tallImage = tall;
     }
   });
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><w:body>${body.join("")}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1020" w:right="1160" w:bottom="1020" w:left="1160"/></w:sectPr></w:body></w:document>`;
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><w:body>${body.join("")}<w:sectPr><w:footerReference w:type="default" r:id="rIdFooter"/><w:pgSz w:w="${DOCX_PAGE_WIDTH}" w:h="16838"/><w:pgMar w:top="1020" w:right="${DOCX_SIDE_MARGIN}" w:bottom="1020" w:left="${DOCX_SIDE_MARGIN}" w:header="720" w:footer="500" w:gutter="0"/></w:sectPr></w:body></w:document>`;
 }
 
 function docxStyles() {
@@ -359,7 +404,12 @@ export function buildDocx(value) {
     { name: "_rels/.rels", bytes: utf8(relsXml([{ id: "rId1", type: REL_OFFICE_DOCUMENT, target: "word/document.xml" }])) },
     { name: "word/document.xml", bytes: utf8(docxDocument(manual, imageIds)) },
     { name: "word/styles.xml", bytes: utf8(docxStyles()) },
-    { name: "word/_rels/document.xml.rels", bytes: utf8(relsXml([{ id: "rIdStyles", type: REL_DOCX_STYLES, target: "styles.xml" }, ...imageRelationships])) }
+    { name: "word/footer1.xml", bytes: utf8(docxFooter(manual.title)) },
+    { name: "word/_rels/document.xml.rels", bytes: utf8(relsXml([
+      { id: "rIdStyles", type: REL_DOCX_STYLES, target: "styles.xml" },
+      { id: "rIdFooter", type: REL_DOCX_FOOTER, target: "footer1.xml" },
+      ...imageRelationships
+    ])) }
   );
   return zip(entries);
 }
@@ -390,14 +440,19 @@ function pptImageShape(id, image, relationshipId, top = 0) {
 function pptSlide(manual, step, index, imageRelationshipId) {
   const { heading, detail } = stepCopy(step);
   const intro = index === 0 ? manual.description : "";
-  // Reserve one line for the action and a second for the note at the native
-  // type sizes. Retain the two-column layout for multiline or lengthy copy.
+  // A short checklist should not halve the size of a wide screenshot.
+  // Reserve a row for each explicit line and keep longer notes in a column.
   const fitsLine = (value, limit) => !/[\r\n]/u.test(value) && Array.from(value).length <= limit;
-  const wide = step.image && step.image.width >= 1.6 * step.image.height && step.image.width >= 600
-    && heading && fitsLine(heading, 34) && fitsLine(detail, 50)
-    && fitsLine(manual.title, 38) && fitsLine(intro, 96);
-  const header = [{ value: manual.title, fontSize: wide ? 1650 : 2000, bold: true, color: "08645F" }];
-  if (intro) header.push({ value: intro, fontSize: 1350, color: "506369", before: wide ? 300 : 600 });
+  const rows = detail.replace(/\r\n?/gu, "\n").split("\n");
+  const checklist = !intro && step.image?.width >= 900 && step.image.width >= 1.9 * step.image.height &&
+    rows.length >= 2 && rows.length <= 4 && rows.every(line => line.trim() && fitsLine(line, 38));
+  // The page number stays in the same place when image proportions change.
+  // Give a long title or introduction a row of its own.
+  const inlineCounter = fitsLine(manual.title, 38) && fitsLine(intro, 96);
+  const wide = inlineCounter && step.image && step.image.width >= 1.6 * step.image.height && step.image.width >= 600
+    && heading && fitsLine(heading, 34) && (fitsLine(detail, 50) || checklist);
+  const header = [{ value: manual.title, fontSize: inlineCounter ? 1650 : 2000, bold: true, color: "08645F" }];
+  if (intro) header.push({ value: intro, fontSize: 1350, color: "506369", before: inlineCounter ? 300 : 600 });
   const label = `手順 ${step.number}`;
   const counter = heading === label ? `全 ${manual.steps.length} 手順` : `${label} / ${manual.steps.length}`;
   const instructions = [];
@@ -406,7 +461,7 @@ function pptSlide(manual, step, index, imageRelationshipId) {
     instructions.push({ value: heading, fontSize, bold: true, color: "202124" });
   }
   if (detail) {
-    const fontSize = wide ? (Array.from(detail).length > 45 ? 1600 : 1800) : heading ? 1750 : 2000;
+    const fontSize = wide ? (checklist || Array.from(detail).length > 45 ? 1600 : 1800) : heading ? 1750 : 2000;
     instructions.push({ value: detail, fontSize, color: "37474D", before: wide ? 500 : heading ? 1400 : 0 });
   }
   // At its widest the existing image frame starts at 5,602,680 EMU.
@@ -414,13 +469,14 @@ function pptSlide(manual, step, index, imageRelationshipId) {
   // use the full width, with no decorative or placeholder image.
   const textWidth = step.image ? 4650000 : 10992000;
   const actionY = intro ? 1110000 : 660000;
-  const actionHeight = detail ? 880000 : 500000;
-  const shapes = wide ? [
+  const actionHeight = detail ? 880000 + (checklist ? (rows.length - 1) * 360000 : 0) : 500000;
+  const shapes = inlineCounter ? [
     pptTextShape(2, "手順書", 540000, 190000, 9000000, intro ? 850000 : 370000, header),
     pptTextShape(3, "進み具合", 9712000, 190000, 1940000, 370000, [
       { value: counter, fontSize: 1650, bold: true, color: "08645F" }
     ], "r"),
-    pptTextShape(4, "操作と補足", 540000, actionY, 11112000, actionHeight, instructions)
+    wide ? pptTextShape(4, "操作と補足", 540000, actionY, 11112000, actionHeight, instructions)
+      : pptTextShape(4, "操作と補足", 540000, 2350000, textWidth, 3200000, instructions)
   ] : [
     pptTextShape(2, "手順書", 600000, 260000, 10992000, 1060000, header),
     pptTextShape(3, "進み具合", 600000, 1810000, textWidth, 440000, [

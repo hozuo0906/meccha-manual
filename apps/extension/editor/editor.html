@@ -46,11 +46,11 @@
         <summary data-icon="download" aria-label="書き出す（ファイル出力）" title="書き出す"><span>書き出す</span></summary>
         <div class="header-office-menu">
           <h2>ファイルに書き出す</h2>
-          <p class="hint">ワークスペースに保存後、Word・PowerPointファイルをこの端末に保存します。PDFは印刷画面で保存先を選びます。</p>
+          <p id="officeOutputNote" class="hint">ワークスペースに保存後、Word・PowerPointファイルをこの端末に保存します。チームのロゴは入りません。PDFは印刷画面で保存先を選びます。</p>
           <div class="office-action-buttons">
             <button id="exportPdf" type="button" class="secondary" aria-haspopup="dialog">PDFで書き出す</button>
-            <button id="exportWord" type="button" class="secondary">Wordで書き出す</button>
-            <button id="exportPowerPoint" type="button" class="secondary">PowerPointで書き出す</button>
+            <button id="exportWord" type="button" aria-describedby="officeOutputNote" class="secondary">Wordで書き出す</button>
+            <button id="exportPowerPoint" type="button" aria-describedby="officeOutputNote" class="secondary">PowerPointで書き出す</button>
           </div>
           <p id="officeExportStatus" class="hint" role="status" aria-live="polite"></p>
         </div>
@@ -290,6 +290,7 @@
         <span id="readerPosition" role="status"></span>
         <select id="readerPicker" aria-label="目次から手順を選ぶ"></select>
       </label>
+      <button id="readerExplain" type="button" class="secondary" aria-label="この手順の説明へ戻る" aria-keyshortcuts="Home">説明へ</button>
       <button id="readerMode" type="button" class="secondary" data-icon="book" aria-pressed="false">1手順ずつ</button>
       <button id="readerPractice" type="button" data-icon="play" aria-pressed="false" aria-label="操作を練習" hidden><span>操作を練習</span></button>
     </header>

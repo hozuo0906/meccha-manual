@@ -28,16 +28,33 @@ export const MANUAL_PRINT_CSS = `
   .manual-print-document h1 {font-size:23px}
   .manual-print-step h2 {font-size:18px}
 }
+.manual-running-title {display:none}
+@page saved-manual {
+  margin:14mm;
+  @bottom-right {content:counter(page) " / " counter(pages);color:#385656;font-size:9pt}
+}
 @media print {
+  body:has(.manual-print-preview[data-print-ready=true] .manual-print-document:not([hidden])) {page:saved-manual}
+  .manual-print-preview[data-print-ready=true] .manual-running-title {
+    display:block;position:fixed;top:0;left:0;right:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;
+    color:#284d4c;font-size:10pt;line-height:1.6;border-bottom:1.5pt solid var(--print-accent,#08645f);
+  }
+  .manual-running-title::before {content:attr(data-heading)}
   :root,body {background:white;color:#202124}
   body>*:not(.manual-print-preview) {display:none!important}
   .manual-print-preview {position:static;overflow:visible;background:white}
   .manual-print-toolbar {display:none}
-  .manual-print-document {margin:0;padding:0;max-width:none;box-shadow:none;border-radius:0;print-color-adjust:exact}
+  /* Preserve searchable Japanese names in Chromium PDFs. Some Windows
+     fonts map ordinary kanji to CJK radicals with the same glyph. */
+  .manual-print-document,.manual-running-title {font-family:"BIZ UDPGothic","BIZ UDGothic","MS PGothic","Hiragino Sans","Noto Sans CJK JP",sans-serif}
+  /* Reserve space on every sheet, including the last. Keep the full title in the body. */
+  .manual-print-document {margin:0;padding:9mm 0 0;box-decoration-break:clone;max-width:none;box-shadow:none;border-radius:0;print-color-adjust:exact}
+  .manual-print-document>header {border-top:none;padding:10pt 0}
   .manual-print-preview:not([data-print-ready=true]) .manual-print-document {display:none}
   .manual-print-preview:not([data-print-ready=true])::after {content:"手順書と画像の確認が終わってから、プレビューで「PDF / 印刷」を選んでください。"}
-  .manual-print-step {page-break-inside:avoid;padding:12pt 0}
-  .manual-print-step>img {max-height:165mm}
+  .manual-print-step {page-break-inside:avoid;padding:7pt 0}
+  .manual-print-step p {line-height:1.6;margin:5pt 0 0}
+  .manual-print-step>img {margin-top:7pt;max-height:165mm}
 }
 `;
 // The first cloud save can use the first line as the heading. Keep the source
@@ -182,7 +199,11 @@ export const MANUAL_PRINT_JS = `
     heading.append(make("h1", snapshot.draft.title));
     if (snapshot.draft.description) heading.append(make("p", snapshot.draft.description));
     heading.append(make("p", "全 " + snapshot.steps.length + " 手順", "manual-print-count"));
-    paper.append(heading); preview.append(paper);
+    const running = make("div", "", "manual-running-title");
+    running.setAttribute("aria-hidden", "true");
+    const shortTitle = globalThis.MecchaImageTools?.repeatedPrintTitle?.(snapshot.draft.title) || "手順書";
+    running.dataset.heading = (snapshot.draft.state === "published" ? "公開版" : "保存済みの原稿") + "　/　" + shortTitle;
+    paper.append(running, heading); preview.append(paper);
     let failedLabel = "チームのロゴ";
     try {
       const logoUrl = safeBrandLogoUrl(snapshot.branding?.logoUrl);
