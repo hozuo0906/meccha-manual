@@ -248,8 +248,14 @@ test("TSM 原稿の説明を修正すると、自動見出しだけが手順一�
     const page = await browser.newPage({viewport:{width:1366,height:800}, locale:"ja-JP", reducedMotion:"reduce"});
     page.setDefaultTimeout(7000);
     const writes = [], errors = [];
+    let hold = null;
+    async function delay(stage) {
+      if (hold?.stage !== stage) return;
+      hold.reached.resolve();
+      await hold.release.promise;
+    }
     page.on("pageerror", e => errors.push(e.message));
-    await page.route("**/*", route => {
+    await page.route("**/*", async route => {
       const request = route.request(), url = new URL(request.url());
       if (url.origin !== origin) return route.abort();
       const path = url.pathname;
@@ -258,13 +264,17 @@ test("TSM 原稿の説明を修正すると、自動見出しだけが手順一�
       if (path === "/assets/cloud-manual.js") return route.fulfill({contentType:"application/javascript",body:CLOUD_MANUAL_JS});
       if (path === "/assets/editor-tools.js") return route.fulfill({contentType:"application/javascript",body:EDITOR_TOOLS_JS});
       if (path === api) return route.fulfill({json:{manuals:[manual]}});
+      if (path === api + "/tsm") await delay("confirm");
       if (path === api + "/tsm") return route.fulfill({json:{manual,draft,steps,permissions:{canEdit:true}}});
       if (path === api + "/tsm/share-links") return route.fulfill({json:{share:null}});
       if (path === api + "/tsm/draft" && request.method() === "PATCH") {
         const payload = request.postDataJSON();
         writes.push(payload);
-        payload.steps.forEach((step, index) => Object.assign(steps[index], step));
-        draft.updatedAt = "v2";
+        steps.splice(0, steps.length, ...payload.steps.map((step, index) => ({
+          ...step, id:step.id || "inserted-" + index, position:index + 1
+        })));
+        draft.updatedAt = "v" + (writes.length + 1);
+        await delay("write");
         return route.fulfill({json:{updatedAt:draft.updatedAt}});
       }
       return route.fulfill({status:404});
@@ -365,6 +375,84 @@ test("TSM 原稿の説明を修正すると、自動見出しだけが手順一�
       await page.setViewportSize({width,height:568});
       assert.ok(await page.locator(".manual-instruction-row, .manual-heading-editor").evaluateAll(nodes =>
         nodes.length === 2 && nodes.every(n => n.scrollWidth <= n.clientWidth + 1)));
+    }
+    await page.setViewportSize({ width:1366, height:800 });
+    const composition = await page.context().newCDPSession(page);
+    const convert = text => composition.send("Input.imeSetComposition", {
+      text, selectionStart:text.length, selectionEnd:text.length
+    });
+    try {
+      // A save replaces the form after both the write and the follow-up read.
+      // The in-progress composition must survive either response.
+      for (const [stage, field] of [["write", instruction], ["confirm", heading]]) {
+        const before = await field.inputValue();
+        await field.fill(before + "追記");
+        const frozen = before + "追記";
+        const titleBefore = await heading.inputValue();
+        const count = writes.length;
+        hold = { stage, reached:Promise.withResolvers(), release:Promise.withResolvers() };
+        await button("変更を保存").click();
+        await hold.reached.promise;
+        await field.focus();
+        await field.evaluate(el => el.setSelectionRange(0, 0));
+        await convert("へんかん");
+        hold.release.resolve();
+        await page.locator('.cloud-save-state:not([data-state="saving"])').waitFor();
+        assert.ok(await field.evaluate(el => el === document.activeElement), stage + " 中の変換フォーカス");
+        assert.equal(await field.inputValue(), "へんかん" + frozen);
+        assert.equal(await outline.innerText(), titleBefore);
+        assert.equal(writes.length, count + 1);
+        assert.equal(writes.at(-1).steps[6].title, titleBefore);
+        if (stage === "confirm") {
+          await convert("");
+          assert.equal(await heading.inputValue(), frozen);
+        } else {
+          await composition.send("Input.insertText", { text:"変換" });
+          assert.equal(await instruction.inputValue(), "変換" + frozen);
+          assert.equal(await heading.inputValue(), "変換" + titleBefore);
+        }
+        hold = null;
+      }
+      await button("変更を保存").click();
+      await page.locator('.cloud-save-state[data-state="saved"]').waitFor();
+      assert.equal(writes.at(-1).steps[6].title, "変換" + first + "追記");
+      assert.equal(writes.at(-1).steps[6].instruction, "変換" + corrected + "追記");
+      // New steps receive an id while this form is still mounted.
+      // Keep inserting after the selected row, even during reconciliation.
+      for (const [stage, index] of [["write", 7], ["confirm", 8]]) {
+        if (stage === "write") await button("手順を追加").click();
+        const inserted = page.getByLabel("手順 " + (index + 1) + "の説明", {exact:true});
+        const short = "挿入 " + index;
+        await inserted.fill(short);
+        const key = await page.locator(".manual-step-nav [aria-current=step]").getAttribute("data-step-key");
+        assert.match(key, /^local-/);
+        hold = { stage, reached:Promise.withResolvers(), release:Promise.withResolvers() };
+        await button("変更を保存").click();
+        await hold.reached.promise;
+        await inserted.focus();
+        await inserted.evaluate(el => el.setSelectionRange(0, 0));
+        await convert("みかくてい");
+        hold.release.resolve();
+        await page.locator('.cloud-save-state:not([data-state="saving"])').waitFor();
+        assert.equal(await inserted.inputValue(), "みかくてい" + short);
+        await composition.send("Input.insertText", { text:"確認 " });
+        assert.equal(await inserted.inputValue(), "確認 " + short);
+        assert.equal(await page.locator(".manual-step-nav [aria-current=step]").getAttribute("data-step-key"), key);
+        hold = null;
+        await button("手順を追加").click();
+        assert.equal(await page.locator(".manual-step-nav [aria-current=step]").evaluate(row =>
+          [...row.closest("ol,ul").querySelectorAll("[data-step-key]")].indexOf(row)), index + 1,
+          "保存したばかりの手順の直後へ挿入");
+      }
+      await page.getByLabel("手順 10の説明", {exact:true}).fill("最終確認");
+      await button("変更を保存").click();
+      await page.locator('.cloud-save-state[data-state="saved"]').waitFor();
+      assert.deepEqual(writes.at(-1).steps.slice(7,10).map(step => step.instruction), ["確認 挿入 7","確認 挿入 8","最終確認"]);
+      assert.deepEqual(writes.at(-1).steps.slice(7,9).map(step => step.id), ["inserted-7","inserted-8"]);
+      assert.equal(writes.at(-1).steps[10].id, "s7");
+    } finally {
+      hold?.release.resolve();
+      await composition.detach();
     }
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }

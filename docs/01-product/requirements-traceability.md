@@ -2,6 +2,12 @@
 
 Status: Accepted
 
+## 2026-12-29 確定した操作文と練習の読み返し（DEC-130）
+
+| 要件 | 使う場面と契約 | 回帰検査 |
+|---|---|---|
+| FR-005、012、022、AC-067・068 | [拡張 0.2.5](../05-api/extension-recording-and-review.md) の操作文には確定した文字だけを使う。原稿の保存中に入力した手順の位置を保ち、配布版で説明末尾の補足を読める | extension-editor-browser、cloud-manual-uiux-browser、share-viewer-browser |
+
 ## 2026-12-29 研修の引き継ぎと出力（DEC-128）
 
 | 要件 | 使う場面と契約 | 回帰検査 |

@@ -86,8 +86,9 @@ export const SHARE_PRACTICE_JS = `
       if (!dialog.open || body.hidden || !body.clientHeight) return "";
       const bounds = body.getBoundingClientRect();
       const top = caption.getBoundingClientRect();
-      const bottom = note.hidden ? top : note.getBoundingClientRect();
-      if (bottom.bottom > bounds.bottom + 1) return "説明の続き ↓";
+      // Paging and the footer use the same endpoint, even when the last
+      // line of text just fits and the action cue starts on the next page.
+      if (prompt.getBoundingClientRect().bottom > bounds.bottom + 1) return "説明の続き ↓";
       const hit = marker?.hit.getBoundingClientRect();
       if (hit?.height && hit.bottom > bounds.bottom + 1) return "枠を表示 ↓";
       return top.top < bounds.top - 1 ? "説明へ ↑" : "";
@@ -343,12 +344,7 @@ export const SHARE_PRACTICE_JS = `
         revealWithinBody(marker.hit, 8);
         marker.hit.focus({ preventScroll: true });
       } else if (cue === "説明の続き ↓") {
-        const textBottom = (note.hidden ? caption : note).getBoundingClientRect().bottom;
-        const bounds = body.getBoundingClientRect();
-        const promptBottom = prompt.getBoundingClientRect().bottom;
-        // Include the short action cue when there is room for the last lines too.
-        const end = promptBottom - textBottom <= Math.min(72, body.clientHeight / 3) ? promptBottom : textBottom;
-        const distance = end - bounds.bottom + 12;
+        const distance = prompt.getBoundingClientRect().bottom - body.getBoundingClientRect().bottom + 12;
         body.scrollTop += Math.min(distance, Math.max(20, body.clientHeight - 40));
       } else {
         body.scrollTop = 0;
@@ -370,7 +366,7 @@ export const SHARE_PRACTICE_JS = `
       document.body.append(dialog); dialog.showModal();
       document.body.classList.add('reader-practice-open');
       resize.observe(body); resize.observe(sheet); resize.observe(copy);
-      resize.observe(caption); resize.observe(note);
+      resize.observe(caption); resize.observe(note); resize.observe(prompt);
       if (result.hidden) show(index);
       else finish();
     });

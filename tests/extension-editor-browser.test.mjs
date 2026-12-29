@@ -864,6 +864,12 @@ test("guided copy uses only author-entered option names for known selection inst
       await page.waitForFunction(() => document.activeElement?.value === "かりよやく");
       assert.equal(await state.inputValue(), "かりよやく");
       assert.doesNotMatch(await caption(1), /かりよやく/);
+      // Rebuilding proposals must use committed names even if the active
+      // field contains an IME candidate while a different control changes.
+      await page.locator("#applyWording").dispatchEvent("change", { bubbles:true });
+      assert.doesNotMatch(await caption(1), /かりよやく/);
+      await page.locator("#copyForm").dispatchEvent("submit", { cancelable:true, bubbles:true });
+      assert.deepEqual(await read(), [original], "変換中の提出で未確定の候補を下書きにしない");
       await session.send("Input.insertText", { text: "仮予約" });
     } finally {
       await session.detach();

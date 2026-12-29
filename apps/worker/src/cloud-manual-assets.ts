@@ -1652,9 +1652,23 @@ export const CLOUD_MANUAL_JS = `(() => {
         else if (follows && derived()) heading.value = step.title = derived();
         refresh();
       };
-      field.addEventListener("compositionstart", () => { composing = true; });
-      field.addEventListener("compositionend", () => { composing = false; commit(); });
-      field.addEventListener("input", event => { if (!composing && !event.isComposing) commit(); });
+      // An outstanding save may finish before the IME commits any text.
+      // Invalidate its redraw right away, but keep the draft and undo stack
+      // at the last committed value until compositionend.
+      field.addEventListener("compositionstart", () => {
+        composing = true;
+        field.dataset.stepComposing = "";
+        editVersion += 1;
+      });
+      field.addEventListener("compositionend", () => {
+        composing = false;
+        delete field.dataset.stepComposing;
+        if (field.isConnected) commit();
+      });
+      field.addEventListener("input", event => {
+        if (composing || event.isComposing) { editVersion += 1; return; }
+        if (field.isConnected) commit();
+      });
     }
     useLine.addEventListener("click", () => {
       const line = derived();
@@ -1671,7 +1685,9 @@ export const CLOUD_MANUAL_JS = `(() => {
     field.append(row, instruction);
     return field;
   }
-  function stepKey(step) { return step.id || step.clientKey; }
+  // A late server id is for persistence. The currently mounted row, its
+  // selection and undo history keep the local identity until a fresh render.
+  function stepKey(step) { return step.clientKey || step.id; }
   function checkpointEditor() { undoStack.push({ state: clone(editorState), selectedStepKey }); if (undoStack.length > 40) undoStack.shift(); redoStack = []; }
   function restoreEditorHistory(from, to) {
     if (!mode.canEdit || detailData?.permissions?.canEdit === false || !from.length || saveInFlight || activeCloudImageEditor || cloudImageBusy || !editorState) return;
@@ -2391,6 +2407,10 @@ export const CLOUD_MANUAL_JS = `(() => {
   async function saveManual(manualId, saveButton) {
     if (!mode.canWrite || stopInProgress()) return;
     if (!editorState || saveInFlight || detailData?.permissions?.canEdit === false) return;
+    if (detail.querySelector("[data-step-composing]")) {
+      setMessage("文字の変換を確定してから保存してください。", "warning");
+      return;
+    }
     if (activeCloudImageEditor || cloudImageBusy || pendingImageJobs.size) { setMessage("画像の編集・保存を完了してから手順書を保存してください。", "warning"); return; }
     const snapshot = clone(editorState);
     const validationMessage = validateSnapshot(snapshot);
@@ -2558,7 +2578,7 @@ export const CLOUD_MANUAL_JS = `(() => {
     const selectedIndex = editorState?.steps.findIndex((step) => stepKey(step) === selectedStepKey) ?? 0;
     const serial = ++requestSerial;
     const version = editVersion;
-    const preserveDetailIf = () => version !== editVersion || options.preserveDetailIf?.();
+    const preserveDetailIf = () => version !== editVersion || detail.querySelector("[data-step-composing]") || options.preserveDetailIf?.();
     if (options.fromSwitcher) pendingSwitch = serial;
     const cancelled = () => options.fromSwitcher && pendingSwitch !== serial;
     setMessage("手順書を読み込んでいます…");
@@ -2578,9 +2598,7 @@ export const CLOUD_MANUAL_JS = `(() => {
       if (preserveDetailIf()) {
         if (sameManual && options.expectedSnapshot) {
           detailData = data;
-          const selectedStep = editorState.steps.find(step => stepKey(step) === selectedStepKey);
           mergeServerStepIds(options.expectedSnapshot, data);
-          if (selectedStep) selectedStepKey = stepKey(selectedStep);
           syncManualListTitle(id, data.draft.title, data.draft.updatedAt);
         }
         renderList();

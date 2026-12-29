@@ -979,6 +979,14 @@ test("practice keeps a focused mark inside the scroll area after a height change
     await resize(568, 320);
     const position = page.locator(".practice-position");
     await page.locator('.practice-position[data-reading-cue="説明の続き ↓"]').waitFor();
+    // Line height and scrollbar width differ by platform. Simulate a page
+    // break between the end of the note and its action cue.
+    await page.locator(".practice-body").evaluate(body => {
+      const end = body.querySelector(".practice-note").getBoundingClientRect().bottom;
+      body.scrollTop += end - body.getBoundingClientRect().bottom + 2;
+    });
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    assert.equal(await position.getAttribute("data-reading-cue"), "説明の続き ↓", "操作の補足が隠れていれば先頭に戻らない");
     for (let pageNumber = 0; pageNumber < 12 && await position.getAttribute("data-reading-cue") === "説明の続き ↓"; pageNumber++) {
       const before = await page.locator(".practice-body").evaluate(el => el.scrollTop);
       await position.click();
