@@ -13,7 +13,7 @@
       <img class="brand-mark" src="../assets/meccha-manual-logo-mark.png" alt="" width="30" height="30">
       <span class="brand-name">めっちゃマニュアル</span>
       <button id="jumpDrafts" class="draft-jump" type="button" aria-controls="draftSection" hidden>
-        下書き<span id="jumpCount"></span>
+        <span>下書き<span id="jumpCount"></span>件を見る</span>
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16m-7-7 7 7 7-7"/></svg>
       </button>
       <span class="local-badge">
@@ -26,8 +26,12 @@
       <p id="recordingState" class="recording-state" data-phase="loading">確認中</p>
       <span id="modeBadge" class="mode-badge"></span>
     </div>
+    <p id="recordReceipt" class="record-receipt" hidden>
+      <span id="receiptSteps" class="count-badge"></span>
+      <strong id="receiptTitle" dir="auto"></strong>
+    </p>
     <p id="status" class="status" tabindex="-1" role="status" aria-live="polite" aria-atomic="true">記録の状態を確認しています…</p>
-    <button id="openRecording" type="button" class="primary" aria-describedby="status" hidden>この記録の下書きを開く</button>
+    <button id="openRecording" type="button" class="primary" aria-describedby="status recordReceipt" hidden>この記録の下書きを開く</button>
     <section class="start-section" aria-label="記録の設定">
       <div class="intro-copy">
         <p>このタブの操作だけを端末に記録します。</p>
@@ -51,14 +55,12 @@
         </select>
       </div>
       <p id="modeNote" class="mode-note">スマホ・タブレットはPCで画面幅を調整します。実機と表示や動作が異なる場合があります。</p>
-      <button id="start" class="primary" aria-describedby="privacy" type="button" disabled>記録を開始</button>
-      <aside class="privacy" id="privacy">
-        <strong>
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3.5 5.5V11c0 5 3.4 8.7 8.5 11 5.1-2.3 8.5-6 8.5-11V5.5Z"/><path d="M12 7v5m0 4v.1"/></svg>
-          入力内容の写り込みに注意
-        </strong>
-        <p class="privacy-note">画像は未加工のまま端末に保存します。入力内容は手順文に含めません。記録後に画像を確認し、必要な箇所を置換・黒塗りしてください。</p>
-      </aside>
+      <p class="privacy" id="privacy">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3.5 5.5V11c0 5 3.4 8.7 8.5 11 5.1-2.3 8.5-6 8.5-11V5.5Z"/><path d="M12 7v5m0 4v.1"/></svg>
+        画像は未加工で端末に残ります
+      </p>
+      <button id="start" class="primary" aria-describedby="privacy privacyNote" type="button" disabled>記録を開始</button>
+      <p class="privacy-note" id="privacyNote">入力内容は手順文に含めませんが、画像に写ることがあります。記録後に画像を確認し、必要な箇所を置換・黒塗りしてください。</p>
     </section>
     <div class="controls" aria-label="記録の操作" role="group">
       <button id="pause" class="quiet" type="button" hidden>一時停止</button>
@@ -70,6 +72,9 @@
     <section id="draftSection" class="draft-section" hidden>
       <div class="section-heading">
         <label for="recentDraft">この端末の下書き <span id="draftCount" class="count-badge"></span></label>
+        <button type="button" id="backToRecord" class="draft-jump">記録へ
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
+        </button>
         <p id="recentDetails" class="recent-details" hidden></p>
       </div>
       <div class="draft-picker">

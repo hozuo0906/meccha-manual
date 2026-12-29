@@ -7,6 +7,9 @@ const modeBadge = document.querySelector("#modeBadge");
 const recordingState = document.querySelector("#introTitle");
 const start = document.querySelector("#start");
 const openRecording = document.querySelector("#openRecording");
+const recordReceipt = document.querySelector("#recordReceipt");
+const receiptTitle = document.querySelector("#receiptTitle");
+const receiptSteps = document.querySelector("#receiptSteps");
 const heading = document.querySelector(".intro h1");
 const finish = document.querySelector("#finish");
 const pause = document.querySelector("#pause");
@@ -57,9 +60,9 @@ const RETURN_FAILED = "記録タブに戻れませんでした。もう一度お
 const SITE_GUIDANCE = "記録したいサイトを開き、「めっちゃマニュアル」のアイコンを押してください。\n「新しいタブ」や拡張機能の管理画面では記録できません。";
 const START_FAILURES = {
   unavailable: SITE_GUIDANCE,
-  storage: "画像と下書きの保存先を確認できず、記録を開始できませんでした。端末の空き容量を確認し、もう一度開始してください。",
+  storage: "保存先を確認できず、開始できません。\n空き容量を確かめ、もう一度開始してください。",
   missingTab: "記録するタブが見つかりません。\n" + SITE_GUIDANCE,
-  changed: "記録するタブやページが切り替わったため、開始を見送りました。記録したい画面に戻って、もう一度開始してください。",
+  changed: "記録する画面が切り替わりました。\n元の画面で、もう一度開始してください。",
   resize: "画面を指定のサイズに調整できません。別の向きか「PC」を選んでください。"
 };
 
@@ -70,6 +73,7 @@ function syncControlsSpace() {
 
 syncControlsSpace();
 if (typeof ResizeObserver === "function" && controls) {
+  new ResizeObserver(syncStatusAccess).observe(status);
   new ResizeObserver(() => {
     syncControlsSpace();
     keepLiveTailVisibleAfterResize();
@@ -122,11 +126,23 @@ function setText(element, text) {
   if (element.textContent !== text) element.textContent = text;
 }
 
+// Long notices can scroll in the recording view. Only add a Tab stop
+// when a keyboard user needs it, and keep their position across polls.
+function syncStatusAccess() {
+  const needed = status.clientHeight > 0 && status.scrollHeight > status.clientHeight;
+  const index = needed ? 0 : -1;
+  if (status.tabIndex !== index) status.tabIndex = index;
+}
+
 function showStatus(text, tone = "info", saved = false) {
   status.setAttribute?.("data-tone", tone);
   status.setAttribute?.("data-saved", String(saved));
   if (saved) setText(recordingState, "下書き保存済み");
-  setText(status, text);
+  if (status.textContent !== text) {
+    setText(status, text);
+    status.scrollTop = 0;
+    syncStatusAccess();
+  }
 }
 
 function imageStateFor(event, imageEntries, imageRefs) {
@@ -533,7 +549,7 @@ async function readPanelStore(read) {
 async function readDraftSummaries() {
   // Keep only list metadata in memory, never the backing pixels of an edited image.
   return (await readPanelStore(() => draftStore.list())).map((draft) => ({
-    id: draft.id, updatedAt: String(draft.updatedAt || ""), title: draft.title || "", stepCount: draft.steps?.length || 0
+    id: draft.id, updatedAt: String(draft.updatedAt || ""), title: typeof draft.title === "string" ? draft.title.trim() : "", stepCount: draft.steps?.length || 0
   })).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
@@ -549,7 +565,7 @@ function filterDrafts() {
   let matches = 0;
   for (const [i, card] of [...drafts.children].entries()) {
     const item = localDrafts[i];
-    const name = (item.title || "無題の手順書").normalize("NFKC").toLowerCase();
+    const name = (item.title || "無題の下書き").normalize("NFKC").toLowerCase();
     card.hidden = !terms.every(term => /^\d+手順$/.test(term)
       ? term === item.stepCount + "手順" : name.includes(term));
     if (!card.hidden) matches++;
@@ -577,8 +593,9 @@ jumpDrafts.addEventListener("click", () => {
   target?.focus({ preventScroll: true });
 });
 backToRecord.addEventListener("click", () => {
-  // On an editor failure the draft list is promoted above the start form.
-  if (draftSection.dataset.recovery === "true") mode.scrollIntoView({ block: "center" });
+  // A receipt or an editor error can push the form below the first screen.
+  const below = start.getBoundingClientRect().bottom + window.scrollY + 8 > window.innerHeight;
+  if (draftSection.dataset.recovery === "true" || below) mode.scrollIntoView({ block: "center" });
   else window.scrollTo({ top: 0 });
   mode.focus({ preventScroll: true });
 });
@@ -657,7 +674,11 @@ function createDraftCard(id) {
   icon.className = "draft-icon";
   icon.setAttribute("aria-hidden", "true");
   const content = document.createElement("div");
-  content.append(document.createElement("h3"), document.createElement("p"));
+  const flag = document.createElement("span");
+  flag.className = "draft-current";
+  flag.textContent = "今回の記録";
+  flag.hidden = true;
+  content.append(flag, document.createElement("h3"), document.createElement("p"));
   const open = document.createElement("button");
   open.type = "button";
   open.dataset.draftId = id;
@@ -666,6 +687,28 @@ function createDraftCard(id) {
     "開けませんでした。下書きはこの端末に残っています。もう一度「開く」を押してください。", open, "開く…"));
   card.append(icon, content, open);
   return card;
+}
+
+let markedDraft = null;
+
+function markDraft(card, current) {
+  const [, content, open] = card.children;
+  const [flag, title, detail] = content.children;
+  flag.hidden = !current;
+  card.dataset.current = String(current);
+  open.setAttribute("aria-label", (current ? "今回の記録、" : "") + `「${title.textContent}」を開く（${detail.textContent}）`);
+}
+
+function syncRecordingReceipt() {
+  const saved = !openRecording.hidden && !draftListUnavailable && localDrafts.find(item => item.id === finishedRecording?.id);
+  recordReceipt.hidden = !saved;
+  setText(receiptTitle, saved ? saved.title || "無題の下書き" : "");
+  setText(receiptSteps, saved ? saved.stepCount + "手順" : "");
+  const card = saved && [...drafts.children].find(item => item.dataset.draftId === saved.id);
+  if (markedDraft === card) return;
+  if (markedDraft) markDraft(markedDraft, false);
+  if (card) markDraft(card, true);
+  markedDraft = card;
 }
 
 function renderDrafts(items = []) {
@@ -683,18 +726,30 @@ function renderDrafts(items = []) {
   draftSection.hidden = jumpDrafts.hidden = !items.length;
   setText(document.querySelector("#jumpCount"), String(items.length));
   // Keep the first one to three recent drafts one click away.
-  draftFinder.hidden = backToRecord.hidden = items.length < 4 && !draftQuery && document.activeElement !== draftSearch;
+  draftFinder.hidden = items.length < 4 && !draftQuery && document.activeElement !== draftSearch;
+  // The same title, length and displayed minute can occur when drafts are copied.
+  // Number only indistinguishable rows. The stored id still decides which opens.
+  const identical = new Map();
   for (const [index, draft] of items.entries()) {
     const card = previous.get(draft.id) || createDraftCard(draft.id);
     previous.delete(draft.id);
-    const [, content, open] = card.children;
-    const [title, detail] = content.children;
+    const [, content] = card.children;
+    const [, title, detail] = content.children;
     const updatedAt = Date.parse(draft.updatedAt);
-    setText(title, draft.title || "無題の手順書");
+    setText(title, draft.title || "無題の下書き");
     setText(detail, draft.stepCount + "手順" + (Number.isFinite(updatedAt) ? " · " + draftTime.format(updatedAt) : ""));
-    open.setAttribute("aria-label", `「${title.textContent}」を開く（${detail.textContent}）`);
+    const key = JSON.stringify([title.textContent, detail.textContent]);
+    if (!identical.has(key)) identical.set(key, []);
+    identical.get(key).push(card);
     if (!drafts.children[index]) drafts.append(card);
     else if (drafts.children[index] !== card) drafts.insertBefore(card, drafts.children[index]);
+  }
+  for (const group of identical.values()) {
+    group.forEach((card, index) => {
+      const detail = card.children[1].children[2];
+      if (group.length > 1) setText(detail, detail.textContent + " · 同名 " + (index + 1) + "/" + group.length);
+      markDraft(card, card === markedDraft);
+    });
   }
   for (const removed of previous.values()) removed.remove();
   filterDrafts();
@@ -745,7 +800,7 @@ function showCaptureGuidance(state, waitingForRestore, active) {
   if (!active && finishedRecording) return showStatus(finishedRecording.message, finishedRecording.tone, true);
   // A partial recording needs attention even after the next status poll.
   if (!active && (status.getAttribute?.("data-tone") === "success" || status.getAttribute?.("data-saved") === "true")) return;
-  showStatus(active ? "画像は未加工です。編集時に個人情報が写っていないか確認してください。" : "");
+  showStatus(active ? "画像は未加工です。個人情報の写り込みを確認してください。" : "");
 }
 
 function renderStatus(state = {}, imageEntries = []) {
@@ -775,7 +830,7 @@ function renderStatus(state = {}, imageEntries = []) {
     reinjection_failed: "再開が必要です", cancel_failed: "取消を再試行", restore_pending: "復元が必要です"
   })[phase] || "準備完了");
   recordingState.setAttribute?.("data-phase", starting ? "starting" : phase);
-  start.setAttribute?.("aria-describedby", phase === "start_failed" ? "status privacy" : "privacy");
+  start.setAttribute?.("aria-describedby", phase === "start_failed" ? "status privacy privacyNote" : "privacy privacyNote");
   setText(liveTitle, state.phase === "recording" && !state.targetUnavailable ? "記録中の手順" : "ここまでの手順");
   setText(liveProgressLabel, state.phase === "recording" ? "現在の手順" : "最後に記録した手順");
   if (!operationInFlight) {
@@ -831,12 +886,12 @@ function renderStatus(state = {}, imageEntries = []) {
   }
   if (!state.events?.length) {
     setText(liveDescription, state.captureLimitReached ? "ここまでの記録を手順書にできます。"
-      : state.phase === "recording" ? "記録を始めたタブでクリックや入力をすると、ここに手順が追加されます。"
+      : state.phase === "recording" ? "記録タブでのクリックや入力が手順になります。"
       : state.phase === "paused" ? "再開すると、この続きから記録します。"
         : state.phase === "cancel_failed" ? "キャンセルを再試行してください。"
           : state.phase === "finish_failed" ? "終了をもう一度お試しください。"
             : "再開または終了を選んでください。");
-    setText(liveCurrentStatus, state.phase === "recording" && !outside ? "操作を待っています" : "手順はまだありません");
+    if (!eligibleCoverSession()) setText(liveCurrentStatus, state.phase === "recording" && !outside ? "操作を待っています" : "手順はまだありません");
     liveCurrentStatus.dataset.state = "queued";
   }
   showCaptureGuidance(state, waitingForRestore, active);
@@ -844,6 +899,7 @@ function renderStatus(state = {}, imageEntries = []) {
     retryStartAfterStatus = false;
     if (phase === "start_failed" && !start.disabled && document.activeElement === status && document.hasFocus()) {
       start.focus({ preventScroll: true });
+      start.scrollIntoView({ block: "nearest" });
     }
   }
 }
@@ -1005,6 +1061,7 @@ function syncCoverChoice() {
   coverOption.hidden = !eligible;
   saveCover.checked = Boolean(coverSessionId);
   saveCover.disabled = !eligible || operationInFlight;
+  if (eligible) setText(liveCurrentStatus, saveCover.checked ? "今終えると1枚撮影" : "今終えると画像なし");
   emptyDraftHint.hidden = !captureStateAvailable || finish.hidden || currentCaptureState.events?.length !== 0;
   setText(emptyDraftHint, saveCover.checked
     ? "終了時に表示中の画面を未加工で保存します。個人情報の写り込みにご注意ください。"
@@ -1033,6 +1090,7 @@ function syncControlAvailability() {
   openRecording.hidden = !finishedRecording || active || unavailable ||
     (!draftListUnavailable && !localDrafts.some(item => item.id === finishedRecording.id));
   openRecording.disabled = operationInFlight;
+  syncRecordingReceipt();
   setText(heading, openRecording.hidden || recordingState.getAttribute?.("data-phase") === "start_failed" ? "操作を記録" : "記録完了");
   if (!operationInFlight) setText(start, openRecording.hidden ? "記録を開始" : "新しい記録を開始");
   const outside = outsideRecordingTab(currentCaptureState);
@@ -1125,6 +1183,7 @@ async function withError(action, fallback, button, pendingLabel) {
       const target = !button.hidden && !button.disabled && button.getClientRects?.().length
         ? button : [returnToTab, pause, resume, restore, openRecording, start, finish].find((candidate) => !candidate.hidden && !candidate.disabled && candidate.getClientRects?.().length);
       target?.focus({ preventScroll: target !== openRecording });
+      if (target === start) start.scrollIntoView({ block: "nearest" });
     }
   }
 }

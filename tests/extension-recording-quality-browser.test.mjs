@@ -93,6 +93,11 @@ if (scenario === 'restore') fixture.state = {phase:'restore_pending',restorePend
 if (scenario === 'cancel_failed') fixture.state = {phase:'cancel_failed'};
 if (scenario === 'offline') fixture.statusFailure = true;
 if (scenario === 'drafts') fixture.drafts=[{id:'synthetic-draft',title:'経理部の月次申請内容を確認してから承認担当者へ引き継ぐための詳しい手順書',steps:[{},{}],screenshots:[{id:'image',dataUrl:image}]}];
+if (scenario === 'duplicates') {
+  fixture.drafts = ['2026-12-18T15:20:00Z', '2026-12-09T15:20:58Z', '2026-12-09T15:20:00Z'].map((updatedAt, i) => ({
+    id: 'revision-' + i, title: '予約を確定する', updatedAt, steps: [{}, {}]
+  }));
+}
 `;
 
 async function withBrowser(run) {
@@ -169,12 +174,17 @@ for (const surface of ["popup", "sidepanel"]) {
         await checkLayout(page);
       }
       await mode.selectOption("pc");
-      for (const [width, height, size] of [[280, 480, 20], [280, 600, 24], [320, 480, 16], [360, 600, 16]]) {
+      for (const [width, height, size] of [[320, 360, 16], [280, 320, 16], [280, 480, 20], [280, 600, 24], [320, 480, 16], [360, 600, 16]]) {
         await page.setViewportSize({ width, height });
         await page.evaluate(size => { document.documentElement.style.fontSize = size + "px"; }, size);
         await checkLayout(page);
         assert.ok(await flow.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().bottom <= innerHeight));
         assert.ok(await page.locator("#start").evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
+        assert.ok(await page.locator("#privacy").evaluate(warning => {
+          const note = warning.getBoundingClientRect(), action = document.querySelector("#start").getBoundingClientRect();
+          return warning.textContent.includes("画像は未加工で端末に残ります") && note.top >= 0 && note.bottom <= action.top &&
+            action.bottom + 5 <= innerHeight && document.elementFromPoint(note.x + 8, note.y + 8)?.closest("#privacy") === warning;
+        }), "raw image warning and start including the focus ring are visible before recording");
       }
       await mode.selectOption("tabletLandscape");
       assert.equal(await label.innerText(), "記録する画面", "at normal size the native value is sufficient");
@@ -195,6 +205,11 @@ for (const surface of ["popup", "sidepanel"]) {
       assert.deepEqual(await cue(status), motion === "reduce" ? ["none", 0, "1"] : ["saved-check", .16, "1"]);
       assert.equal(await status.evaluate(el => getComputedStyle(el).animationName), "none", "only the check moves");
       assert.equal(await state.evaluate(el => getComputedStyle(el, "::before").display), "none", "one success mark");
+      const receiptMotion = await page.locator("#recordReceipt").evaluate(el => {
+        const style = getComputedStyle(el);
+        return [style.animationName, Number.parseFloat(style.animationDuration)];
+      });
+      assert.deepEqual(receiptMotion, motion === "reduce" ? ["none", 0] : ["receipt-in", .15]);
       assert.deepEqual(await page.evaluate(() => fixture.openedIds), ["synthetic-draft"]);
     }
   }));
@@ -353,12 +368,31 @@ for (const surface of ["popup", "sidepanel"]) {
       fixture.otherDrafts = Array.from({ length: 6 }, (_, i) => ({
         id: "other-" + i, title: "別の下書き " + i, updatedAt: "2026-12-01T00:00:00Z", steps: [{}]
       }));
+      fixture.otherDrafts[0].title = "申請内容を確認する手順書";
+      fixture.otherDrafts[0].steps = [{}, {}];
     });
     await finish.press("Enter");
     await page.waitForSelector("#openRecording:enabled:focus");
     assert.equal(await page.evaluate(() => fixture.finishSession), "synthetic-session");
     assert.deepEqual(await page.evaluate(() => fixture.openedIds), ["synthetic-draft"]);
     assert.equal(await open.evaluate(node => getComputedStyle(node).animationName), "none");
+    const receipt = page.locator("#recordReceipt");
+    assert.ok(await receipt.isVisible());
+    assert.equal(await receipt.locator("#receiptTitle").textContent(), "申請内容を確認する手順書");
+    assert.equal(await receipt.locator("#receiptSteps").textContent(), "2手順");
+    assert.equal(await open.getAttribute("aria-describedby"), "status recordReceipt");
+    assert.equal(await receipt.evaluate(node => getComputedStyle(node).animationName), "none");
+    assert.match(await page.locator("#jumpDrafts").innerText(), /下書き7件を見る/);
+    if (surface === "sidepanel") {
+      const marked = page.locator('#drafts [data-current="true"]');
+      assert.equal(await marked.count(), 1);
+      assert.equal(await marked.getAttribute("data-draft-id"), "synthetic-draft");
+      assert.match(await marked.locator("button").getAttribute("aria-label"), /今回の記録/);
+      assert.equal(await page.locator('#drafts [data-draft-id=other-0] .draft-current:visible').count(), 0);
+    } else {
+      const options = await page.locator("#recentDraft option").evaluateAll(list => list.filter(opt => opt.label.includes("今回の記録")).map(opt => opt.value));
+      assert.deepEqual(options, ["synthetic-draft"]);
+    }
     assert.notEqual(await open.evaluate(node => getComputedStyle(node).backgroundColor),
       await start.evaluate(node => getComputedStyle(node).backgroundColor), "start is now the secondary action");
     for (const [width, height] of [[280,320], [320,384], [360,600], [440,740]]) {
@@ -370,13 +404,26 @@ for (const surface of ["popup", "sidepanel"]) {
       }), `reopen remains in view at ${width} × ${height}`);
       await page.screenshot({ path: resolve(evidence, `${surface}-saved-${width}.png`) });
     }
-    await page.locator("#jumpDrafts").click();
+    await page.locator("#jumpDrafts").press("Enter");
     if (surface === "sidepanel") {
+      await page.evaluate(() => {
+        const original = fixture.drafts.find(draft => draft.id === "synthetic-draft");
+        original.updatedAt = "2026-12-02T00:00:00Z";
+        original.title = "申請内容を確認する手順書（改訂後）";
+        original.steps.push({});
+      });
+      await page.waitForFunction(() => document.querySelector("#receiptSteps").textContent === "3手順");
+      assert.equal(await receipt.locator("#receiptTitle").textContent(), "申請内容を確認する手順書（改訂後）");
+      assert.equal(await page.locator("#drafts article:first-child[data-current=true]").getAttribute("data-draft-id"), "synthetic-draft");
+      assert.equal(await page.locator("#draftSearch:focus").count(), 1);
       await page.locator("#draftSearch").fill("別の下書き 3");
       assert.equal(await page.locator("#drafts button:visible").count(), 1);
     } else {
       await page.locator("#recentDraft").selectOption("other-3");
     }
+    assert.match(await receipt.locator("#receiptTitle").textContent(), /^申請内容を確認する手順書/);
+    await page.locator("#backToRecord").press("Enter");
+    assert.ok(await page.locator("#mode").evaluate(el => el === document.activeElement && el.getBoundingClientRect().bottom <= innerHeight));
     await page.evaluate(() => { fixture.tabsUnavailable = true; });
     await open.focus();
     await page.keyboard.press("Enter");
@@ -394,6 +441,8 @@ for (const surface of ["popup", "sidepanel"]) {
     await start.click();
     await finish.waitFor();
     assert.equal(await open.isVisible(), false);
+    assert.equal(await receipt.isVisible(), false);
+    assert.equal(await receipt.locator("#receiptTitle").textContent(), "");
     await page.locator("#cancel").click();
     await page.locator("#discardDialog .danger").click();
     await page.waitForSelector("#start:enabled");
@@ -404,6 +453,10 @@ for (const surface of ["popup", "sidepanel"]) {
     await page.locator("#jumpDrafts").click();
     assert.equal(await open.isVisible(), false, "a new view cannot identify a recording from draft order");
     assert.equal(await page.locator(surface === "popup" ? "#recentDraft:focus" : "#drafts button:focus").count(), 1);
+    assert.match(await page.locator("#jumpDrafts").innerText(), /下書き1件を見る/);
+    assert.equal(await receipt.isVisible(), false);
+    await page.locator("#backToRecord").press("Enter");
+    assert.equal(await page.locator("#mode:focus").count(), 1);
     assert.deepEqual(errors, []);
   }));
 
@@ -555,18 +608,22 @@ for (const surface of ["popup", "sidepanel"]) {
       await page.waitForFunction(n=>fixture.statusRequests>n,reads);
     }
     const failedStart=page.locator('#start');
-    assert.equal(await failedStart.getAttribute('aria-describedby'),'status privacy');
+    assert.ok(await failedStart.evaluate(el => {
+      const note=document.querySelector('#privacy').getBoundingClientRect(), rect=el.getBoundingClientRect();
+      return note.top>=0 && note.bottom<=rect.top && rect.bottom<=innerHeight-5;
+    }));
+    assert.equal(await failedStart.getAttribute('aria-describedby'),'status privacy privacyNote');
     assert.equal(await failedStart.evaluate(el=>el===document.activeElement),true);
     assert.equal(await page.locator('#finish').isVisible(),false);
     assert.equal(await page.locator('#status').getAttribute('data-tone'),'error');
-    assert.match(await page.locator('#status').textContent(),/保存先.*開始できません.*空き容量.*もう一度/);
+    assert.match(await page.locator('#status').textContent(),/保存先.*開始できません[\s\S]*空き容量.*もう一度/);
     assert.doesNotMatch(await page.locator('#status').textContent(),/SYNTHETIC|CAPTURE_|管理画面|アイコン/);
     await checkLayout(page);
     await page.evaluate(()=>{fixture.failure=fixture.startError=null;fixture.draftsFailure=false;});
     await page.locator('#start').press('Enter');
     await page.waitForFunction(()=>fixture.state.phase==='recording' && !document.querySelector('#finish').disabled);
     assert.doesNotMatch(await page.locator('#status').textContent(),/保存先|管理画面|タブが見つかりません/);
-    assert.equal(await failedStart.getAttribute('aria-describedby'),'privacy');
+    assert.equal(await failedStart.getAttribute('aria-describedby'),'privacy privacyNote');
     assert.equal(await page.evaluate(()=>fixture.urlReads),0);
     await page.goto(`${url}?scenario=offline`);
     await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('確認できません') || document.querySelector('#status').textContent.includes('読み込めません'));
@@ -578,6 +635,42 @@ for (const surface of ["popup", "sidepanel"]) {
 }
 
 for (const surface of ["popup", "sidepanel"]) {
+  test(`${surface} distinguishes same-title drafts by date or order on returning`, { timeout: 30_000 }, async () => withBrowser(async (browser, base) => {
+    const page = await browser.newPage({ viewport: { width: 280, height: 480 }, reducedMotion: "reduce" });
+    await page.goto(`${base}/${surface}/${surface}.html?scenario=duplicates`);
+    await page.waitForSelector("#jumpDrafts:enabled:visible");
+    await page.evaluate(() => { window.close = () => {}; document.documentElement.style.fontSize = "20px"; });
+    assert.ok(await page.locator("#recordReceipt").isHidden());
+    await page.locator("#jumpDrafts").press("Enter");
+    const labels = surface === "popup"
+      ? await page.locator("#recentDraft option").evaluateAll(options => options.map(item => item.label))
+      : await page.locator("#drafts button").evaluateAll(buttons => buttons.map(node => node.getAttribute("aria-label")));
+    assert.equal(new Set(labels).size, 3);
+    for (const value of labels) {
+      assert.match(value, /予約を確定する/);
+      assert.match(value, /2026\/12\//);
+      assert.doesNotMatch(value, /今回の記録|revision-/);
+    }
+    assert.notEqual(labels[0].match(/2026\/12\/\d+/)[0], labels[1].match(/2026\/12\/\d+/)[0]);
+    assert.doesNotMatch(labels[0], /同名/);
+    assert.match(labels[1], /同名 1\/2/);
+    assert.match(labels[2], /同名 2\/2/);
+    if (surface === "popup") {
+      const picker = page.locator("#recentDraft");
+      await picker.selectOption("revision-1");
+      assert.equal(await page.locator("#draftValue").textContent(), labels[1]);
+      await page.keyboard.press("Tab");
+      assert.ok(await page.locator("#openDraft").evaluate(node => node === document.activeElement));
+    } else {
+      await page.locator('#drafts [data-draft-id="revision-1"] button').focus();
+    }
+    await checkLayout(page);
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => fixture.openedIds.length > 0);
+    assert.deepEqual(await page.evaluate(() => fixture.openedIds), ["revision-1"]);
+    await page.close();
+  }));
+
   test(`${surface} confirms discard, binds it to one session and preserves responsive controls`, { timeout: 30_000 }, async () => withBrowser(async (browser, base) => {
     const page = await browser.newPage({ viewport: { width: 280, height: 560 }, reducedMotion: "reduce" });
     await page.goto(`${base}/${surface}/${surface}.html`);
@@ -628,6 +721,54 @@ for (const surface of ["popup", "sidepanel"]) {
     await page.close();
   }));
 }
+
+test("sidepanel explains the result of finishing with no steps above the scrolling list", { timeout: 30_000 }, async () => withBrowser(async (browser, base) => {
+  const page = await browser.newPage({ viewport: { width: 280, height: 480 }, reducedMotion: "reduce" });
+  await page.goto(base + "/sidepanel/sidepanel.html");
+  await page.waitForSelector("#start:enabled");
+  await page.locator("#start").press("Enter");
+  const status = page.locator("#liveCurrentStatus");
+  const cover = page.locator("#saveCover");
+  await page.waitForSelector("#saveCover:enabled:visible");
+  for (const [height, font] of [[320,16], [480,20], [600,24]]) {
+    await page.setViewportSize({width:280, height});
+    await page.evaluate(font => { document.documentElement.style.fontSize = font + "px"; }, font);
+    for (const checked of [false, true]) {
+      await cover.setChecked(checked);
+      await page.locator("#liveSection").evaluate(el => { el.scrollTop = el.scrollHeight; });
+      await checkLayout(page);
+      assert.match(await status.textContent(), checked ? /1枚撮影/ : /画像なし/);
+      assert.ok(await status.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        return box.top >= 0 && box.bottom < innerHeight && box.height <= parseFloat(getComputedStyle(el).lineHeight) + 1 &&
+          document.elementFromPoint(box.x + 4, box.y + 4) === el;
+      }), "the result remains visible on a single line");
+    }
+  }
+  await page.locator("#pause").press("Enter");
+  await page.waitForSelector("#resume:enabled:visible");
+  assert.ok(await cover.isHidden());
+  assert.doesNotMatch(await status.textContent(), /1枚撮影/);
+  await page.locator("#resume").press("Enter");
+  await page.waitForSelector("#saveCover:visible");
+  assert.ok(!(await cover.isChecked()));
+  assert.match(await status.textContent(), /画像なし/);
+  const notice = page.locator("#status");
+  await page.setViewportSize({ width: 280, height: 320 });
+  await page.waitForFunction(() => {
+    const node = document.querySelector("#status");
+    return node.tabIndex === 0 && node.scrollHeight > node.clientHeight;
+  });
+  await page.locator("#liveSection").focus();
+  await page.keyboard.press("Shift+Tab");
+  assert.ok(await notice.evaluate(node => node === document.activeElement));
+  await page.keyboard.press("End");
+  await page.waitForFunction(() => document.querySelector("#status").scrollTop > 0);
+  await page.setViewportSize({ width: 420, height: 820 });
+  await page.waitForFunction(() => document.querySelector("#status").tabIndex === -1);
+  assert.ok(await notice.evaluate(node => node === document.activeElement), "fitting the notice does not move focus");
+  await page.close();
+}));
 
 test("popup shows the selected draft's full suffix before opening it and through retry", { timeout: 30_000 }, async () => withBrowser(async (browser, base) => {
   const page = await browser.newPage({ viewport: { width: 280, height: 360 }, reducedMotion: "reduce" });
@@ -696,6 +837,8 @@ test("popup shows the selected draft's full suffix before opening it and through
   await picker.selectOption("copy-4");
   await checkTitle(extreme);
   await page.locator("#start").focus();
+  await page.keyboard.press("Tab");
+  assert.ok(await page.locator("#backToRecord").evaluate(el => el === document.activeElement));
   await page.keyboard.press("Tab");
   assert.ok(await picker.evaluate(el => el === document.activeElement));
   await checkTitle(extreme);
@@ -1026,7 +1169,7 @@ for(const surface of ['popup','sidepanel']) {
     assert.doesNotMatch(denied.elements.get('#status').textContent,/SYNTHETIC|見つかりません/);
     const changed=await recordingHarness(surface,{}, {startError:'CAPTURE_TARGET_CHANGED'});
     await changed.click('#start');
-    assert.match(changed.elements.get('#status').textContent,/切り替わった.*もう一度開始/);
+    assert.match(changed.elements.get('#status').textContent,/切り替わりました[\s\S]*もう一度開始/);
     assert.equal(changed.elements.get('#start').disabled,false);
     const resize=await recordingHarness(surface,{}, {startError:'RESPONSIVE_VIEWPORT_UNAVAILABLE'});
     resize.elements.get('#mode').value='smartphonePortrait';
@@ -1088,7 +1231,7 @@ test('unit: a blocked draft list cannot freeze start or mask a definite write fa
   assert.match(view.elements.get('#status').textContent,/一覧を読み込めません/);
   assert.equal(view.elements.get('#start').disabled,false);
   await view.click('#start');
-  assert.match(view.elements.get('#status').textContent,/保存先.*開始できません.*もう一度/);
+  assert.match(view.elements.get('#status').textContent,/保存先.*開始できません[\s\S]*もう一度/);
   assert.equal(view.elements.get('#start').disabled,false);
   assert.equal(view.elements.get('#finish').hidden,true);
 });

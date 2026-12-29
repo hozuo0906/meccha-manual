@@ -5,6 +5,9 @@ const modeBadge = document.querySelector("#modeBadge");
 const start = document.querySelector("#start");
 const heading = document.querySelector(".intro h1");
 const openRecording = document.querySelector("#openRecording");
+const recordReceipt = document.querySelector("#recordReceipt");
+const receiptTitle = document.querySelector("#receiptTitle");
+const receiptSteps = document.querySelector("#receiptSteps");
 const jumpDrafts = document.querySelector("#jumpDrafts");
 const finish = document.querySelector("#finish");
 const pause = document.querySelector("#pause");
@@ -27,6 +30,24 @@ let captureStateAvailable = false;
 // Keep the acknowledged id only for this view. Reopening the popup gives a
 // choice of local drafts, never a guessed link to the most recently edited one.
 let finishedDraftId = null;
+const draftLabels = new WeakMap();
+let markedOption = null;
+let listAvailable = false;
+
+function syncRecordingReceipt() {
+  const option = !openRecording.hidden && listAvailable
+    ? [...(recentDraft.options || [])].find(item => item.value === finishedDraftId) : null;
+  const saved = draftLabels.get(option);
+  recordReceipt.hidden = !saved;
+  receiptTitle.textContent = saved?.title || "";
+  receiptSteps.textContent = saved ? saved.count + "手順" : "";
+  if (markedOption === option) return;
+  markedOption?.removeAttribute?.("label");
+  if (option) option.label = "今回の記録 · " + option.textContent;
+  markedOption = option;
+  const selected = recentDraft.selectedOptions?.[0];
+  draftValue.textContent = selected?.label || selected?.textContent || "";
+}
 
 function syncDraftRecoveryPlacement(recovery = false) {
   const promote = recovery && !draftSection.hidden;
@@ -41,6 +62,7 @@ function syncControlAvailability() {
   recentDraft.disabled = operationInFlight;
   openDraft.disabled = operationInFlight || !recentDraft.value;
   openRecording.hidden = start.hidden || !finishedDraftId;
+  syncRecordingReceipt();
   openRecording.disabled = jumpDrafts.disabled = operationInFlight;
   heading.textContent = openRecording.hidden || recordingState.getAttribute?.("data-phase") === "start_failed" ? "操作を記録" : "記録完了";
   if (!operationInFlight) start.textContent = openRecording.hidden ? "記録を開始" : "新しい記録を開始";
@@ -93,7 +115,10 @@ async function withBusy(button, label, action) {
           keepDraftChoiceVisible();
         }
       } else if (status.textContent.includes("編集画面を開けません")) status.focus?.();
-      else if (!button.hidden && !button.disabled && button.getClientRects?.().length) button.focus({ preventScroll: true });
+      else if (!button.hidden && !button.disabled && button.getClientRects?.().length) {
+        button.focus({ preventScroll: true });
+        if (button === start) start.scrollIntoView({ block: "nearest" });
+      }
       else [pause, resume, restore, finish, openRecording, jumpDrafts, start].find((target) => !target.hidden && !target.disabled && target.getClientRects?.().length)?.focus();
     }
   }
@@ -115,7 +140,7 @@ function renderCaptureState(state = {}) {
   if (active || state.phase === "starting" || (state.sessionId && state.sessionId !== finishedDraftId)) finishedDraftId = null;
   recordingState.textContent = ({ recording: "操作を記録中", paused: "一時停止中", finish_failed: "終了できません", reinjection_failed: "再開が必要", cancel_failed: "取消を再試行", restore_pending: "復元が必要" })[phase] || (finishedDraftId ? "下書き保存済み" : "準備完了");
   recordingState.setAttribute?.("data-phase", phase);
-  start.setAttribute?.("aria-describedby", "privacy");
+  start.setAttribute?.("aria-describedby", "privacy privacyNote");
   status.setAttribute?.("data-tone", phase.endsWith("_failed") ? "error" : waitingForRestore || state.captureLimitReached ? "warning" : "info");
   if (state.mode) mode.value = state.mode;
   modeBadge.textContent = state.mode === "pc" ? "PC" : state.mode ? mode.selectedOptions?.[0]?.textContent || "" : "";
@@ -223,8 +248,8 @@ function showSelectedDraft() {
   clearDraftError();
   openDraft.disabled = operationInFlight || !recentDraft.value;
   const selected = recentDraft.selectedOptions?.[0];
-  draftValue.textContent = selected?.textContent || "";
-  const details = selected?.title;
+  draftValue.textContent = selected?.label || selected?.textContent || "";
+  const details = draftLabels.get(selected)?.dated ? "" : selected?.title;
   recentDetails.hidden = !details;
   recentDetails.textContent = details || "";
 }
@@ -235,6 +260,12 @@ recentDraft.addEventListener("change", () => {
 recentDraft.addEventListener("focus", () => {
   if (recentDraft.matches(":focus-visible")) keepDraftChoiceVisible();
 });
+document.querySelector("#backToRecord").addEventListener("click", () => {
+  if (start.hidden) return;
+  mode.scrollIntoView({ block: "center" });
+  mode.focus({ preventScroll: true });
+});
+
 jumpDrafts.addEventListener("click", () => {
   draftSection.scrollIntoView({ block: "start" });
   recentDraft.focus({ preventScroll: true });
@@ -247,6 +278,7 @@ async function refreshDrafts(selectedId) {
     recentDraft.replaceChildren();
     document.querySelector("#draftCount").textContent = String(drafts.length);
     document.querySelector("#jumpCount").textContent = String(drafts.length);
+    const byLabel = new Map();
     for (const draft of drafts) {
       const option = document.createElement("option");
       option.value = draft.id;
@@ -254,10 +286,31 @@ async function refreshDrafts(selectedId) {
       const updated = Date.parse(draft.updatedAt);
       const title = typeof draft.title === "string" ? draft.title.trim() : "";
       option.textContent = count + "手順 · " + (title || "無題の下書き");
+      draftLabels.set(option, { count, title: title || "無題の下書き" });
       option.title = Number.isFinite(updated) ? new Date(updated).toLocaleString("ja-JP", {
-        year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit"
+        year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23"
       }) + " 更新" : "";
+      if (!byLabel.has(option.textContent)) byLabel.set(option.textContent, []);
+      byLabel.get(option.textContent).push(option);
       recentDraft.append(option);
+    }
+    // Native pickers may clip long titles. Put the distinguishing data first
+    // and include it in the keyboard and screen-reader value, not just a tooltip.
+    for (const group of byLabel.values()) {
+      if (group.length < 2) continue;
+      // Match the panel's numbering within each displayed minute.
+      const byMinute = new Map();
+      for (const item of group) {
+        if (!byMinute.has(item.title)) byMinute.set(item.title, []);
+        byMinute.get(item.title).push(item);
+      }
+      for (const tied of byMinute.values()) {
+        tied.forEach((item, index) => {
+          const order = tied.length > 1 ? "同名 " + (index + 1) + "/" + tied.length + " · " : "";
+          item.textContent = order + (item.title || "更新日時不明") + " · " + item.textContent;
+          draftLabels.get(item).dated = true;
+        });
+      }
     }
     // A refresh after a failed open must never select another draft for retry.
     if (selectedId) {
@@ -274,10 +327,14 @@ async function refreshDrafts(selectedId) {
         if (captureStateAvailable) renderCaptureState(currentCaptureState);
       }
     }
+    listAvailable = true;
+    syncRecordingReceipt();
     showSelectedDraft();
     jumpDrafts.hidden = draftSection.hidden = drafts.length === 0;
     return { available: true, count: drafts.length };
   } catch {
+    listAvailable = false;
+    syncRecordingReceipt();
     if (!selectedId) jumpDrafts.hidden = draftSection.hidden = true;
     return { available: false, count: 0 };
   }
@@ -302,11 +359,11 @@ start.addEventListener("click", () => withBusy(start, "記録を開始してい�
     recordingState.textContent = "開始できません";
     recordingState.setAttribute?.("data-phase", "start_failed");
     status.setAttribute?.("data-tone", "error");
-    start.setAttribute?.("aria-describedby", "status privacy");
-    if (error?.message === "CAPTURE_STORAGE_UNAVAILABLE") status.textContent = "画像と下書きの保存先を確認できず、記録を開始できませんでした。端末の空き容量を確認し、もう一度開始してください。";
+    start.setAttribute?.("aria-describedby", "status privacy privacyNote");
+    if (error?.message === "CAPTURE_STORAGE_UNAVAILABLE") status.textContent = "保存先を確認できず、開始できません。\n空き容量を確かめ、もう一度開始してください。";
     else if (error?.message === "RESPONSIVE_VIEWPORT_UNAVAILABLE") status.textContent = "画面を指定のサイズに調整できません。別の向きか「PC」を選んでください。";
     else if (error?.message === "NO_ACTIVE_TAB") status.textContent = "記録するタブが見つかりません。\n" + SITE_GUIDANCE;
-    else if (error?.message === "CAPTURE_TARGET_CHANGED") status.textContent = "記録するタブやページが切り替わったため、開始を見送りました。記録したい画面に戻って、もう一度開始してください。";
+    else if (error?.message === "CAPTURE_TARGET_CHANGED") status.textContent = "記録する画面が切り替わりました。\n元の画面で、もう一度開始してください。";
     else status.textContent = SITE_GUIDANCE;
   }
 }));
