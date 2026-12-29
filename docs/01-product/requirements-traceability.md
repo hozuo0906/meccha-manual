@@ -2,6 +2,13 @@
 
 Status: Accepted
 
+## 2026-12-29 記録の入口と担当交代（DEC-131）
+
+| 要件 | 操作と条件 | 検査 |
+|---|---|---|
+| FR-001、002、004、022、NFR-001、007、AC-069 | [原稿一覧](../05-api/api-contracts.md)で本人の保存先と閲覧範囲を確認。所属なし、同名の所属先、個人ワークスペースを利用できない場合、記録を始める前の案内を分ける | app-auth、cloud-manual-c、product-auth-browser、cloud-manual-ui-browser |
+| FR-002、003、013、NFR-001、004、007、AC-066、070 | [担当者の交代](../09-delivery/tsm-author-reader-2026-12-28.md)。権限の再確認、番号とURLのコピー、期限切れの表示、停止結果の照会。管理対象の選択だけでは一覧を検索しない | product-auth-browser、cloud-manual-sharing-ui、app-auth |
+
 ## 2026-12-29 確定した操作文と練習の読み返し（DEC-130）
 
 | 要件 | 使う場面と契約 | 回帰検査 |

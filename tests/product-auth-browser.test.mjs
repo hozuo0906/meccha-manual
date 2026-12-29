@@ -126,32 +126,48 @@ test("配布リンクの管理は選択先だけを明示検索し、停止後�
       shareLinkId: "00000000-0000-4000-8000-00000000040" + n,
       issuedTitle: "【第2版】TSMで明日の仮予約を確定する",
       currentTitle: "改訂中の手順書 <em>予約</em>",
-      createdAt: "2026-12-01T00:00:00.000Z", expiresAt: "2026-12-08T00:00:00.000Z"
+      createdAt: "2026-12-01T00:00:00.000Z", expiresAt: new Date(Date.now() - 60_000).toISOString()
     });
     const old = issue(1), replacement = issue(2);
+    replacement.expiresAt = new Date(Date.now() + 3_600_000).toISOString();
+    let firstUse = true, memberRole = "admin", memberReads = 0, delayedMembers = null;
     let active = old, searches = [], stops = [], checks = 0, errors = [];
     let deny = false, hold = null, lost = false;
     let emptyLast = false, scope = "workspace", holdCheck = null, holdStop = null;
     const path = "/api/workspaces/" + team.id;
     const stopPath = path + "/manuals/" + old.manualId + "/share-links";
     page.on("pageerror", error => errors.push(error.name));
+    await page.addInitScript(() => {
+      globalThis.__receipts = [];
+      Object.defineProperty(navigator, "clipboard", { configurable:true, value:{ writeText:async text => {
+        if (globalThis.__blocked) throw new DOMException("blocked", "NotAllowedError");
+        globalThis.__receipts.push(text);
+      } } });
+    });
     await page.route("**/*", async route => {
       const request = route.request();
       const url = new URL(request.url());
       const method = request.method();
       if (url.origin !== origin) { errors.push("unexpected origin"); return route.abort(); }
       if (url.pathname === "/api/session") return route.fulfill({ json: { authMode: "product", user: { id: actor },
-        workspaces: [personal, team], members: { status: "ready" }, manuals: { status: "ready" } } });
+        workspaces: firstUse ? [] : [personal, team], members: { status: "ready" }, manuals: { status: "ready" } } });
       if (url.pathname.startsWith("/api/workspaces/")) {
         const headers = await request.allHeaders();
+        if (url.pathname === path + "/members" && method === "GET") {
+          if (url.search) errors.push("unexpected member query");
+          memberReads++;
+          if (delayedMembers) await delayedMembers.promise;
+          return route.fulfill({ json: { workspaceId:team.id, currentUserRole:memberRole, members:[] } });
+        }
         if (url.search || headers["x-expected-user-id"] !== actor) errors.push("invalid management request");
         if (url.pathname === path + "/share-links/search" && method === "POST") {
           const { query, after } = request.postDataJSON();
           searches.push({ query, after });
           if (hold && query === "遅い検索") await hold.promise;
           if (deny) return route.fulfill({ status: 403, json: { code: "SHARE_SESSION_CHANGED" } });
+          if (memberRole === "viewer") return route.fulfill({status:403, json:{code:"ACCESS_FORBIDDEN"}});
           const second = after?.shareLinkId === old.shareLinkId;
-          const items = second && emptyLast ? [] : query === "遅い検索" ? [{ ...old, issuedTitle: "古い結果" }]
+          const items = query === "同じ題名" ? [old, replacement] : second && emptyLast ? [] : query === "遅い検索" ? [{ ...old, issuedTitle: "古い結果" }]
             : query === old.shareLinkId && active !== old ? [] : second ? [replacement] : active ? [active] : [];
           const next = active === old && !second ? { createdAt: old.createdAt, shareLinkId: old.shareLinkId } : null;
           return route.fulfill({ json: { workspaceId: team.id, scope, items, next } });
@@ -172,6 +188,7 @@ test("配布リンクの管理は選択先だけを明示検索し、停止後�
           if (headers["x-share-check-id"] !== stops.at(-1)?.shareLinkId) errors.push("wrong receipt");
           if (holdCheck) await holdCheck.promise;
           if (deny) return route.fulfill({ status: 403, json: { code: "SHARE_SESSION_CHANGED" } });
+          if (memberRole === "viewer") return route.fulfill({status:403, json:{code:"ACCESS_FORBIDDEN"}});
           return route.fulfill({ json: { share: active || { ...replacement, revokedAt: "2026-12-07T00:00:00.000Z" } } });
         }
         errors.push("unexpected workspace operation");
@@ -180,10 +197,60 @@ test("配布リンクの管理は選択先だけを明示検索し、停止後�
       const response = await worker.fetch(browserRequest(route), {}, {});
       return route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: Buffer.from(await response.arrayBuffer()) });
     });
+    await page.goto(origin + "/#recording-guide");
+    const recording = page.locator("#recording-guide[open]");
+    await recording.waitFor();
+    assert.match(await recording.innerText(), /社内の管理者/);
+    await recording.locator("#recording-installed").press("Enter");
+    assert.equal(await recording.locator("#recording-site:focus").count(), 1);
+    await page.keyboard.press("Escape");
+    assert.match(await page.locator(".draft-entry").innerText(), /初回保存時.*[\s\S]*保存先のメンバーも原稿を閲覧/);
+    assert.equal(await page.locator(".draft-action").getAttribute("href"), "/manuals/sample");
+    assert.equal(await page.locator(".draft-entry .recording-help:focus").count(), 1);
+    assert.equal(memberReads + searches.length + stops.length, 0);
+    firstUse = false;
+    await page.goto("about:blank");
     await page.goto(origin + "/#workspace-shares");
     const open = page.locator("#workspace-shares");
     await open.waitFor();
+    const guide = page.getByRole("button", { name: "操作を記録するには" });
+    const draft = page.getByRole("link", { name: "保存した原稿を開く" });
+    assert.equal(await guide.count(), 1);
+    assert.equal(await page.getByRole("group", { name:"現在の利用状況" }).count(), 1);
+    assert.equal(await guide.evaluate(el => document.getElementById(el.getAttribute("aria-controls"))?.tagName), "DIALOG");
+    assert.equal(await draft.getAttribute("href"), "/manuals");
+    for (const width of [568, 480, 430]) {
+      await page.setViewportSize({width, height:320});
+      await page.evaluate(() => window.scrollTo(0,0));
+      for (const action of [guide, draft]) assert.ok(await action.evaluate(el => {
+        const r = el.getBoundingClientRect();
+        return r.top >= 0 && r.bottom <= innerHeight && r.height >= 44 && r.width >= 44;
+      }), width + "pxの初期表示で作成と原稿の入口が見える");
+    }
+    await page.setViewportSize({width:320, height:568});
+    await guide.click();
+    await page.getByRole("dialog", { name: "操作を記録するには" }).waitFor();
+    await page.keyboard.press("Escape");
+    assert.ok(await guide.evaluate(button => document.activeElement === button));
+    assert.equal(await page.locator(".selected-name bdi").last().innerText(), personal.slug);
+    await page.locator("#workspace-name").fill("初めての研修");
+    await page.locator("#workspace-slug").fill("first-training");
     await page.locator("#current-workspace").selectOption(team.id);
+    assert.equal(await draft.getAttribute("href"), "/manuals", "管理対象を変えても自分の原稿を開く");
+    assert.equal(await page.locator(".selected-name bdi").last().innerText(), team.slug);
+    assert.match(await page.locator("#current-workspace option:checked").innerText(), /^tsm-team/);
+    assert.ok((await page.locator("#shell-message").innerText()).includes(team.slug));
+    assert.equal(await page.locator("#workspace-name").inputValue(), "初めての研修");
+    assert.equal(await page.locator("#workspace-slug").inputValue(), "first-training");
+    assert.equal(await page.locator(".selection-updated").evaluate(el => getComputedStyle(el).animationName), "none");
+    await page.locator("#members-nav-button").focus();
+    await page.keyboard.press("Enter");
+    assert.equal(await page.locator("#members-heading:focus").count(), 1);
+    assert.ok((await page.locator(".members-section").innerText()).includes(team.slug));
+    await page.locator("#workspace-nav-button").click();
+    assert.equal(await page.locator("#workspace-heading:focus").count(), 1);
+    assert.equal(await page.locator("#workspace-name").inputValue(), "初めての研修");
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     assert.equal(searches.length, 0, "choosing a workspace does not list links");
     await open.tap();
     const dialog = page.locator("#share-inventory");
@@ -195,6 +262,24 @@ test("配布リンクの管理は選択先だけを明示検索し、停止後�
     assert.match(await item.innerText(), /期限切れ・未停止/);
     assert.ok((await item.innerText()).includes(old.currentTitle));
     const number = item.locator(".inventory-id span");
+    assert.match(await dialog.innerText(), /引き継ぎには控え番号を渡します/);
+    const copy = item.getByRole("button", { name: /^控え番号をコピー/ });
+    await copy.tap();
+    await item.locator(".inventory-copy-result").filter({hasText:"控え番号だけをコピーしました"}).waitFor();
+    assert.match(await item.locator(".inventory-copy-result").innerText(), /期限は切れています。照合用/);
+    assert.equal(await number.locator("b").innerText(), old.shareLinkId.slice(-8));
+    assert.deepEqual(await item.locator(".inventory-suffix:visible").allTextContents(), Array(2).fill("末尾 " + old.shareLinkId.slice(-8)));
+    assert.ok(await dialog.locator(".inventory-target").evaluate(el => {
+      const rect=el.getBoundingClientRect();
+      return rect.top>=0 && rect.bottom<=innerHeight && rect.bottom<=document.querySelector(".inventory-body").getBoundingClientRect().top+1;
+    }), "スクロール中も管理対象のIDを確認できる");
+    assert.deepEqual(await page.evaluate(() => globalThis.__receipts), [old.shareLinkId]);
+    assert.equal(stops.length, 0, "コピーだけでは停止しない");
+    await page.evaluate(() => { globalThis.__blocked = true; });
+    await copy.tap();
+    await item.locator(".inventory-copy-result[data-error]").waitFor();
+    assert.equal(await page.evaluate(() => window.getSelection().toString()), old.shareLinkId);
+    assert.deepEqual(await page.evaluate(() => globalThis.__receipts), [old.shareLinkId]);
     await number.selectText();
     assert.equal(await page.evaluate(() => getSelection().toString()), old.shareLinkId);
     await query.fill(await number.innerText());
@@ -202,6 +287,24 @@ test("配布リンクの管理は選択先だけを明示検索し、停止後�
     await query.press("Enter");
     await item.filter({ hasText: old.shareLinkId }).waitFor();
     assert.equal(await item.locator("em").count(), 0);
+    await query.fill("同じ題名");
+    await query.press("Enter");
+    await item.nth(1).waitFor();
+    assert.match(await item.nth(1).innerText(), /期限内・未停止/);
+    await page.evaluate(() => { globalThis.__blocked = false; });
+    await copy.first().tap();
+    await item.first().locator(".inventory-copy-result").filter({hasText:"コピーしました"}).waitFor();
+    await copy.nth(1).tap();
+    await item.nth(1).locator(".inventory-copy-result").filter({hasText:"コピーしました"}).waitFor();
+    assert.doesNotMatch(await item.nth(1).locator(".inventory-copy-result").innerText(), /期限は切れ/);
+    assert.equal(await item.first().locator(".inventory-copy-result").textContent(), "", "前の番号に成功表示を残さない");
+    assert.deepEqual(await page.evaluate(() => globalThis.__receipts), [old.shareLinkId, old.shareLinkId, replacement.shareLinkId]);
+    await item.first().locator(".inventory-id span").dispatchEvent("copy", { bubbles:true });
+    assert.equal(await item.nth(1).locator(".inventory-copy-result").textContent(), "");
+    assert.equal(stops.length, 0);
+    await query.fill(old.shareLinkId);
+    await query.press("Enter");
+    await item.waitFor();
     assert.ok(await dialog.evaluate(d => d.scrollWidth <= d.clientWidth && d.querySelector(".inventory-body").scrollWidth <= d.clientWidth));
     await dialog.getByText("次の20件").tap();
     await item.filter({hasText: replacement.shareLinkId}).waitFor();
@@ -218,7 +321,7 @@ test("配布リンクの管理は選択先だけを明示検索し、停止後�
     await item.filter({ hasText: old.shareLinkId }).waitFor();
     assert.equal(searches.at(-1).after, undefined);
     scope = "workspace";
-    await item.getByRole("button").tap();
+    await item.getByRole("button", {name:/^停止の確認/}).tap();
     const confirmation = dialog.locator(".inventory-verify");
     assert.ok((await confirmation.innerText()).includes(old.shareLinkId));
     await dialog.getByText("一覧に戻る").tap();
@@ -241,7 +344,7 @@ test("配布リンクの管理は選択先だけを明示検索し、停止後�
     await query.fill(old.shareLinkId);
     await query.press("Enter");
     await item.waitFor();
-    await item.getByRole("button").click();
+    await item.getByRole("button", {name:/^停止の確認/}).click();
     holdStop = Promise.withResolvers();
     const launched = page.waitForRequest(r => r.url().endsWith(stopPath) && r.method() === "DELETE");
     await dialog.getByText("このリンクを停止").click();
@@ -250,6 +353,28 @@ test("配布リンクの管理は選択先だけを明示検索し、停止後�
     await dialog.waitFor({ state: "detached" });
     assert.match(await open.innerText(), /停止状況を確認/);
     const beforeReopen = searches.length;
+    await page.locator("#current-workspace").selectOption(personal.id);
+    assert.doesNotMatch(await open.innerText(), /停止状況を確認/);
+    await page.locator("#current-workspace").selectOption(team.id);
+    assert.match(await open.innerText(), /停止状況を確認/);
+    await page.locator("#members-reload-button").click();
+    await page.locator("#member-add-form").waitFor();
+    assert.equal(await page.locator("#workspace-name").inputValue(), "初めての研修", "メンバーを開いても作成中の名前を保持する");
+    assert.match(await page.locator("#member-shares").innerText(), /停止状況を確認/);
+    delayedMembers = Promise.withResolvers();
+    await page.locator("#reload-button").click();
+    await page.locator("#members-loading-status").waitFor();
+    assert.equal(await page.locator("#member-add-form").count(), 0);
+    assert.doesNotMatch(await page.locator(".context-summary").innerText(), /管理者/);
+    await page.locator("#workspace-name").fill("受付の研修");
+    delayedMembers.resolve();
+    await page.locator(".context-summary").filter({hasText:"管理者"}).waitFor();
+    assert.equal(memberReads, 2);
+    assert.equal(await page.locator("#member-add-form, #member-shares").count(), 2);
+    assert.equal(await page.locator("#workspace-name").inputValue(), "受付の研修", "権限の再確認中も最新の入力を保つ");
+    assert.match(await open.innerText(), /停止状況を確認/);
+    assert.equal(checks, 0);
+    assert.equal(searches.length, beforeReopen);
     await open.click();
     await state.filter({ hasText: "状況を確認しています" }).waitFor();
     assert.equal(await item.count(), 0);
@@ -264,7 +389,7 @@ test("配布リンクの管理は選択先だけを明示検索し、停止後�
     assert.equal(searches.at(-1).query, replacement.shareLinkId);
     assert.equal(stops.length, 1);
     lost = true;
-    await item.getByRole("button").click();
+    await item.getByRole("button", {name:/^停止の確認/}).click();
     await dialog.getByText("このリンクを停止").click();
     await state.filter({ hasText: "停止状況を確認できません" }).waitFor();
     const hide = async hidden => page.evaluate(value => {
@@ -287,6 +412,7 @@ test("配布リンクの管理は選択先だけを明示検索し、停止後�
     assert.equal(checks, 3, "復帰時は古い照会結果を使わず、同じ原稿で再確認");
     assert.deepEqual(stops, [old, replacement].map(e => ({ shareLinkId: e.shareLinkId })));
     assert.doesNotMatch(await open.textContent(), /停止状況を確認/);
+    assert.equal(await dialog.locator(".inventory-stopped-title").count(), 0, "画面復帰時に前の題名を復元しない");
     assert.ok((await dialog.innerText()).includes(replacement.shareLinkId));
     await hide(true);
     deny = true;
@@ -302,6 +428,17 @@ test("配布リンクの管理は選択先だけを明示検索し、停止後�
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "detached" });
     assert.ok(await open.evaluate(b => b === document.activeElement));
+    deny = false;
+    memberRole = "viewer";
+    await page.locator("#reload-button").click();
+    await page.locator(".context-summary").filter({hasText:"閲覧者"}).waitFor();
+    assert.equal(memberReads, 3);
+    assert.equal(await page.locator("#member-add-form, #member-shares").count(), 0);
+    await open.click();
+    await state.filter({hasText:"確認する権限がありません"}).waitFor();
+    assert.equal(await dialog.locator(".inventory-id, .inventory-item, .stop").count(), 0);
+    assert.ok(!(await dialog.textContent()).includes(team.slug));
+    assert.equal(stops.length, 2);
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 });

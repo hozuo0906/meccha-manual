@@ -109,6 +109,10 @@ callback後のD1 bootstrap拒否は、disabled identityなら`403 AUTH_IDENTITY_
 
 製品認証を使う `GET /manuals` のHTML要求が `401 SESSION_REQUIRED` となる場合、cookieを発行・消去せず、`no-store` の302で固定 `/?return=%2Fmanuals` へ戻す。JSON要求と業務APIの401、Access assertionの拒否、403、storageの503はredirectへ変えない。passwordフォーム表示済みのprovider設定再取得では入力値とフォーカスを保持し、初めてフォームを表示するときだけメール欄へ初期フォーカスを置く。
 
+認証済みのD1環境で `GET /manuals` が `personal_workspace_unavailable` となった場合、`Accept` に `text/html` が含まれる要求には、初回の保存と保存時のアカウントの確認を案内する日本語HTMLを返す。HTTP 403、`Cache-Control: no-store` を保つ。その他の要求は従来の403と `PERSONAL_WORKSPACE_UNAVAILABLE` を返す。GETで保存先や原稿を作成しない。
+
+一覧のHTMLに表示する保存先名とURL用IDは、認証した本人の個人ワークスペースIDと同じ取得結果から出力用にエスケープする。管理対象を選び直してもこのIDは変わらない。`/#recording-guide` は記録方法を開き、`/#workspace-shares` は配布リンクの入口にフォーカスを移す。いずれもフラグメントだけで記録、リンク検索、発行、停止を実行しない。
+
 ## 共通
 
 - 保護APIの認証主体はWorkerが検証したCloudflare Access application JWTとする。

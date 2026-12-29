@@ -1021,7 +1021,7 @@ test("D1の参加先を選んでも一覧は自分の保存先を示し、管理
       assert.match(html, /閲覧者も、ここに保存した原稿を読めます/u);
       assert.match(html, /共有を停止.*停止の完了を確認.*権限を戻すと、停止していないリンクが再び使える/u);
       assert.match(html, /リンクを発行した人か管理できる人に停止を依頼/u);
-      assert.match(html, /id="member-shares">この保存先の配布リンクを確認/u);
+      assert.match(html, /id="member-shares">配布リンクを確認・停止/u);
       assert.equal(html.includes("退任時は新しい管理責任者に利用停止を依頼"), role === "owner");
       for (const action of role === "owner" ? ["save", "stop", "transfer"] : ["save", "stop"]) {
         assert.match(html, new RegExp(`id="member-${action}-${editor.userId}"[^>]*aria-describedby="member-handoff-note"`));
@@ -1705,8 +1705,9 @@ test("active所属がなくなったら保存済みworkspace選択を削除す�
 });
 
 test("一覧更新失敗では表示済み一覧・選択・入力内容を保持する", async () => {
+  const request = deferred();
   const { api, element, app } = createHarness({
-    fetch: async () => { throw new Error("offline"); }
+    fetch: () => request.promise
   });
   const session = {
     user: { id: "user-1", email: "user@example.invalid" },
@@ -1718,12 +1719,16 @@ test("一覧更新失敗では表示済み一覧・選択・入力内容を保�
   form.elements.name = { value: "入力途中の名前" };
   form.elements.slug = { value: "draft-slug" };
 
-  await api.reloadWorkspaces({ currentTarget: element("reload-button") });
+  const refresh = api.reloadWorkspaces({ currentTarget: element("reload-button") });
+  form.elements.name.value = "再入力した名前";
+  form.elements.slug.value = "updated-slug";
+  request.reject(new Error("offline"));
+  await refresh;
 
   assert.match(app.innerHTML, /営業部/);
   assert.match(app.innerHTML, /表示中の一覧は更新前/);
-  assert.equal(form.elements.name.value, "入力途中の名前");
-  assert.equal(form.elements.slug.value, "draft-slug");
+  assert.equal(form.elements.name.value, "再入力した名前");
+  assert.equal(form.elements.slug.value, "updated-slug");
 });
 
 test("legacy session modeの非JSON 401はAccess再認証へ正規化しない", async () => {
