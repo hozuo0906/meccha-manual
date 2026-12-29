@@ -366,11 +366,66 @@ test("TSM 原稿の読者表示は編集中の手順を保ち、画像の注釈�
     const button = name => modal.getByRole("button",{name,exact:true});
     const values = () => field.evaluate(e => [e.value,e.selectionStart,e.selectionEnd,e.selectionDirection,e.scrollTop]);
     const text = "更新は一度だけ。\n\n" + "通知がなくても再更新せず照合します。\n".repeat(35);
-    await field.fill(text);
-    await field.evaluate(e => { e.setSelectionRange(4,15,"backward"); e.scrollTop = 16; });
+    await field.fill(text.slice(0,-1));
+    // Finish the edit and select earlier lines in the same frame. A later
+    // caret reveal must not move the reader button out from under a pointer.
+    const point = await field.evaluate(e => {
+      e.setRangeText("\n", e.value.length, e.value.length, "end");
+      e.dispatchEvent(new InputEvent("input", { bubbles:true, inputType:"insertLineBreak" }));
+      e.setSelectionRange(4,15,"backward");
+      e.scrollTop = 16;
+      const open = e.closest(".cloud-step").querySelector(".draft-open");
+      open.scrollIntoView({ block:"center", behavior:"instant" });
+      const rect = open.getBoundingClientRect();
+      const xy = [rect.left + rect.width/2, rect.top + rect.height/2];
+      return { xy, hit:open.contains(document.elementFromPoint(...xy)) };
+    });
+    assert.ok(point.hit, "選択直後に読者表示を押せる");
+    const afterLayout = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await afterLayout();
+    assert.ok(await launch.evaluate((el, xy) => el.contains(document.elementFromPoint(...xy)), point.xy),
+      "説明を選択してから、押そうとしていた読者表示の位置が変わらない");
     const before = await values();
-    await launch.click();
-    await photo.waitFor();
+    assert.deepEqual(before.slice(0,4), [text,4,15,"backward"], "表示の調整中も選択と向きを保つ");
+    // Source equality alone cannot detect a second, byte-identical encoding.
+    const finishCount = await page.evaluateHandle(() => {
+      const proto = HTMLCanvasElement.prototype;
+      const { toBlob, toDataURL } = proto;
+      let calls = 0;
+      proto.toBlob = function(...args) { calls++; return toBlob.apply(this, args); };
+      proto.toDataURL = function(...args) { calls++; return toDataURL.apply(this, args); };
+      return () => { Object.assign(proto, { toBlob, toDataURL }); return calls; };
+    });
+    await page.mouse.click(...point.xy);
+    await modal.waitFor();
+    let conversions;
+    try {
+      await photo.or(button("画像を再読み込み")).waitFor();
+    } catch (error) {
+      // On a timeout, distinguish an unfinished load from an invisible frame
+      // without printing image URLs, the draft text or the response body.
+      const state = await page.evaluate(() => {
+        const reader = document.querySelector(".draft-reader[open]");
+        const frame = reader?.querySelector(".draft-reader-media");
+        const img = frame?.querySelector(":scope > img");
+        const retry = !!frame?.querySelector(".cloud-image-retry");
+        const loading = !img && !retry && !!frame?.querySelector(":scope > p[role=status]");
+        return {
+          open:!!reader, frame:!!frame, loading, retry, ready:img?.complete,
+          size:img && [img.naturalWidth, img.clientWidth, img.clientHeight]
+        };
+      });
+      throw new Error("読者表示の最初の画像を待機中 " + JSON.stringify(state), {cause:error});
+    } finally {
+      conversions = await finishCount.evaluate(stop => stop());
+      await finishCount.dispose();
+    }
+    assert.equal(conversions, 0, "合成済みの画像をもう一度エンコードしない");
+    assert.ok(await photo.isVisible(), "再試行せずに編集画面の画像を表示する");
+    assert.ok(await photo.evaluate(img => {
+      const source = document.querySelector(".cloud-step-image:not([hidden])");
+      return source?.currentSrc.startsWith("data:image/png;base64,") && img.currentSrc === source.currentSrc;
+    }), "同じ手順の合成済みPNGは再変換せずに表示する");
     assert.deepEqual(reads,["image"],"reuse the already annotated current step");
     assert.match(await modal.locator(".draft-reader-status").innerText(),/未保存/);
     assert.equal(await modal.locator(".draft-reader-copy h2").innerText(),"更新は一度だけ。");
@@ -530,6 +585,19 @@ test("TSM 原稿の読者表示は編集中の手順を保ち、画像の注釈�
     assert.deepEqual(await values(),before);
     assert.equal(await page.locator(".manual-step-nav [aria-current=step]").getAttribute("data-step-key"),"s0");
     assert.equal(await page.locator("[data-history=undo]").isDisabled(),false);
+    await page.setViewportSize({width:390,height:844});
+    await field.focus();
+    await afterLayout();
+    await page.setViewportSize({width:390,height:320});
+    await afterLayout();
+    assert.ok(await field.evaluate(el => {
+      const pane = el.closest(".manual-step-center").getBoundingClientRect();
+      const rect = el.getBoundingClientRect();
+      return el === document.activeElement && rect.top >= Math.max(0,pane.top) &&
+        rect.bottom <= Math.min(innerHeight,pane.bottom);
+    }), "画面を縮めたときは選択した説明欄が操作列に隠れない");
+    assert.deepEqual((await values()).slice(0,4), before.slice(0,4));
+    await page.setViewportSize({width:1366,height:800});
     await launch.click();
     status = 403;
     await button("次の手順").click();
@@ -885,14 +953,78 @@ test("TSM 原稿の説明を修正すると、自動見出しだけが手順一�
       el.addEventListener("scroll", resolve, {once:true});
       el.scrollTop = 0;
     }));
+    // A fast return to the first line can coalesce both scroll events.
+    // Run the same End handler and a layout change before either one fires.
+    const immediate = await original.evaluate(el => {
+      el.dispatchEvent(new KeyboardEvent("keyup", { key:"End", ctrlKey:true, bubbles:true }));
+      const atEnd = el.scrollTop > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
+      el.scrollTop = 0;
+      window.dispatchEvent(new Event("resize"));
+      return [atEnd, el.scrollTop];
+    });
+    assert.deepEqual(immediate, [true, 0], "スクロール通知の前に読み返しても入力位置へ戻さない");
     const savedLength = (await original.inputValue()).length;
     await original.press("Control+s");
     await page.locator('.cloud-save-state[data-state="saved"]').waitFor();
     assert.equal(writes.at(-1).steps[9].instruction, "見直し中。" + remaining);
+    assert.equal(await original.evaluate(el => el.scrollTop), 0, "保存直後も文頭を読める");
     await page.setViewportSize({width:390,height:420});
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert.deepEqual(await original.evaluate(el => [el === document.activeElement, el.scrollTop, el.selectionStart, el.selectionEnd]),
       [true, 0, savedLength, savedLength], "文頭の読み返し中は保存成功と高さ変更をまたいでも末尾に戻さない");
+    await original.press("Control+End");
+    assert.ok(await original.evaluate(el => el.scrollTop > 0 &&
+      el.scrollTop + el.clientHeight >= el.scrollHeight - 1), "読み返し後は Ctrl+End で末尾に戻れる");
+    await page.keyboard.insertText("追記");
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.ok(await original.evaluate(el => el.value.endsWith("追記") &&
+      el.scrollTop + el.clientHeight >= el.scrollHeight - 1), "続けて入力する位置も見える");
+    // Typing at the existing caret should reveal it even without Ctrl+End.
+    await original.evaluate(el => new Promise(resolve => {
+      el.addEventListener("scroll", resolve, {once:true});
+      el.scrollTop = 0;
+    }));
+    await page.keyboard.insertText("補足");
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.ok(await original.evaluate(el => el.value.endsWith("追記補足") &&
+      el.scrollTop + el.clientHeight >= el.scrollHeight - parseFloat(getComputedStyle(el).lineHeight)),
+      "読み返しの直後に追記すると入力行が見える");
+    // The toolbar and the outline can take focus without changing
+    // which step the author is reading. Keep a nonzero scroll offset.
+    await page.setViewportSize({width:1366,height:660});
+    await original.fill(remaining.repeat(2));
+    await original.press("Control+End");
+    const scrollState = () => page.locator(".manual-instruction textarea").evaluate(el =>
+      [el.selectionStart, el.selectionEnd, el.selectionDirection, el.scrollTop]);
+    const readMiddle = async () => {
+      await original.evaluate(el => {
+        el.setSelectionRange(172, 193, "backward");
+        el.scrollTop = 96;
+      });
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const view = await scrollState();
+      assert.deepEqual(view, [172, 193, "backward", 96]);
+      return view;
+    };
+    const review = await readMiddle();
+    const currentRow = page.locator(".manual-step-nav [aria-current=step]");
+    const beforeMove = await currentRow.getAttribute("data-step-key");
+    const positions = [];
+    for (const key of ["Alt+ArrowUp", "Alt+ArrowDown"]) {
+      await currentRow.press(key);
+      assert.equal(await currentRow.getAttribute("data-step-key"), beforeMove);
+      assert.ok(await currentRow.evaluate(el => el === document.activeElement));
+      positions.push(await scrollState());
+    }
+    await readMiddle();
+    await button("変更を保存").click();
+    await page.locator('.cloud-save-state[data-state="saved"]').waitFor();
+    assert.ok(await button("変更を保存").evaluate(el => el === document.activeElement));
+    await page.setViewportSize({width:1366,height:560});
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    positions.push(await scrollState());
+    assert.deepEqual(positions, [review, review, review], "目次の上下移動と保存ボタンでも、同じ手順の読み返しと選択を保つ");
+    await page.setViewportSize({width:390,height:420});
     await original.fill(remaining);
     await original.press("Control+End");
     conflict = true;

@@ -318,6 +318,61 @@ test("keyboard practice goes from 200 entries to the content and back through th
   }, { stepCount: 200 });
 });
 
+test("resuming the second check clears the footer without hiding its instructions or taking focus", { timeout: 30_000 }, async () => {
+  const firstHeading = [
+    "更新通知と予約名の横の「確定」を確認します。",
+    "片方でも欠けたら、再更新せず予約一覧に戻ります。",
+    "状態で確定を選んで絞り込みます。",
+    "日時・顧客・担当者が一致する1件を確認します。",
+    "複数ある場合は担当者に確認します。"
+  ].join("\n");
+  await withReader(async page => {
+    await page.setViewportSize({ width: 1280, height: 640 });
+    await settle(page);
+    const hit = page.locator(".reader-target");
+    await hit.click();
+    await page.waitForFunction(() => document.querySelector("#practiceProgress").value === 1);
+    for (const keyboard of [false, true]) {
+      await page.keyboard.press("Escape");
+      const resume = page.locator("#readerPractice[data-resume]");
+      if (keyboard) await resume.press("Enter");
+      else await resume.click();
+      await hit.waitFor();
+      await settle(page);
+      assert.equal(await page.evaluate(() => document.activeElement.id), keyboard ? "readerScroll" : "readerPractice");
+      assert.equal(await page.locator("#practiceProgress").evaluate(el => el.value), 1);
+      const gaps = await hit.evaluate(el => {
+        const view = document.querySelector("#readerScroll").getBoundingClientRect();
+        return {
+          header: document.querySelector("#practiceHint").getBoundingClientRect().top - view.top,
+          title: document.querySelector("#reader-heading-0").getBoundingClientRect().top - view.top,
+          footer: view.bottom - el.getBoundingClientRect().bottom
+        };
+      });
+      assert.ok(gaps.footer >= 7, "the current target and its outline clear the footer: " + JSON.stringify(gaps));
+      assert.ok(gaps.header >= 0 && gaps.title >= 0, "the progress and heading are still visible");
+    }
+    await page.keyboard.press("Tab");
+    assert.equal(await hit.evaluate(el => document.activeElement === el), true);
+    await page.keyboard.press("Enter");
+    assert.equal(await page.locator("#practiceProgress").evaluate(el => el.value), 2);
+  }, { firstHeading });
+});
+
+test("resuming with a long instruction keeps its first line at the top", { timeout: 25_000 }, async () => {
+  await withReader(async page => {
+    await page.setViewportSize({ width: 1280, height: 640 });
+    const hit = page.locator(".reader-target");
+    await hit.click();
+    await page.keyboard.press("Escape");
+    await page.locator("#readerPractice[data-resume]").click();
+    await hit.waitFor();
+    await settle(page);
+    assert.equal(await page.locator("#readerScroll").evaluate(el => el.scrollTop), 0);
+    assert.equal(await page.locator("#practiceProgress").evaluate(el => el.value), 1);
+  }, { firstHeading: "更新の結果を確認します。\n" + "日時と顧客と担当者を確認します。\n".repeat(15) });
+});
+
 test("a short portrait screen keeps a compact second target and its action label together on resume", { timeout: 25000 }, async () => {
   await withReader(async page => {
     await page.setViewportSize({ width: 320, height: 568 });

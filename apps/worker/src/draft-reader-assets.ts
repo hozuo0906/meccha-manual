@@ -621,44 +621,51 @@ export const DRAFT_READER_JS = `
         // Distinct steps may annotate the same underlying asset differently.
         const displayed = at === origin && sourceStep.dataset.stepKey === stepKey(step) &&
           sourceStep.querySelector(".cloud-step-image:not([hidden])");
-        const surface = document.createElement("canvas");
-        if (displayed && displayed.complete && displayed.naturalWidth) {
-          surface.width = displayed.naturalWidth; surface.height = displayed.naturalHeight;
-          surface.getContext("2d").drawImage(displayed, 0, 0);
-        } else {
-          const source = new Image();
-          if (sampleDetail) {
-            source.src = url;
-          } else {
-            if (!step.assetId || url !== location.origin + workspacePath() + "/assets/" + encodeURIComponent(step.assetId)) {
-              throw new Error("unexpected draft asset");
-            }
-            const response = await fetch(url,{credentials:"same-origin",cache:"no-store",redirect:"error",signal});
-            if (!live()) return;
-            if (response.status === 401 || response.status === 403) {
-              const warning = dirty ? "未保存の変更は残っていません。再ログイン後、保存済みの原稿を確認してください。" :
-                "ログイン状態とワークスペースの権限を確認してください。";
-              finish(false);
-              showManualAccessLost("閲覧権限を確認できないため、原稿を閉じました。" + warning);
-              return;
-            }
-            if (!response.ok) throw new Error("image unavailable");
-            source.src = await blobToDataUrl(await response.blob());
-          }
-          if (!live()) return;
-          await source.decode();
-          if (!live()) return;
-          surface.width = source.naturalWidth; surface.height = source.naturalHeight;
-          // The public sample has static pictures and no editing library.
-          if (sampleDetail && !step.annotations?.length) surface.getContext("2d").drawImage(source,0,0);
-          else imageTools().drawScreenshot(surface.getContext("2d"), source, {annotations:step.annotations || [], masks:[]});
-        }
-        const blob = await new Promise(resolve => surface.toBlob(resolve,"image/png"));
-        if (!live()) return;
-        if (!blob) throw new Error("image unavailable");
+        const ready = displayed && displayed.complete && displayed.naturalWidth && displayed.naturalHeight;
         const image = make("img");
         image.alt = name;
-        image.src = await blobToDataUrl(blob);
+        if (ready && displayed.currentSrc.startsWith("data:image/png;base64,")) {
+          // The editor has already drawn the annotations. Copy only this
+          // inline PNG, never the asset URL or another step's annotations.
+          image.src = displayed.currentSrc;
+        } else {
+          const surface = document.createElement("canvas");
+          if (ready) {
+            surface.width = displayed.naturalWidth; surface.height = displayed.naturalHeight;
+            surface.getContext("2d").drawImage(displayed, 0, 0);
+          } else {
+            const source = new Image();
+            if (sampleDetail) {
+              source.src = url;
+            } else {
+              if (!step.assetId || url !== location.origin + workspacePath() + "/assets/" + encodeURIComponent(step.assetId)) {
+                throw new Error("unexpected draft asset");
+              }
+              const response = await fetch(url,{credentials:"same-origin",cache:"no-store",redirect:"error",signal});
+              if (!live()) return;
+              if (response.status === 401 || response.status === 403) {
+                const warning = dirty ? "未保存の変更は残っていません。再ログイン後、保存済みの原稿を確認してください。" :
+                  "ログイン状態とワークスペースの権限を確認してください。";
+                finish(false);
+                showManualAccessLost("閲覧権限を確認できないため、原稿を閉じました。" + warning);
+                return;
+              }
+              if (!response.ok) throw new Error("image unavailable");
+              source.src = await blobToDataUrl(await response.blob());
+            }
+            if (!live()) return;
+            await source.decode();
+            if (!live()) return;
+            surface.width = source.naturalWidth; surface.height = source.naturalHeight;
+            // The public sample has static pictures and no editing library.
+            if (sampleDetail && !step.annotations?.length) surface.getContext("2d").drawImage(source,0,0);
+            else imageTools().drawScreenshot(surface.getContext("2d"), source, {annotations:step.annotations || [], masks:[]});
+          }
+          const blob = await new Promise(resolve => surface.toBlob(resolve,"image/png"));
+          if (!live()) return;
+          if (!blob) throw new Error("image unavailable");
+          image.src = await blobToDataUrl(blob);
+        }
         await image.decode();
         if (!live()) return;
         const zoom = imageInspection(image, at);
