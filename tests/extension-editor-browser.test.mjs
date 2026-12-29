@@ -1428,6 +1428,77 @@ test("a click without a frame offers a safe correction or an explicit review, ne
   });
 });
 
+test("reviewed clicks without frames remain discoverable before output without blocking or adding a target", { timeout: 40_000 }, async () => {
+  await withLocalReader(5, async (page, id) => {
+    await prepareShortReview(page, id);
+    await page.locator("#share").click();
+    const guide = page.locator("#outputFrames");
+    assert.equal(await guide.isVisible(), false, "required image reviews come first");
+    await page.locator("#cancelOutput").click();
+    for (let n = 1; n <= 5; n++) {
+      await selectStep(page, "step-" + n);
+      const confirm = page.locator("#detail [data-confirm-image]:enabled");
+      await confirm.waitFor();
+      if (n === 3) assert.match(await page.locator("#review-frame-hint").innerText(), /処理中.*枠.*付けません.*操作を繰り返さず.*差し替え/);
+      await confirm.press("Enter");
+      await page.locator("#detail [data-confirm-image]").waitFor({ state: "detached" });
+    }
+    const kept = await readScreenshot(page, id, "image-5");
+    assert.deepEqual(kept.annotations || [], []);
+    await page.reload();
+    await page.locator("#reviewDone").waitFor();
+    const flags = page.locator("#steps button:has(.step-unframed:visible)");
+    assert.deepEqual(await flags.evaluateAll(nodes => nodes.map(el => el.dataset.stepId)), ["step-3", "step-5"]);
+    for (const [width, height, action] of [[1366, 768, "share"], [320, 480, "exportPdf"], [480, 320, "exportWord"], [390, 844, "exportPowerPoint"]]) {
+      await page.setViewportSize({ width, height });
+      if (action !== "share") await page.locator(".header-office-actions summary").click();
+      await page.locator("#" + action).click();
+      await guide.waitFor();
+      assert.match(await guide.innerText(), /操作枠なし.*2/);
+      assert.match(await guide.innerText(), /練習/);
+      assert.equal(await guide.getByRole("button").count(), 2);
+      await page.locator(action === "share" ? "#startShare:enabled" : "#startRegistration:enabled").waitFor();
+      assert.ok(await guide.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+      const go = guide.getByRole("button", { name: "手順5を確認", exact: true });
+      await go.press("Enter");
+      await page.locator("#outputGate").waitFor({ state: "hidden" });
+      const note = page.locator("#detail .frame-advice[open] summary:focus");
+      await note.waitFor();
+      assert.match(await note.innerText(), /操作枠なし/);
+      assert.equal(await page.locator("#steps [aria-current=step]").getAttribute("data-step-id"), "step-5");
+      assert.ok(await note.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        return box.height >= 44 && box.left >= 0 && box.right <= innerWidth + 1 &&
+          el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+      }), "the selected step and its warning are visible at " + width);
+      const fix = page.locator(".frame-advice .frame-tools button:enabled");
+      await fix.nth(1).waitFor();
+      assert.ok(await fix.evaluateAll(buttons => buttons.every(el => {
+        const rect = el.getBoundingClientRect();
+        return rect.height >= 44 && el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+      })), "both correction controls are reachable at " + width);
+      assert.equal(await page.locator(".header-actions details[open]").count(), 0);
+      await page.locator("#resumeOutput:enabled").press("Enter");
+      await guide.waitFor();
+      await page.locator("#cancelOutput").click();
+    }
+    assert.deepEqual(await readScreenshot(page, id, "image-5"), kept);
+    await page.setViewportSize({ width: 1366, height: 850 });
+    const summary = page.locator(".frame-advice:not([open]) summary");
+    if (await summary.isVisible()) await summary.press("Enter");
+    await page.locator(".frame-advice").getByRole("button", { name: "枠を追加" }).click();
+    await page.locator("#imageEditorDialog[open]").waitFor();
+    await dragCanvas(page, page.locator("#imageEditorCanvas"), .2, .25, .4, .45);
+    await page.locator("[data-editor-save]").click();
+    await page.locator("#detail [data-confirm-image]:enabled").click();
+    await page.locator("#detail [data-confirm-image]").waitFor({ state: "detached" });
+    assert.equal(await flags.count(), 1);
+    await page.locator("#share").click();
+    await guide.getByRole("button", { name: "手順3を確認", exact: true }).waitFor();
+    assert.equal(await guide.getByRole("button").count(), 1);
+  });
+});
+
 test("the last navigation suggests a completion cue without adding the example to the draft", { timeout: 20_000 }, async () => {
   await withLocalReader(4, async (page, id) => {
     await prepareShortReview(page, id);

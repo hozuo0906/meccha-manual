@@ -6,7 +6,7 @@ import { validPracticeRectangles } from "./reader-practice.js";
 import { icon } from "./editor-icons.js";
 import { createStepFinder } from "./step-finder.js";
 import { protectReviewInput } from "./review-input.js";
-import { createStepList } from "./step-list.js";
+import { createStepList, renderFrameLinks } from "./step-list.js";
 import { addStep, deleteStep, moveStep, updateStepInstruction } from "./draft-model.js";
 import { createImageEditor } from "./image-editor.js";
 import { drawScreenshot } from "./image-renderer.js";
@@ -226,7 +226,7 @@ function listImageKind(step) {
 }
 const stepList = createStepList({
   list: steps, draft, select: selectStep, reorder: reorderStep, kindOf: listImageKind,
-  labelFor: imageLabel, reveal: revealStepRow
+  labelFor: imageLabel, reveal: revealStepRow, unframed: unframedClick
 });
 const refreshStepFinder = createStepFinder({
   draft, current: () => selectedStepId, kindOf: listImageKind,
@@ -593,17 +593,17 @@ function releasePreview(canvas) {
   canvas.style.visibility = "hidden";
   canvas.dataset.previewRendered = "false";
 }
+function paintMountedPreview(canvas) {
+  // Consume the selected canvas once, whether its image or the correction
+  // controls become visible first. Never start a second decode on toggle.
+  if (!canvas?.isConnected || !canvas.__screenshot) return;
+  previewObserver.unobserve(canvas);
+  const screenshot = canvas.__screenshot;
+  canvas.__screenshot = null;
+  drawPreview(canvas, screenshot);
+}
 const previewObserver = new IntersectionObserver((entries) => {
-  for (const entry of entries) {
-    const canvas = entry.target;
-    if (!entry.isIntersecting || !canvas.isConnected || !canvas.__screenshot) continue;
-    // Only the selected step is mounted. Decode it on first visibility and
-    // keep it when the user scrolls from the image to the review buttons.
-    previewObserver.unobserve(canvas);
-    const screenshot = canvas.__screenshot;
-    canvas.__screenshot = null;
-    drawPreview(canvas, screenshot);
-  }
+  for (const entry of entries) if (entry.isIntersecting) paintMountedPreview(entry.target);
 }, { rootMargin: "900px 0px" });
 let activeImageEditor = null;
 
@@ -950,7 +950,7 @@ function syncImageReview(canvas) {
   const step = draft.steps.find((entry) => entry.id === canvas.dataset.stepId);
   if (!step) return;
   const waiting = hasPendingReplacement(step);
-  for (const inspect of area.querySelectorAll("[data-inspect-image], [data-inspect-natural], .review-frame-help button")) {
+  for (const inspect of area.querySelectorAll("[data-inspect-image], [data-inspect-natural], .frame-tools button")) {
     inspect.disabled = waiting || canvas.dataset.previewRendered !== "true" || canvas.width < 2 || canvas.height < 2;
   }
   const guidance = area.querySelector("[data-review-guidance]");
@@ -1230,7 +1230,10 @@ function renderScreenshot(step) {
     if (manualReview && !uploadFailures.has(step.id)) placeReview(recovery);
     else area.append(recovery);
   }
-  if (state === "ready") offerNextReview(actionRow, step);
+  if (state === "ready") {
+    if (unframedClick(step)) area.append(frameAdvice(step));
+    offerNextReview(actionRow, step);
+  }
   const uploadPanel = createUploadPanel(step, screenshot);
   // The input remains in the selected article for accessible file selection;
   // the replacement controls are progressively disclosed below the caption.
@@ -1242,12 +1245,33 @@ function renderScreenshot(step) {
 
 // Only the observable state is known. Selection copies and undo discard
 // raw capture targets. Never guess a location or claim that the page changed.
-function createFrameHelp(step) {
+function unframedClick(step) {
+  if (step.kind !== "click" || imageStatus(step) !== "ready") return false;
+  const screen = screenshotFor(step);
+  return Boolean(screen && !validPracticeRectangles(screen.annotations).length);
+}
+
+function frameAdvice(step) {
+  const advice = document.createElement("details");
+  advice.className = "frame-advice";
+  const summary = document.createElement("summary");
+  summary.textContent = "操作枠なし（練習では閲覧のみ）";
+  advice.append(summary, createFrameHelp(step, true));
+  advice.addEventListener("toggle", () => {
+    // A short scroll container can clip the entire canvas when the output
+    // dialog returns to this disclosure. Keep actions gated on painted pixels.
+    if (advice.open) paintMountedPreview(advice.closest(".screenshot-area")?.querySelector(".screenshot-canvas"));
+  });
+  return advice;
+}
+
+function createFrameHelp(step, ready = false) {
   const help = document.createElement("div");
-  help.className = "review-frame-help";
+  help.className = ready ? "frame-tools" : "frame-tools review-frame-help";
   const hint = document.createElement("p");
   hint.id = "review-frame-hint";
-  hint.textContent = "説明と違う場合は、操作を繰り返さず、押す前の画像に差し替えます。枠なしでも個人情報や機密の確認が必要です。";
+  hint.textContent = "処理中の画像には枠を付けません。操作を繰り返さず、押す前の画像に差し替えます。枠は説明と合う画像だけに追加します。";
+  if (!ready) hint.textContent += "枠なしでも個人情報や機密の確認が必要です。";
   if (draft.steps.some(entry => entry.id !== step.id && entry.screenshotId === step.screenshotId)) {
     hint.textContent += "追加した枠は、同じ画像を使う手順すべてに反映されます。";
   }
@@ -1261,6 +1285,7 @@ function createFrameHelp(step) {
     if (help.isConnected && !hasPendingReplacement(step)) openImageEditor(step, "rectangle");
   });
   mark.setAttribute("aria-haspopup", "dialog");
+  for (const action of [replace, mark]) action.setAttribute("aria-describedby", hint.id);
   replace.disabled = mark.disabled = true;
   help.append(hint, replace, mark);
   return help;
@@ -1430,7 +1455,12 @@ async function confirmImage(step, advance = false) {
     action.closest(".image-state-actions").remove();
     const help = area.querySelector(".review-frame-help");
     if (help?.contains(document.activeElement)) focusInEditor(area.querySelector(".image-edit-button"));
-    help?.remove();
+    if (unframedClick(renderedStep)) {
+      const note = frameAdvice(renderedStep);
+      if (help) help.replaceWith(note);
+      else area.querySelector(".image-file-actions")?.before(note);
+      syncImageReview(shown);
+    } else help?.remove();
     offerNextReview(area.querySelector(".image-action-row"), renderedStep);
     updateContextTools(renderedStep);
     if (area.contains(document.activeElement)) focusInEditor(document.activeElement);
@@ -1868,7 +1898,9 @@ function renderOutputSummary() {
   const listTop = issues.querySelector(".review-list")?.scrollTop;
   const focused = issues.querySelector(":focus")?.dataset.reviewKey;
   issues.replaceChildren();
+  const frames = document.querySelector("#outputFrames");
   if (previousResult) {
+    renderFrameLinks(frames, []);
     improveOutput.hidden = true;
     updateRegistrationAvailability();
     return;
@@ -1901,6 +1933,22 @@ function renderOutputSummary() {
       ? "手順" + step.order + "の画像に目視確認の記録がありません。画像全体を確認し、必要な箇所を隠してください。"
       : "手順" + step.order + "の画像を確認してください。すべての画像を確認した後で、元の確認画面に戻れます。";
   };
+  const unframed = unresolved.length || activeHandoffAttempt ? [] : draft.steps.filter(unframedClick);
+  renderFrameLinks(frames, unframed, step => {
+    if (!outputGate.open || outputInFlight || activeHandoffAttempt || !draft.steps.includes(step) ||
+        hasPendingReplacement(step) || !unframedClick(step)) return;
+    rememberOutputIntent();
+    outputGate.close("review");
+    selectStep(step.id);
+    const advice = detail.querySelector(".frame-advice");
+    if (!advice) return focusReviewTarget();
+    advice.open = true;
+    // Reveal the guidance and its actions where they fit. In a shorter
+    // workspace the keyboard target still takes precedence.
+    advice.scrollIntoView({ block: "nearest", inline: "nearest" });
+    focusInEditor(advice.querySelector("summary"));
+    status.textContent = "手順" + step.order + "の画像と押す前の表示を照合してください。";
+  });
   const visualOnly = unresolved.length > 0 && unresolved.every(needsVisualCheck);
   const grouped = unresolved.length > 1 && visualOnly;
   if (visualOnly) {

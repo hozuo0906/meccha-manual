@@ -343,6 +343,8 @@ textarea:focus,input:focus { border-color:var(--teal);box-shadow:0 0 0 3px #d3ed
 .step-indicator .ui-icon { width:16px;height:16px }
 .step-indicator[data-state=ready] { color:#08756a }
 .step-indicator[data-state=none] { color:var(--muted) }
+#steps button:has(.step-unframed:not([hidden])) { row-gap:2px }
+.step-unframed { grid-column:2/-1;font-size:13px;line-height:1.5;font-weight:600;color:#81500d }
 .nav-footer { padding:9px 13px 14px;border-top:1px solid var(--border) }
 .history-actions { display:grid;grid-template-columns:1fr 1fr;gap:4px }
 .history-actions button { font-size:13px;padding:6px;white-space:nowrap }
@@ -436,12 +438,32 @@ textarea:focus,input:focus { border-color:var(--teal);box-shadow:0 0 0 3px #d3ed
 .review-remaining[data-unframed] { color:var(--warning) }
 .review-frame-check { display:block;color:var(--ink) }
 #result-instruction-hint { grid-column:1/-1;color:var(--teal-dark);font-size:14px;font-weight:500;line-height:1.55;margin:0 0 4px }
-.review-frame-help {
+.frame-tools {
   display:flex;flex-wrap:wrap;align-items:center;grid-column:1/-1;gap:6px 8px;
   padding:8px 12px;margin:4px 0 10px;background:#fff8e9;border-inline-start:3px solid #b97b1e;border-radius:8px
 }
-.review-frame-help p { flex:1 1 340px;margin:0;color:#654310;font-size:14px;line-height:1.6 }
-.review-frame-help button { font-size:13px;padding-inline:10px }
+.frame-tools p { flex:1 1 340px;margin:0;color:#654310;font-size:14px;line-height:1.6 }
+.frame-tools button { font-size:13px;padding-inline:10px }
+.frame-advice { grid-column:1/-1;min-width:0 }
+.frame-advice summary { display:flex;justify-content:space-between;min-height:44px;box-sizing:border-box;padding:10px 8px;color:#714408;font-size:14px;font-weight:600;line-height:1.6;cursor:pointer }
+.frame-advice summary::after { flex:none;margin-inline-end:4px }
+@media (min-width:1151px) and (min-height:640px) {
+  #workSurface:has(#resumeOutput:not([hidden])) .screenshot-area:has(.frame-advice[open]) .screenshot-preview[data-zoomed=false] {
+    max-height:max(200px,calc(100dvh - 430px))
+  }
+}
+@media (max-height:430px) {
+  .frame-advice[open] { scroll-margin-block:0 }
+  .frame-advice .frame-tools { padding:3px 8px;gap:4px 8px;margin:0 }
+  .frame-advice p { line-height:1.45 }
+}
+.frame-advice summary:focus-visible { outline-offset:-2px }
+#outputFrames { display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 12px;border-radius:10px;background:#fff8e9;color:#654310;font-size:14px;line-height:1.6 }
+#outputFrames>div:first-child { flex:1 1 14em }
+#outputFrames strong { display:block;font-size:15px }
+.frame-links { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,118px),1fr));min-width:0;max-height:116px;overflow:auto;padding:4px;gap:6px;scroll-padding:4px;flex:1 1 118px }
+.frame-links:has(:nth-child(2)) { flex-basis:100% }
+.frame-links button { min-height:44px;padding:6px 8px;font-size:14px;color:#69420f;border-color:#d8bb89 }
 [data-review-guidance] { display:block }
 @media (max-height:690px) {
   #review-context { display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:0 6px }
@@ -474,8 +496,8 @@ textarea:focus,input:focus { border-color:var(--teal);box-shadow:0 0 0 3px #d3ed
 .return-to-step .ui-icon { width:16px;height:16px;transform:rotate(90deg) }
 .instruction-label textarea { padding:10px 14px;font-weight:500;line-height:1.6;min-height:74px;font-size:17px;field-sizing:content;max-height:clamp(156px,40dvh,320px) }
 .advanced-actions>summary,.advanced-tools>summary { justify-content:flex-start;padding:8px 0;font-size:13px }
-.advanced-actions>summary::after,.advanced-tools>summary::after { content:"";width:7px;height:7px;border-bottom:1.7px solid currentColor;border-right:1.7px solid currentColor;transform:rotate(45deg) translateY(-2px) }
-details[open].advanced-actions>summary::after,details[open].advanced-tools>summary::after { transform:rotate(225deg) translate(-2px,-1px) }
+.frame-advice>summary::after,.advanced-actions>summary::after,.advanced-tools>summary::after { content:"";width:7px;height:7px;border-bottom:1.7px solid currentColor;border-right:1.7px solid currentColor;transform:rotate(45deg) translateY(-2px) }
+details[open].frame-advice>summary::after,details[open].advanced-actions>summary::after,details[open].advanced-tools>summary::after { transform:rotate(225deg) translate(-2px,-1px) }
 .image-file-actions { margin-top:4px }
 .image-upload-panel { display:grid;justify-items:start;gap:10px;font-size:14px;position:relative }
 .image-upload-panel input[type=file] { position:absolute;width:1px;height:1px;min-height:0;padding:0;border:0;opacity:0;pointer-events:none }

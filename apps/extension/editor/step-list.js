@@ -2,7 +2,7 @@ import { icon } from "./editor-icons.js";
 
 // A screenful may contain 200 instructions. Retain each button and look up
 // the live record by id; undo and redo can replace the record itself.
-export function createStepList({ list, draft, select, reorder, kindOf, labelFor, reveal }) {
+export function createStepList({ list, draft, select, reorder, kindOf, labelFor, reveal, unframed = () => false }) {
   const rows = new Map();
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   const movements = new Set();
@@ -73,14 +73,18 @@ export function createStepList({ list, draft, select, reorder, kindOf, labelFor,
     const indicator = document.createElement("span");
     indicator.className = "step-indicator";
     indicator.setAttribute("aria-hidden", "true");
-    button.append(number, name, status, indicator);
+    const note = document.createElement("span");
+    note.className = "step-unframed";
+    note.hidden = true;
+    note.textContent = "操作枠なし";
+    button.append(number, name, status, indicator, note);
     li.append(button);
-    const row = { li, button, number, name, status, indicator };
+    const row = { li, button, number, name, status, indicator, note };
     rows.set(id, row);
     return row;
   }
 
-  function updateRow({ button, number, name, status, indicator }, step, selected) {
+  function updateRow({ button, number, name, status, indicator, note }, step, selected) {
     const active = step.id === selected ? "step" : "false";
     if (button.getAttribute("aria-current") !== active) button.setAttribute("aria-current", active);
     if (number.textContent !== String(step.order)) number.textContent = step.order;
@@ -91,6 +95,8 @@ export function createStepList({ list, draft, select, reorder, kindOf, labelFor,
     const label = labelFor(step);
     if (status.textContent !== label) status.textContent = label;
     const kind = kindOf(step);
+    const advise = kind === "ready" && unframed(step);
+    if (note.hidden === advise) note.hidden = !advise;
     if (status.dataset.state === kind) return;
     const completed = status.dataset.state === "review" && kind === "ready";
     status.dataset.state = indicator.dataset.state = kind;
@@ -154,4 +160,33 @@ export function createStepList({ list, draft, select, reorder, kindOf, labelFor,
     return true;
   }
   return { render, moveWithFeedback };
+}
+
+// These are optional practice targets, separate from required image reviews.
+// A shared picture can appear on multiple steps with different instructions.
+export function renderFrameLinks(panel, steps, open) {
+  const list = panel.querySelector(".frame-links");
+  const selected = list.querySelector(":focus")?.dataset.stepId;
+  const top = list.scrollTop;
+  panel.hidden = !steps.length;
+  list.replaceChildren();
+  if (!steps.length) return;
+  panel.querySelector("strong").textContent = "操作枠なし " + steps.length + "件";
+  let target;
+  for (const step of steps) {
+    const link = document.createElement("button");
+    link.type = "button";
+    link.className = "secondary";
+    link.dataset.stepId = step.id;
+    link.textContent = "手順" + step.order + "を確認";
+    link.addEventListener("click", () => open(step));
+    if (step.id === selected) target = link;
+    list.append(link);
+  }
+  list.scrollTop = top;
+  if (selected) {
+    const button = target ?? list.firstElementChild;
+    button.focus({ preventScroll: true });
+    button.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
 }
