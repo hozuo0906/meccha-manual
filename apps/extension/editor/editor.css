@@ -27,7 +27,7 @@ button,summary,.header-actions summary {
   min-height:44px;border:1px solid transparent;border-radius:9px;
   font-size:14px;line-height:1.4;font-weight:650;padding:9px 14px;
   background:var(--teal);color:white;text-decoration:none;
-  transition:background-color .15s,border-color .15s,color .15s,box-shadow .15s,transform .12s;
+  transition:border-color .15s,box-shadow .15s,transform .12s;
 }
 summary,.header-actions summary,.quiet,.text-button { color:var(--muted);background:transparent;padding:8px 10px }
 summary::-webkit-details-marker { display:none }
@@ -277,7 +277,7 @@ textarea:focus,input:focus { border-color:var(--teal);box-shadow:0 0 0 3px #d3ed
      scroll before it compresses the active check to less than one line. */
   #copyDialog[data-summary="true"] #copyChoices:has(textarea) { min-height:242px }
 }
-@keyframes reveal-row { from { opacity:.5;transform:translateY(3px) } }
+@keyframes reveal-row { from { transform:translateY(3px) } }
 #openCopy { display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:8px 16px;border-radius:9px;background:var(--teal-dark);color:white;text-decoration:none;font-size:15px;font-weight:700 }
 #openCopy:hover { background:#03534e }
 @media (max-width:420px) {
@@ -456,7 +456,7 @@ textarea:focus,input:focus { border-color:var(--teal);box-shadow:0 0 0 3px #d3ed
 .image-state-actions:has(.review-remaining) .review-actions { margin-inline-start:auto }
 @media (prefers-reduced-motion:no-preference) {
   .review-remaining { animation:review-arrival .15s ease-out }
-  @keyframes review-arrival { from { opacity:.65;transform:translateX(-4px) } }
+  @keyframes review-arrival { from { transform:translateX(-4px) } }
 }
 .confirm-image { color:white;white-space:nowrap }
 .review-actions { display:flex;align-items:center;gap:8px;flex-wrap:wrap }
@@ -918,10 +918,11 @@ dialog::backdrop { background:#172d3666 }
   #workSurface { padding-top:6px }
   .step-heading { margin-bottom:4px }
 }
-@keyframes step-in { from { opacity:.62;transform:translateY(3px) } to { opacity:1;transform:none } }
-@keyframes reveal { from { opacity:.3 } to { opacity:1 } }
-@keyframes sheet-in { from { opacity:.6;transform:translateY(14px) } to { opacity:1;transform:none } }
-@keyframes drawer-in { from { opacity:.6;transform:translateX(16px) } to { opacity:1;transform:none } }
+/* Text stays opaque even when a panel and a child animate together. */
+@keyframes step-in { from { transform:translateY(3px) } }
+@keyframes reveal { from { translate:0 -3px } }
+@keyframes sheet-in { from { transform:translateY(6px) } }
+@keyframes drawer-in { from { transform:translateX(6px) } }
 @media (prefers-reduced-motion:reduce) {
   *,*::before,*::after { transition:none!important;animation:none!important;scroll-behavior:auto!important }
   #reviewProgress::-webkit-progress-value { transition:none }

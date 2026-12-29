@@ -788,6 +788,17 @@ test("guided copy previews the shorter manual and only rewrites selected templat
     assert.match(await page.locator("#copyChoices li").nth(3).textContent(), /下にスクロール/);
     assert.match(await page.locator("#copyChoices li").last().textContent(), /「登録」をクリックした後/);
     assert.equal(await page.locator("#copyDialog").evaluate((dialog) => getComputedStyle(dialog).animationName), "none");
+    const freeze = await page.addStyleTag({ content: "#copyDialog, #copyChoices li { animation-play-state: paused !important }" });
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    assert.deepEqual(await page.locator("#copyDialog, #copyChoices li:visible").evaluateAll(nodes => {
+      const inspect = node => {
+        const style = getComputedStyle(node);
+        return [style.animationName, style.opacity];
+      };
+      return [inspect(nodes[0]), inspect(nodes[1])];
+    }), [["sheet-in", "1"], ["reveal-row", "1"]], "the opening sheet and first instruction must both stay opaque");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await freeze.evaluate(node => node.remove());
     await click("#applyWording");
     assert.match(await page.locator("#copyChoices li").first().textContent(), /【一覧】をクリック/);
     await click("#applyWording");

@@ -63,7 +63,7 @@
   #practiceDone:not([hidden]) h3,#practicePaused:not([hidden]),#practicePending:not([hidden]) {
     animation:practice-feedback 150ms ease-out
   }
-  @keyframes practice-feedback { from { opacity:.72;transform:translateY(4px) } }
+  @keyframes practice-feedback { from { transform:translateY(4px) } }
 }
 @media (max-width:480px) {
   #readerSteps h3 { text-wrap:balance }
@@ -142,7 +142,7 @@
 #readerZoom footer { flex-wrap:wrap }
 #manualPreview[data-single=true] #readerSteps section { animation:reader-step 150ms ease-out }
 #readerSteps[data-direction=back] { --slide:-6px }
-@keyframes reader-step { from { transform:translateX(var(--slide,6px));opacity:.76 } }
+@keyframes reader-step { from { transform:translateX(var(--slide,6px)) } }
 @keyframes reader-ring {
   from { box-shadow:0 0 0 7px #0867627a }
   to { box-shadow:0 0 0 0 transparent }

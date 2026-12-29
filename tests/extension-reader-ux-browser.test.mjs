@@ -1079,6 +1079,41 @@ test("recovering a skipped target still leads to the final unmarked check", { ti
   }, { stepCount: 2, finalCheck: true });
 });
 
+test("practice keeps text readable through the first frame, mid-transition and reduced motion", { timeout: 25_000 }, async () => {
+  await withReader(async page => {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.addStyleTag({ content: "#manualPreview, #manualPreview * { animation-play-state: paused !important }" });
+    const next = page.locator("#readerNext");
+    const checkMotion = async (selector, name) => {
+      const samples = await page.locator(selector).evaluate((el, animationName) => {
+        const animation = el.getAnimations().find(a => a.animationName === animationName);
+        if (!animation) return [];
+        return [0, .5, 1].map(part => {
+          animation.currentTime = animation.effect.getTiming().duration * part;
+          let opacity = 1;
+          for (let node = el; node; node = node.parentElement) opacity *= Number(getComputedStyle(node).opacity);
+          return opacity;
+        });
+      }, name);
+      assert.deepEqual(samples, [1, 1, 1], selector);
+    };
+    await next.press("Enter");
+    await checkMotion("#readerSteps section:visible", "reader-step");
+    await next.press("Enter");
+    await next.press("Enter");
+    await checkMotion("#practicePending", "practice-feedback");
+    await checkMotion("#practiceDone h3", "practice-feedback");
+    await page.locator("#readerPractice").press("Enter");
+    await checkMotion("#practicePaused", "practice-feedback");
+    for (const selector of ["#readerMode", "#readerPractice", "#readerNext"]) {
+      const transitions = await page.locator(selector).evaluate(n => getComputedStyle(n).transitionProperty.split(/,\s*/));
+      assert.ok(!transitions.some(p => ["all", "color", "background", "background-color"].includes(p)), selector);
+    }
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    assert.equal(await page.locator("#practicePaused").evaluate(el => getComputedStyle(el).animationName), "none");
+  });
+});
+
 test("rehearsal distinguishes skipped frames, pressed steps and completion without repeated key advances", { timeout: 30000 }, async () => {
   await withReader(async page => {
     const toggle = page.locator("#readerPractice");
