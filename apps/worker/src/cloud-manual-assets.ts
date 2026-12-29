@@ -2019,7 +2019,42 @@ export const CLOUD_MANUAL_JS = `(() => {
     const first = String(text || "").trim().split(/\\r?\\n/u)[0].trim();
     return Array.from(first).slice(0, 128).join("");
   }
-  const readingEarlierLines = new WeakSet();
+  // The browser may coalesce a jump to the end and a return to an
+  // earlier line into a single scroll event. Record our own writes now.
+  const instructionScroll = new WeakMap();
+  function placeInstruction(field, top, readingBack = false) {
+    field.scrollTop = top;
+    instructionScroll.set(field, { top:field.scrollTop, readingBack });
+  }
+  function trackInstruction(field) {
+    const previous = instructionScroll.get(field);
+    const top = field.scrollTop;
+    const remaining = field.scrollHeight - field.clientHeight - top;
+    // A shorter pane alone adds space below the caret. Only upward motion
+    // starts reading back. Ctrl+End can leave some padding after the text.
+    const toEnd = top > (previous?.top ?? 0) && field.selectionStart === field.value.length;
+    const atEnd = remaining <= 1 || (toEnd && remaining < parseFloat(getComputedStyle(field).lineHeight));
+    const readingBack = !atEnd && !!previous && (previous.readingBack || top < previous.top);
+    instructionScroll.set(field, { top, readingBack });
+    return readingBack;
+  }
+  // Saving from the toolbar or moving the selected step takes focus
+  // away from the text. Rebuild its view without taking that focus back.
+  function rememberInstructionView(pane) {
+    const field = pane.querySelector(".manual-instruction textarea");
+    if (!field) return;
+    const { value, selectionStart, selectionEnd, selectionDirection, scrollLeft, scrollTop } = field;
+    const fits = field.hasAttribute("data-fits-pane");
+    const readingBack = trackInstruction(field);
+    return nextPane => {
+      const target = nextPane.querySelector(".manual-instruction textarea");
+      if (!target || target.value !== value) return;
+      target.toggleAttribute("data-fits-pane", fits);
+      target.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+      target.scrollLeft = scrollLeft;
+      placeInstruction(target, scrollTop, readingBack);
+    };
+  }
   // Fit the whole-manual note below its own trigger when there is room.
   // A fixed card also works when the editor toolbar is itself scrollable.
   function fitDescription() {
@@ -2042,9 +2077,11 @@ export const CLOUD_MANUAL_JS = `(() => {
     // Selecting a title and scrolling elsewhere takes precedence over a
     // delayed caret reveal, including when a save notice changes height.
     if (control.matches(".manual-heading-editor textarea") && control.selectionStart !== control.selectionEnd) return;
+    const instruction = control.matches(".manual-instruction textarea");
+    const readingBack = instruction && trackInstruction(control);
     revealStepControl(control, true, typing);
-    if (control.matches(".manual-instruction textarea") && control.selectionStart === control.value.length && !readingEarlierLines.has(control)) {
-      control.scrollTop = control.scrollHeight;
+    if (instruction && control.selectionStart === control.value.length && !readingBack) {
+      placeInstruction(control, control.scrollHeight);
     }
   }
   // A save warning can shorten the pane without changing the window dimensions.
@@ -2104,7 +2141,7 @@ export const CLOUD_MANUAL_JS = `(() => {
     let offset = top < view.top + gap ? Math.floor(top - view.top - gap)
       : Math.max(0, Math.ceil(bottom - view.bottom + gap));
     if (instruction && includeActions && (!typing || offset) && innerWidth <= 760 &&
-        control.selectionStart === control.value.length && !readingEarlierLines.has(control)) {
+        control.selectionStart === control.value.length && !instructionScroll.get(control)?.readingBack) {
       // Avoid stopping an automatic reveal halfway through a preceding
       // button. Prefer showing it whole if the editing controls still fit.
       const inset = 2; // half the minimum gap between adjoining controls
@@ -2125,28 +2162,14 @@ export const CLOUD_MANUAL_JS = `(() => {
     const label = make("label", "手順 " + (index + 1) + "の説明");
     instruction.id = "step-instruction-" + index;
     label.htmlFor = instruction.id;
-    // Track upward reading, not the extra space created by a shorter field.
-    let previousTop = 0;
-    instruction.addEventListener("scroll", () => {
-      const top = instruction.scrollTop;
-      const remaining = instruction.scrollHeight - instruction.clientHeight - top;
-      // Ctrl+End may leave some padding below the last visible line.
-      const toEnd = top > previousTop && instruction.selectionStart === instruction.value.length;
-      if (remaining <= 1 || (toEnd && remaining < parseFloat(getComputedStyle(instruction).lineHeight))) {
-        readingEarlierLines.delete(instruction);
-      } else if (top < previousTop) {
-        readingEarlierLines.add(instruction);
-      }
-      previousTop = top;
-    });
+    instruction.addEventListener("scroll", () => trackInstruction(instruction));
     // A resize may arrive after keyboard navigation but before its scroll
     // event. Record a deliberate return to the end while the caret is there.
     instruction.addEventListener("keyup", event => {
       if (event.isComposing || event.keyCode === 229 || event.shiftKey ||
           !["End", "ArrowDown", "ArrowRight", "PageDown"].includes(event.key)) return;
       if (instruction.selectionStart !== instruction.value.length) return;
-      readingEarlierLines.delete(instruction);
-      instruction.scrollTop = instruction.scrollHeight;
+      placeInstruction(instruction, instruction.scrollHeight);
     });
     const sync = make("span", "", "manual-heading-sync");
     const useLine = action("1行目を見出しに", "up", "manual-heading-use");
@@ -2656,13 +2679,17 @@ export const CLOUD_MANUAL_JS = `(() => {
     function moveStep(index, offset) {
       const steps = editorState.steps, target = index + offset;
       if (!canEdit || activeCloudImageEditor || cloudImageBusy || !steps[target]) return;
-      selectedStepKey = stepKey(steps[index]);
+      const key = stepKey(steps[index]);
+      const restore = key === selectedStepKey ? rememberInstructionView(canvas) : null;
+      selectedStepKey = key;
       if (navList.clientHeight && !stepSearch.value && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
         movedRows = [index, target].map(i => ({ index: i === index ? target : index, top: navList.children[i].offsetTop }));
       }
       checkpointEditor();
       [steps[index], steps[target]] = [steps[target], steps[index]];
       markChanged();
+      renderSteps();
+      restore?.(canvas);
     }
     function renderSteps(focus = false) {
       const scrollTop = navList.scrollTop;
@@ -2703,8 +2730,11 @@ export const CLOUD_MANUAL_JS = `(() => {
           if ((target === index && selectedStep) || target < 0 || target >= editorState.steps.length) return;
           if (activeCloudImageEditor || cloudImageBusy) return;
           if (event.altKey && canEdit) moveStep(index, target - index);
-          else selectedStepKey = stepKey(editorState.steps[target]);
-          renderSteps(); [...navList.querySelectorAll("button")].find((button) => button.dataset.stepKey === selectedStepKey)?.focus();
+          else {
+            selectedStepKey = stepKey(editorState.steps[target]);
+            renderSteps();
+          }
+          navList.querySelector("[aria-current=step]")?.focus();
         });
         li.append(choose); navList.append(li);
         if (!selectedStep) return;
@@ -2803,20 +2833,8 @@ export const CLOUD_MANUAL_JS = `(() => {
           button.disabled = !canEdit || !editorState.steps[index + offset];
           button.addEventListener("click", () => {
             if (!canEdit || activeCloudImageEditor || cloudImageBusy) return;
-            const selection = [instruction.selectionStart, instruction.selectionEnd, instruction.selectionDirection];
-            const top = instruction.scrollTop;
             moveStep(index, offset);
-            renderSteps();
             if (mobileOrder.getClientRects().length) canvas.querySelector(".cloud-step-actions")?.setAttribute("data-after-input", "");
-            // Only the position changed. Keep the same lines and selection
-            // ready when the author returns from the move controls.
-            const field = canvas.querySelector(".manual-instruction textarea");
-            if (field && field.value === instruction.value) {
-              field.toggleAttribute("data-fits-pane", instruction.hasAttribute("data-fits-pane"));
-              field.setSelectionRange(...selection);
-              field.scrollTop = top;
-              if (readingEarlierLines.has(instruction)) readingEarlierLines.add(field);
-            }
             focusDirection(".cloud-step-actions", offset, false);
           });
           reorder.append(button);
@@ -3332,7 +3350,9 @@ export const CLOUD_MANUAL_JS = `(() => {
     const value = field && active.value;
     const selection = field && [active.selectionStart, active.selectionEnd, active.selectionDirection];
     const scroll = field && [active.scrollLeft, active.scrollTop];
-    const readingBack = field && readingEarlierLines.has(active);
+    const instruction = field === ".manual-instruction textarea";
+    const readingBack = instruction && trackInstruction(active);
+    const restoreInstruction = instruction ? null : rememberInstructionView(canvas);
     const showDescription = detail.querySelector(".manual-description")?.open;
     return () => {
       const pane = detail.querySelector(".manual-step-center");
@@ -3353,8 +3373,9 @@ export const CLOUD_MANUAL_JS = `(() => {
         const offset = index => Math.max(0, Math.min(target.value.length, index - removed));
         target.setSelectionRange(offset(selection[0]), offset(selection[1]), selection[2]);
         target.scrollTo(...scroll);
-        if (readingBack) readingEarlierLines.add(target);
+        if (instruction) instructionScroll.set(target, { top:target.scrollTop, readingBack });
       }
+      restoreInstruction?.(pane);
       if (restoreSave && document.activeElement === document.body) {
         detail.querySelector("[data-manual-save]:enabled")?.focus();
       }

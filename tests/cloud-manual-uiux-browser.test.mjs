@@ -885,14 +885,78 @@ test("TSM 原稿の説明を修正すると、自動見出しだけが手順一�
       el.addEventListener("scroll", resolve, {once:true});
       el.scrollTop = 0;
     }));
+    // A fast return to the first line can coalesce both scroll events.
+    // Run the same End handler and a layout change before either one fires.
+    const immediate = await original.evaluate(el => {
+      el.dispatchEvent(new KeyboardEvent("keyup", { key:"End", ctrlKey:true, bubbles:true }));
+      const atEnd = el.scrollTop > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
+      el.scrollTop = 0;
+      window.dispatchEvent(new Event("resize"));
+      return [atEnd, el.scrollTop];
+    });
+    assert.deepEqual(immediate, [true, 0], "スクロール通知の前に読み返しても入力位置へ戻さない");
     const savedLength = (await original.inputValue()).length;
     await original.press("Control+s");
     await page.locator('.cloud-save-state[data-state="saved"]').waitFor();
     assert.equal(writes.at(-1).steps[9].instruction, "見直し中。" + remaining);
+    assert.equal(await original.evaluate(el => el.scrollTop), 0, "保存直後も文頭を読める");
     await page.setViewportSize({width:390,height:420});
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert.deepEqual(await original.evaluate(el => [el === document.activeElement, el.scrollTop, el.selectionStart, el.selectionEnd]),
       [true, 0, savedLength, savedLength], "文頭の読み返し中は保存成功と高さ変更をまたいでも末尾に戻さない");
+    await original.press("Control+End");
+    assert.ok(await original.evaluate(el => el.scrollTop > 0 &&
+      el.scrollTop + el.clientHeight >= el.scrollHeight - 1), "読み返し後は Ctrl+End で末尾に戻れる");
+    await page.keyboard.insertText("追記");
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.ok(await original.evaluate(el => el.value.endsWith("追記") &&
+      el.scrollTop + el.clientHeight >= el.scrollHeight - 1), "続けて入力する位置も見える");
+    // Typing at the existing caret should reveal it even without Ctrl+End.
+    await original.evaluate(el => new Promise(resolve => {
+      el.addEventListener("scroll", resolve, {once:true});
+      el.scrollTop = 0;
+    }));
+    await page.keyboard.insertText("補足");
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.ok(await original.evaluate(el => el.value.endsWith("追記補足") &&
+      el.scrollTop + el.clientHeight >= el.scrollHeight - parseFloat(getComputedStyle(el).lineHeight)),
+      "読み返しの直後に追記すると入力行が見える");
+    // The toolbar and the outline can take focus without changing
+    // which step the author is reading. Keep a nonzero scroll offset.
+    await page.setViewportSize({width:1366,height:660});
+    await original.fill(remaining.repeat(2));
+    await original.press("Control+End");
+    const scrollState = () => page.locator(".manual-instruction textarea").evaluate(el =>
+      [el.selectionStart, el.selectionEnd, el.selectionDirection, el.scrollTop]);
+    const readMiddle = async () => {
+      await original.evaluate(el => {
+        el.setSelectionRange(172, 193, "backward");
+        el.scrollTop = 96;
+      });
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const view = await scrollState();
+      assert.deepEqual(view, [172, 193, "backward", 96]);
+      return view;
+    };
+    const review = await readMiddle();
+    const currentRow = page.locator(".manual-step-nav [aria-current=step]");
+    const beforeMove = await currentRow.getAttribute("data-step-key");
+    const positions = [];
+    for (const key of ["Alt+ArrowUp", "Alt+ArrowDown"]) {
+      await currentRow.press(key);
+      assert.equal(await currentRow.getAttribute("data-step-key"), beforeMove);
+      assert.ok(await currentRow.evaluate(el => el === document.activeElement));
+      positions.push(await scrollState());
+    }
+    await readMiddle();
+    await button("変更を保存").click();
+    await page.locator('.cloud-save-state[data-state="saved"]').waitFor();
+    assert.ok(await button("変更を保存").evaluate(el => el === document.activeElement));
+    await page.setViewportSize({width:1366,height:560});
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    positions.push(await scrollState());
+    assert.deepEqual(positions, [review, review, review], "目次の上下移動と保存ボタンでも、同じ手順の読み返しと選択を保つ");
+    await page.setViewportSize({width:390,height:420});
     await original.fill(remaining);
     await original.press("Control+End");
     conflict = true;
