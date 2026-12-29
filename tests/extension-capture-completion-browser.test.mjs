@@ -317,7 +317,8 @@ async function verifyExplicitReview(editor, draft, images, lastFrame) {
 async function runVariant(name, extensionRoot, baseUrl, scratch, report) {
   const artifactDirectory = join(OUTPUT, name);
   await mkdir(artifactDirectory, { recursive: true });
-  const profile = join(scratch, `profile-${name}`);
+  // Equal, short paths keep IndexedDB usable under long Windows temp directories.
+  const profile = join(scratch, name === "baseline" ? "b" : "c");
   const expected = new Map();
   const groups = {};
   let context;
@@ -669,7 +670,7 @@ test("capture completion fixture unit: wrong review status, automatic replacemen
 
 test("real MV3 capture completion improves over baseline without wrong-frame recovery", { timeout: 180_000 }, async () => {
   await mkdir(OUTPUT, { recursive: true });
-  const scratch = await mkdtemp(join(tmpdir(), "meccha-capture-comparison-"));
+  const scratch = await mkdtemp(join(tmpdir(), "mm-"));
   const report = { schema: "meccha-native-capture-completion/v1", startedAt: new Date().toISOString(), baselineRevision: BASELINE_REVISION,
     currentHead: execFileSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, encoding: "utf8" }).trim(), source: "synthetic-local-fixture-only", status: "running", variants: {} };
   const server = createServer((request, response) => { response.setHeader("Content-Type", "text/html; charset=utf-8"); response.end(fixtureHtml(request.url === "/next")); });

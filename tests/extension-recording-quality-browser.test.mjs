@@ -36,9 +36,10 @@ window.chrome = {
      }
      fixture.messages.push(message.type);
      if(fixture.delay) await new Promise(resolve=>setTimeout(resolve,fixture.delay));
+     if(message.type==='capture:start' && fixture.holdStart) await new Promise(resolve=>{fixture.releaseStart=resolve;});
      if(fixture.failure === message.type || (message.type==='capture:start' && !message.tabId)) {
        if(message.type==='capture:finish') fixture.state.phase='finish_failed';
-       return {ok:false,error:'SYNTHETIC_DENIAL'};
+       return {ok:false,error:fixture.startError || 'SYNTHETIC_DENIAL'};
      }
      if(message.type==='capture:start') {
        fixture.setState('recording');
@@ -533,10 +534,39 @@ for (const surface of ["popup", "sidepanel"]) {
     assert.equal(await page.locator('#finish').isVisible(),false);
     assert.match(await page.locator(surface==='sidepanel'?'#introTitle':'#recordingState').textContent(),/開始できません/);
     await page.screenshot({path:resolve(evidence,`${surface}-permission-denied.png`)});
-    await page.evaluate(()=>{fixture.failure=null;});
+    await page.evaluate(hold=>{
+      fixture.startError='CAPTURE_STORAGE_UNAVAILABLE';
+      fixture.draftsFailure=true;
+      fixture.holdStart=hold;
+    },surface==='sidepanel');
+    await page.locator('#start').press('Enter');
+    if (surface==='sidepanel') {
+      await page.waitForFunction(()=>fixture.releaseStart);
+      await page.evaluate(()=>{fixture.statusFailure=true;});
+      await page.waitForFunction(()=>document.querySelector('#introTitle').dataset.phase==='unavailable');
+      await page.evaluate(()=>{fixture.holdStart=false;fixture.releaseStart();});
+      await page.waitForFunction(()=>!document.querySelector('#start').hasAttribute('aria-busy'));
+      assert.equal(await page.evaluate(()=>document.activeElement?.id),'status');
+      await page.evaluate(()=>{fixture.statusFailure=false;});
+    }
+    await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('保存先') && !document.querySelector('#start').disabled);
+    if (surface==='sidepanel') {
+      const reads=await page.evaluate(()=>fixture.statusRequests);
+      await page.waitForFunction(n=>fixture.statusRequests>n,reads);
+    }
+    const failedStart=page.locator('#start');
+    assert.equal(await failedStart.getAttribute('aria-describedby'),'status privacy');
+    assert.equal(await failedStart.evaluate(el=>el===document.activeElement),true);
+    assert.equal(await page.locator('#finish').isVisible(),false);
+    assert.equal(await page.locator('#status').getAttribute('data-tone'),'error');
+    assert.match(await page.locator('#status').textContent(),/保存先.*開始できません.*空き容量.*もう一度/);
+    assert.doesNotMatch(await page.locator('#status').textContent(),/SYNTHETIC|CAPTURE_|管理画面|アイコン/);
+    await checkLayout(page);
+    await page.evaluate(()=>{fixture.failure=fixture.startError=null;fixture.draftsFailure=false;});
     await page.locator('#start').press('Enter');
     await page.waitForFunction(()=>fixture.state.phase==='recording' && !document.querySelector('#finish').disabled);
-    assert.doesNotMatch(await page.locator('#status').textContent(),/管理画面|タブが見つかりません/);
+    assert.doesNotMatch(await page.locator('#status').textContent(),/保存先|管理画面|タブが見つかりません/);
+    assert.equal(await failedStart.getAttribute('aria-describedby'),'privacy');
     assert.equal(await page.evaluate(()=>fixture.urlReads),0);
     await page.goto(`${url}?scenario=offline`);
     await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('確認できません') || document.querySelector('#status').textContent.includes('読み込めません'));
@@ -934,7 +964,7 @@ test("sidepanel respects a scroll on the first frame after following new steps",
   await page.close();
 }));
 
-async function recordingHarness(surface, initialState = {}, {draftsFail = false, imagesFail = false, statusFailsAfterStart = false, lostReply, initialDrafts = [], startError, tab = {id:1}} = {}) {
+async function recordingHarness(surface, initialState = {}, {draftsFail = false, blockedList = false, imagesFail = false, statusFailsAfterStart = false, lostReply, initialDrafts = [], startError, tab = {id:1}} = {}) {
   const vm = await import('node:vm');
   const source = (await readFile(resolve(root, surface, `${surface}.js`), 'utf8')).replace(/^import .*;\r?\n/gm, '');
   const elements = new Map();
@@ -960,9 +990,9 @@ async function recordingHarness(surface, initialState = {}, {draftsFail = false,
   vm.runInNewContext(source,{
     document, URL, CSS:{escape:value=>value}, ResizeObserver:undefined,
     requestAnimationFrame:callback=>callback(),
-    setTimeout:()=>1,clearTimeout(){},
+    setTimeout:(callback, ms)=>{if (blockedList && ms===4000) queueMicrotask(callback); return 1;},clearTimeout(){},
     window:{innerHeight:720,scrollY:0,addEventListener(){},matchMedia:()=>({matches:true}),scrollTo(){},scrollBy(){},close(){}},
-    draftStore:{list:async()=>{if(draftsFail) throw Error('SYNTHETIC_LIST_FAILURE');return initialDrafts;}},captureLiveStore:{list:async()=>{if(imagesFail) throw Error('SYNTHETIC_IMAGE_LIST_FAILURE');return []; }},
+    draftStore:{list:async()=>{if(blockedList)return new Promise(()=>{});if(draftsFail) throw Error('SYNTHETIC_LIST_FAILURE');return initialDrafts;}},captureLiveStore:{list:async()=>{if(imagesFail) throw Error('SYNTHETIC_IMAGE_LIST_FAILURE');return []; }},
     chrome:{
       runtime:{getURL:path=>`chrome-extension://synthetic/${path}`,sendMessage:async message=>{
         messages.push(message.type);
@@ -994,6 +1024,10 @@ for(const surface of ['popup','sidepanel']) {
     await denied.click('#start');
     assert.match(denied.elements.get('#status').textContent,/記録したいサイト.*アイコン/);
     assert.doesNotMatch(denied.elements.get('#status').textContent,/SYNTHETIC|見つかりません/);
+    const changed=await recordingHarness(surface,{}, {startError:'CAPTURE_TARGET_CHANGED'});
+    await changed.click('#start');
+    assert.match(changed.elements.get('#status').textContent,/切り替わった.*もう一度開始/);
+    assert.equal(changed.elements.get('#start').disabled,false);
     const resize=await recordingHarness(surface,{}, {startError:'RESPONSIVE_VIEWPORT_UNAVAILABLE'});
     resize.elements.get('#mode').value='smartphonePortrait';
     await resize.click('#start');
@@ -1048,6 +1082,16 @@ test('unit: popup keeps recording available when the local draft list cannot be 
   assert.equal(view.elements.get('#pause').hidden,false);
 });
 
+
+test('unit: a blocked draft list cannot freeze start or mask a definite write failure', async()=>{
+  const view=await recordingHarness('sidepanel',{}, {blockedList:true, startError:'CAPTURE_STORAGE_UNAVAILABLE'});
+  assert.match(view.elements.get('#status').textContent,/一覧を読み込めません/);
+  assert.equal(view.elements.get('#start').disabled,false);
+  await view.click('#start');
+  assert.match(view.elements.get('#status').textContent,/保存先.*開始できません.*もう一度/);
+  assert.equal(view.elements.get('#start').disabled,false);
+  assert.equal(view.elements.get('#finish').hidden,true);
+});
 
 test('unit: sidepanel keeps acknowledged recording state when the saved-draft list fails',async()=>{
   const view=await recordingHarness('sidepanel',{}, {draftsFail:true});

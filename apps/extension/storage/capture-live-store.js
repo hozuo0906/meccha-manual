@@ -16,7 +16,13 @@ async function transact(mode, action) {
   try {
     return await new Promise((resolve, reject) => {
       const transaction = db.transaction(STORE, mode);
-      const request = action(transaction.objectStore(STORE));
+      let request;
+      try {
+        request = action(transaction.objectStore(STORE));
+      } catch (error) {
+        transaction.abort();
+        throw error;
+      }
       let result;
       request.onsuccess = () => { result = request.result; };
       request.onerror = () => reject(request.error);
@@ -55,6 +61,12 @@ async function countReady(sessionId) {
 
 export const captureLiveStore = {
   available: true,
+  // Add, never overwrite. The key must never survive the transaction.
+  probe: (key, signal) => transact("readwrite", (store) => {
+    if (signal.aborted || store.keyPath !== "key") throw new Error("CAPTURE_STORAGE_UNAVAILABLE");
+    store.add({ key });
+    return store.delete(key);
+  }),
   put: (entry) => {
     const statuses = new Set(["ready", "unavailable", "failed", "protected", "none"]);
     if (!statuses.has(entry?.status) || !entry.sessionId || !entry.eventId ||

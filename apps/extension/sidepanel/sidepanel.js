@@ -57,7 +57,9 @@ const RETURN_FAILED = "記録タブに戻れませんでした。もう一度お
 const SITE_GUIDANCE = "記録したいサイトを開き、「めっちゃマニュアル」のアイコンを押してください。\n「新しいタブ」や拡張機能の管理画面では記録できません。";
 const START_FAILURES = {
   unavailable: SITE_GUIDANCE,
+  storage: "画像と下書きの保存先を確認できず、記録を開始できませんでした。端末の空き容量を確認し、もう一度開始してください。",
   missingTab: "記録するタブが見つかりません。\n" + SITE_GUIDANCE,
+  changed: "記録するタブやページが切り替わったため、開始を見送りました。記録したい画面に戻って、もう一度開始してください。",
   resize: "画面を指定のサイズに調整できません。別の向きか「PC」を選んでください。"
 };
 
@@ -514,9 +516,23 @@ async function reopenDraft(draftId) {
   }
 }
 
+// A blocked IndexedDB read must not stall the initial panel or a retry.
+// Only the caller updates the UI, so late results cannot replace new data.
+async function readPanelStore(read) {
+  let timer;
+  try {
+    return await Promise.race([
+      read(),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("LOCAL_READ_TIMEOUT")), 4000); })
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function readDraftSummaries() {
   // Keep only list metadata in memory, never the backing pixels of an edited image.
-  return (await draftStore.list()).map((draft) => ({
+  return (await readPanelStore(() => draftStore.list())).map((draft) => ({
     id: draft.id, updatedAt: String(draft.updatedAt || ""), title: draft.title || "", stepCount: draft.steps?.length || 0
   })).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
@@ -722,7 +738,7 @@ function showCaptureGuidance(state, waitingForRestore, active) {
   if (state.captureLimitReached === "images") return showStatus("画像の保存上限100件に達しました。「終了して編集」で下書きを開いてください。", "warning");
   if (state.captureLimitReached === "steps") return showStatus("手順の上限200件に達しました。「終了して編集」で下書きを開いてください。", "warning");
   if (draftListUnavailable) return showStatus(active
-    ? "保存済みの手順書一覧を更新できませんでした。操作の記録は続けられます。"
+    ? "保存済みの手順書一覧を更新できませんでした。記録中の手順を確認してください。"
     : "保存済みの手順書一覧を読み込めませんでした。端末の下書きは変更していません。自動で再確認します。", "warning");
   if (state.phase === "paused") return showStatus(outsideRecordingTab(state)
     ? "戻ってから「再開」を押してください。" : "記録を始めたタブで「再開」を押してください。");
@@ -759,6 +775,7 @@ function renderStatus(state = {}, imageEntries = []) {
     reinjection_failed: "再開が必要です", cancel_failed: "取消を再試行", restore_pending: "復元が必要です"
   })[phase] || "準備完了");
   recordingState.setAttribute?.("data-phase", starting ? "starting" : phase);
+  start.setAttribute?.("aria-describedby", phase === "start_failed" ? "status privacy" : "privacy");
   setText(liveTitle, state.phase === "recording" && !state.targetUnavailable ? "記録中の手順" : "ここまでの手順");
   setText(liveProgressLabel, state.phase === "recording" ? "現在の手順" : "最後に記録した手順");
   if (!operationInFlight) {
@@ -823,6 +840,12 @@ function renderStatus(state = {}, imageEntries = []) {
     liveCurrentStatus.dataset.state = "queued";
   }
   showCaptureGuidance(state, waitingForRestore, active);
+  if (retryStartAfterStatus && !operationInFlight) {
+    retryStartAfterStatus = false;
+    if (phase === "start_failed" && !start.disabled && document.activeElement === status && document.hasFocus()) {
+      start.focus({ preventScroll: true });
+    }
+  }
 }
 
 function finishFailureMessage(state, statusAvailable, draftsState) {
@@ -903,7 +926,7 @@ async function refresh(forceDraftPoll = false) {
     }
     if (statusChanged || liveImagesUnavailable) {
       try {
-        liveImages = state.sessionId ? await captureLiveStore.list(state.sessionId) : [];
+        liveImages = state.sessionId ? await readPanelStore(() => captureLiveStore.list(state.sessionId)) : [];
         liveImagesUnavailable = false;
         lastStatusKey = nextStatusKey;
       } catch {
@@ -1048,6 +1071,12 @@ async function withError(action, fallback, button, pendingLabel) {
   try { await action(); }
   catch (error) {
     if (!error?.captureStatusUnavailable) {
+      // These replies precede all session changes. Keep them through a
+      // failed status poll, without waiting on a blocked list for a retry.
+      if (button === start && ["CAPTURE_STORAGE_UNAVAILABLE", "CAPTURE_TARGET_CHANGED"].includes(error?.message)) {
+        if (!startSection.hidden) statusOverride = error.message === "CAPTURE_STORAGE_UNAVAILABLE" ? START_FAILURES.storage : START_FAILURES.changed;
+        return;
+      }
       // The worker may have saved the new phase before its reply was lost.
       // Show recovered controls and guidance, never an error for a completed action.
       const refreshed = await refresh(true).then(() => true, () => false);
@@ -1079,7 +1108,12 @@ async function withError(action, fallback, button, pendingLabel) {
     syncControlAvailability();
     if (!fromList && captureStateAvailable && (status.textContent === pendingLabel || statusOverride)) renderStatus(currentCaptureState, liveImages);
     const focusUnclaimed = !document.activeElement || document.activeElement === document.body || document.activeElement === button;
-    if (hadFocus && focusUnclaimed && fromList) {
+    if (hadFocus && focusUnclaimed && button === start && !captureStateAvailable && statusOverride) {
+      // The start button is still disabled. Hold the keyboard position only
+      // while the user stays on this status and until the next known phase.
+      retryStartAfterStatus = true;
+      status.focus?.();
+    } else if (hadFocus && focusUnclaimed && fromList) {
       if (!liveSection.hidden) liveSection.focus();
       else if (button.getClientRects().length) {
         button.focus({ preventScroll: true });
@@ -1271,6 +1305,7 @@ let finishedRecording = null;
 let operationInFlight = false;
 let currentCaptureState = {};
 let captureStateAvailable = false;
+let retryStartAfterStatus = false;
 let draftListUnavailable = false;
 let liveImagesUnavailable = false;
 let refreshTimer;

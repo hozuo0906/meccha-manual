@@ -115,6 +115,7 @@ function renderCaptureState(state = {}) {
   if (active || state.phase === "starting" || (state.sessionId && state.sessionId !== finishedDraftId)) finishedDraftId = null;
   recordingState.textContent = ({ recording: "操作を記録中", paused: "一時停止中", finish_failed: "終了できません", reinjection_failed: "再開が必要", cancel_failed: "取消を再試行", restore_pending: "復元が必要" })[phase] || (finishedDraftId ? "下書き保存済み" : "準備完了");
   recordingState.setAttribute?.("data-phase", phase);
+  start.setAttribute?.("aria-describedby", "privacy");
   status.setAttribute?.("data-tone", phase.endsWith("_failed") ? "error" : waitingForRestore || state.captureLimitReached ? "warning" : "info");
   if (state.mode) mode.value = state.mode;
   modeBadge.textContent = state.mode === "pc" ? "PC" : state.mode ? mode.selectedOptions?.[0]?.textContent || "" : "";
@@ -301,8 +302,11 @@ start.addEventListener("click", () => withBusy(start, "記録を開始してい�
     recordingState.textContent = "開始できません";
     recordingState.setAttribute?.("data-phase", "start_failed");
     status.setAttribute?.("data-tone", "error");
-    if (error?.message === "RESPONSIVE_VIEWPORT_UNAVAILABLE") status.textContent = "画面を指定のサイズに調整できません。別の向きか「PC」を選んでください。";
+    start.setAttribute?.("aria-describedby", "status privacy");
+    if (error?.message === "CAPTURE_STORAGE_UNAVAILABLE") status.textContent = "画像と下書きの保存先を確認できず、記録を開始できませんでした。端末の空き容量を確認し、もう一度開始してください。";
+    else if (error?.message === "RESPONSIVE_VIEWPORT_UNAVAILABLE") status.textContent = "画面を指定のサイズに調整できません。別の向きか「PC」を選んでください。";
     else if (error?.message === "NO_ACTIVE_TAB") status.textContent = "記録するタブが見つかりません。\n" + SITE_GUIDANCE;
+    else if (error?.message === "CAPTURE_TARGET_CHANGED") status.textContent = "記録するタブやページが切り替わったため、開始を見送りました。記録したい画面に戻って、もう一度開始してください。";
     else status.textContent = SITE_GUIDANCE;
   }
 }));
@@ -450,5 +454,5 @@ Promise.all([
 ]).then(([, drafts]) => {
   if (drafts.available || !captureStateAvailable || operationInFlight || status.textContent) return;
   status.setAttribute?.("data-tone", "warning");
-  status.textContent = "下書き一覧を読み込めませんでした。記録は開始できます。一覧を確認するにはもう一度開いてください。";
+  status.textContent = "下書き一覧を読み込めませんでした。記録の開始時に保存先を確認します。一覧を確認するにはもう一度開いてください。";
 });

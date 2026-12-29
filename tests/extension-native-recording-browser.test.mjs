@@ -119,9 +119,58 @@ test("native recording keeps raw pixels, excludes input values, rejects inactive
   await controls.goto(`chrome-extension://${extensionId}/sidepanel/sidepanel.html`);
   const command = (message) => controls.evaluate((value) => chrome.runtime.sendMessage(value), message);
 
+  await page.bringToFront();
+  const existing = { id: "existing", localRevision: "original", title: "既存の研修", steps: [{ instruction: "予約を確認" }] };
+  await controls.evaluate(async draft => {
+    const { draftStore } = await import(chrome.runtime.getURL("storage/draft-store.js"));
+    await draftStore.add(draft);
+  }, existing);
+  // Abort a real write transaction in each store, after add succeeds.
+  // An open/read check alone must not make the worker declare recording.
+  for (const storeName of ["drafts", "step-images"]) {
+    await worker.evaluate(name => {
+      const add = IDBObjectStore.prototype.add;
+      globalThis.restoreAdd = () => { IDBObjectStore.prototype.add = add; delete globalThis.restoreAdd; };
+      IDBObjectStore.prototype.add = function(...args) {
+        const request = add.apply(this, args);
+        if (this.name === name) request.addEventListener("success", () => this.transaction.abort(), { once: true });
+        return request;
+      };
+    }, storeName);
+    try {
+      const denied = await command({ type: "capture:start", tabId, mode: "pc" });
+      assert.deepEqual(denied, { ok: false, error: "CAPTURE_STORAGE_UNAVAILABLE" }, storeName);
+      assert.equal(await liveSession(worker), null);
+      assert.deepEqual(await savedDraft(worker, existing.id), existing);
+      assert.equal(await worker.evaluate(async tabId => (await chrome.scripting.executeScript({
+        target: { tabId }, func: () => Boolean(globalThis.__mecchaManualRecorder)
+      }))[0].result, tabId), false);
+    } finally {
+      await worker.evaluate(() => globalThis.restoreAdd());
+    }
+  }
   const started = await command({ type: "capture:start", tabId, mode: "pc" });
   assert.equal(started.ok, true, `capture must start through the real MV3 worker: ${JSON.stringify(started)}`);
   const session = await until(() => liveSession(worker), (value) => value?.phase === "recording", "recording did not start");
+  assert.deepEqual(await worker.evaluate(async () => {
+    const counts = [];
+    for (const [database, store] of [["meccha-manual-guest", "drafts"], ["meccha-manual-capture-live", "step-images"]]) {
+      const count = await new Promise((resolve, reject) => {
+        const open = indexedDB.open(database);
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const db = open.result;
+          const query = db.transaction(store).objectStore(store).count();
+          query.onsuccess = () => resolve(query.result);
+          query.onerror = () => reject(query.error);
+          db.close();
+        };
+      });
+      counts.push(count);
+    }
+    return counts;
+  }), [1, 0], "no write probe may survive a failed or successful start");
+  assert.deepEqual(await savedDraft(worker, existing.id), existing);
   await page.bringToFront();
 
   await page.locator("#secret").fill("Synthetic Input Value");

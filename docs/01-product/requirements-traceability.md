@@ -2,6 +2,12 @@
 
 Status: Accepted
 
+## 2026-12-29 記録を開始する前の端末内の保存確認（DEC-133）
+
+| 要件 | 操作と条件 | 検査 |
+|---|---|---|
+| FR-007、011、022、NFR-003、004、005、007、AC-073 | [記録の入口](../05-api/extension-recording-and-review.md)で画像・下書きの書き込みを確認。中止・時間切れ・対象タブ変更時は記録せず、失敗理由を示す。復旧後の明示的な再試行で開始 | extension-finish-recovery、extension-native-recording-browser、extension-recording-quality-browser、extension-capture-completion-browser |
+
 ## 2026-12-29 編集位置と配布版の確認（DEC-132）
 
 | 要件 | 操作と条件 | 検査 |

@@ -50,6 +50,12 @@ async function transact(mode, action, source) {
 }
 
 export const draftStore = {
+  // Check write access without updating any existing draft or its revision.
+  probe: (id, signal) => transact("readwrite", (store) => {
+    if (signal.aborted || store.keyPath !== "id") throw new Error("CAPTURE_STORAGE_UNAVAILABLE");
+    store.add({ id });
+    return store.delete(id);
+  }),
   add: (draft, source) => transact("readwrite", (store) => store.add(draft), source),
   get: (id) => transact("readonly", (store) => store.get(id)),
   put: (draft, source) => transact("readwrite", (store, current) => {
