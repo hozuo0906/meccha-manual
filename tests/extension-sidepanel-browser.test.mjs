@@ -341,7 +341,7 @@ test("real MV3 action opens sidepanel and records separate step images", { timeo
       assert.ok(beforeImage?.dataUrl, "raw screenshot bytes must be stored before confirmation");
       const reviewButton = article.locator('[data-confirm-image]');
       assert.equal(await reviewButton.count(), 1, "each raw screenshot must expose an explicit confirmation action");
-      assert.match(await reviewButton.innerText(), /^(確認のみ|確認済みにする)$/u);
+      assert.equal(await reviewButton.innerText(), "確認済みにする");
       await reviewButton.click();
       await editorPage.waitForFunction(({ articleId }) => document.querySelector(`[id="${articleId}"] .image-status`)?.textContent === "画像の準備ができました", { articleId });
       await editorPage.waitForFunction(async (stepId) => new Promise((resolve) => {

@@ -131,6 +131,12 @@ export function proposedSteps(steps, screenshotFor, imageStatus) {
   return omitted;
 }
 
+function describeOmissions(steps, omitted) {
+  const scrolls = steps.filter(step => step.kind === "scroll" && omitted.has(step.id)).length;
+  const screens = omitted.size - scrolls;
+  return [screens && "途中の画面" + screens + "件", scrolls && "スクロール" + scrolls + "件"].filter(Boolean).join("と");
+}
+
 const semanticClicks = new Map([
   ["リンクを操作する", "対象のリンクを開きます。"],
   ["ボタンを操作する", "対象のボタンを押します。"],
@@ -220,7 +226,7 @@ export function proposeInstruction(step, { optionName = "", targetName = "", pol
   return text;
 }
 
-function isResultStep(step, steps) {
+export function isResultStep(step, steps) {
   return step === steps.at(-1) && step.kind === "navigation" && Number.isSafeInteger(step.at)
     && step.instruction === "次のページへ移動する";
 }
@@ -438,10 +444,7 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
     if (fromExport) {
       byId("copyHint").textContent = "一部の手順を選んでください。元の原稿は残り、共有設定は引き継ぎません。";
     } else if (summary) {
-      const scrolls = draft.steps.filter((step) => step.kind === "scroll" && omitted.has(step.id)).length;
-      const screens = omitted.size - scrolls;
-      const skipped = [screens && "途中の画面" + screens + "件", scrolls && "スクロール" + scrolls + "件"].filter(Boolean);
-      byId("copyHint").textContent = skipped.join("と") + "を省く案です。確認済みの画像と最後の画面は残し、元の記録とは別に非公開の下書きを作ります。";
+      byId("copyHint").textContent = describeOmissions(draft.steps, omitted) + "を省く案です。確認済みの画像と最後の画面は残し、元の記録とは別に非公開の下書きを作ります。";
     } else {
       byId("copyHint").textContent = "元の手順書を残し、選んだ手順とその画像をこの端末に保存します。共有設定は引き継ぎません。";
     }
@@ -675,8 +678,8 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
       const pending = new Set(copy.steps.filter(step => step.privacyReview?.reviewRequired || step.imageState?.status === "protected").map(step => step.screenshotId).filter(Boolean));
       for (const shot of copy.screenshots) if (shot.privacyReview?.reviewRequired) pending.add(shot.id);
       const suggestions = [
+        pending.size && "画像" + pending.size + "枚を「原寸」で確認し、必要な箇所を隠す",
         subject && "「操作文を整える」で" + subject + "を補う（任意）。狭い画面では「操作文」か手順右上の「…」から開けます",
-        pending.size && "画像" + pending.size + "枚を確認し、必要な箇所を隠す",
         fromExport ? "複製を開き、内容を確認してから書き出す" : "プレビューで手順を読み返す"
       ];
       for (const text of suggestions.filter(Boolean)) {
@@ -721,10 +724,20 @@ export function createDraftCopy({ draft, snapshot, imageStatus, screenshotFor, i
           if (!skip.has(step.id)) remaining.add(step.screenshotId);
         }
       }
+      const proposal = count && describeOmissions(draft.steps, skip) + "を省く案を確認。元の記録は残ります。";
       for (const button of [quick, compact]) {
         button.hidden = !count;
         button.disabled = isBusy();
-        button.querySelector("span").textContent = (draft.steps.length - count) + "手順にまとめる";
+        const verb = button === compact ? "手順に絞る" : "手順にまとめる";
+        button.querySelector("span").textContent = (remaining.size < checks.size ? "先に" : "") + (draft.steps.length - count) + verb;
+        if (proposal) {
+          button.title = proposal;
+          button.setAttribute("aria-description", proposal + (remaining.size < checks.size
+            ? "先にまとめると、確認する画像は" + remaining.size + "枚です。" : ""));
+        } else {
+          button.removeAttribute("title");
+          button.removeAttribute("aria-description");
+        }
         button.querySelector("small").textContent = "元の" + draft.steps.length + "手順は残ります";
         if (remaining.size < checks.size) {
           const impact = document.createElement("strong");

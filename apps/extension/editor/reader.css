@@ -32,6 +32,11 @@
   border-radius:6px;background:var(--soft);padding:1px 8px
 }
 #practiceProgress { grid-column:1/-1;height:4px }
+#practiceHint[data-final-check] #practiceCount { background:#fff0cc;color:#714000 }
+#practiceHint[data-final-check] #practicePrompt { color:#613b0d }
+@media (prefers-reduced-motion:no-preference) and (forced-colors:none) {
+  #practiceHint[data-final-check] #practiceCount { animation:explain-in 150ms ease-out }
+}
 #practiceProgress::-webkit-progress-value { transition:width 160ms ease-out }
 #practicePaused {
   flex:none;padding:6px 10px;text-align:center;text-wrap:balance;font-size:13px;font-weight:600;
@@ -61,6 +66,7 @@
   @keyframes practice-feedback { from { opacity:.72;transform:translateY(4px) } }
 }
 @media (max-width:480px) {
+  #readerSteps h3 { text-wrap:balance }
   #practiceDone .practice-options { width:100%;display:grid;grid-template-columns:minmax(0,1fr) }
   #practiceDone .practice-options button { width:100% }
 }
